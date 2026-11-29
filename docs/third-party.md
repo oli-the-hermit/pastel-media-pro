@@ -20,7 +20,7 @@ licence files; identical licence texts are written once. `LGPL-2.1.txt` is the F
 | **libmpv** (mpv's library) | LGPL-2.1-or-later (built with `-Dgpl=false`) | `libmpv-2.dll`, a separate file beside the app, loaded at run time | Notice and LGPL text in About; source pointers below; the DLL can be replaced by the user |
 | **FFmpeg** (inside libmpv) | LGPL-2.1-or-later (no `--enable-gpl`) | Inside `libmpv-2.dll` | As above. Patent-encumbered codecs (H.264, HEVC, AAC…) are decoded; patent licences are the user's matter in their country |
 | Other libraries inside `libmpv-2.dll` (libass, libplacebo, FreeType, HarfBuzz, FriBidi, dav1d, libvpx, LuaJIT, libbluray…) | Their own (LGPL, BSD, MIT, ISC, zlib, FTL…) | Inside `libmpv-2.dll` | **Not yet verified one by one**: the list comes from mpv-winbuild's build scripts for this build (plan R2) |
-| Tauri, its plugins, and the other Rust crates | MIT / Apache-2.0 (mostly dual), Unicode-3.0, Zlib, BSD-3-Clause, ISC, MPL-2.0 (5 crates, unmodified, source on crates.io) | Linked into the executable | Notices (generated) |
+| Tauri, its plugins, and the other Rust crates (among them `ureq` with `rustls` for the online lookups, and `keyring` for your keys) | MIT / Apache-2.0 (mostly dual), Unicode-3.0, Zlib, BSD-3-Clause, ISC, MPL-2.0 (unmodified, source on crates.io); the generated notices list each one | Linked into the executable | Notices (generated) |
 | React, React DOM, scheduler, `@tauri-apps/api` | MIT / Apache-2.0 OR MIT | Bundled into the interface | Notices (generated) |
 | Pastel Studio design system (`@pastel-studio/react`, `desktop`, `tokens`) | MIT | Bundled into the interface | Notices (generated) |
 | Geist (the font, through `@fontsource-variable/geist`) | OFL-1.1 | Bundled into the interface | Notices (generated) |
@@ -28,6 +28,23 @@ licence files; identical licence texts are written once. `LGPL-2.1.txt` is the F
 
 No GPL component ships. The installer refuses to build with any `libmpv-2.dll` other than the pinned
 LGPL build (`lib/libmpv.json`, checked by `scripts/release/check-libmpv.ts`).
+
+## Online services (off until you switch them on)
+
+The app asks nothing of the internet by itself. Every request below is made by the app's own code (Rust), never by
+the interface, and only after the switch named here.
+
+| Service | Switched on by | What is sent | What comes back, and where it is kept | Their terms |
+|---|---|---|---|---|
+| **TMDB** (The Movie Database) | Saving your own API key or read access token in Settings → Online. Each library folder then has its own switch | A film's or series' title and year, or a TMDB / IMDb id found in a `.nfo` or sidecar beside the video; your key | Names, descriptions, genres, TMDB's score, episode names, posters, backdrops and episode pictures, kept in the app's data folder on your computer | Free for non-commercial use with attribution. About carries their line: "This product uses the TMDB API but is not endorsed or certified by TMDB." Their logo is still to add there |
+| **OMDb** | Saving an OMDb key in Settings → Online (optional; only asked for titles TMDB matched) | An IMDb id; your key | The IMDb rating, shown in place of TMDB's score | Free key: 1,000 requests a day; content under CC BY-NC 4.0 |
+| **MusicBrainz** and the **Cover Art Archive** | "Look for missing album covers" in Settings → Online (off by default; no key) | An album's artist and title, for an album with no cover in its files or folder, when a page first shows it | The album's front cover (500 px) and its year, kept in the app's data folder | MusicBrainz asks for one request a second at most and a user agent naming the app; the app sends `PastelMediaPro/<version>` with this repository's address, nothing about you |
+
+- Your keys are kept in Windows' credential manager, not in the app's files, and never appear in a log or an error.
+- Short videos with no year in their name (clips, home videos) are never looked up, and a folder you switch off is
+  never asked about.
+- The pictures and texts these services return belong to their owners. They are kept only on your computer and are
+  removed by Clear cache (Settings → Library) or with the app's data.
 
 ## libmpv: the build we ship
 

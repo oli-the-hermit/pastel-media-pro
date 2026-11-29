@@ -23,6 +23,10 @@ export interface LibTrack {
   path: string;
   /** The file has tags but no audio the engine can read. */
   unplayable: boolean;
+  /** When it joined the library, in seconds since 1970; 0 or absent for a file that isn't in it. */
+  addedAt?: number;
+  /** The file isn't where the library has it ("Can't find this file"). */
+  missing?: boolean;
 }
 
 export interface LibAlbum {
@@ -52,15 +56,38 @@ export interface LibVideo {
   /** From a `.nfo` or a sidecar beside the file. */
   overview?: string | null;
   genres?: string[];
-  /** Images in the library's cache (`usePoster`), from the art beside the file. */
+  /** Images in the library's cache (`usePoster`): the art beside the file, or for a backdrop that has none, a frame of the video. */
   poster?: string | null;
   backdrop?: string | null;
+  /** One frame of the video, small: an episode's picture. Made by the desktop app, behind everything else. */
+  still?: string | null;
+  /** Out of ten, and whose it is: "IMDb", "TMDB", or nothing for one from a `.nfo`. */
+  rating?: number | null;
+  ratingSource?: string | null;
+  /** TMDB knows this title (found by itself, or picked by the person). */
+  matched?: boolean;
+  /** When it joined the library, in seconds since 1970; 0 or absent for a file that isn't in it. */
+  addedAt?: number;
+  /** The file isn't where the library has it ("Can't find this file"). */
+  missing?: boolean;
 }
 
 export interface LibSeries {
   id: string;
+  /** What its episodes are grouped under: the same from one reading of the library to the next, unlike `id`. */
+  key?: string;
   title: string;
   poster?: string | null;
+  /** The art in its folder, or else a frame of one of its episodes. */
+  backdrop?: string | null;
+  /** From `tvshow.nfo` in its folder. */
+  year?: number | null;
+  overview?: string | null;
+  genres?: string[];
+  rating?: number | null;
+  ratingSource?: string | null;
+  /** TMDB knows this series. */
+  matched?: boolean;
   episodes: LibVideo[];
 }
 
@@ -146,6 +173,12 @@ export const canAddFolders = () => isDesktop();
 
 const covers = new Map<string, Promise<string | undefined>>();
 
+/** An album's cover from the desktop app, asked for once per album. */
+function loadCover(albumId: string): Promise<string | undefined> {
+  if (!covers.has(albumId)) covers.set(albumId, invoke<string | null>('library_cover', { albumId }).then((c) => c ?? undefined, () => undefined));
+  return covers.get(albumId)!;
+}
+
 /** An album's cover: a data URL from the desktop app (fetched once per album), or the dev server's URL. */
 export function useCover(albumId: string): string | undefined {
   const [cover, setCover] = useState<string | undefined>();
@@ -154,9 +187,13 @@ export function useCover(albumId: string): string | undefined {
       setCover(webCovers.get(albumId));
       return;
     }
+    // Nothing to show a cover of (the songs without an album)
+    if (!albumId) {
+      setCover(undefined);
+      return;
+    }
     let alive = true;
-    if (!covers.has(albumId)) covers.set(albumId, invoke<string | null>('library_cover', { albumId }).then((c) => c ?? undefined, () => undefined));
-    void covers.get(albumId)!.then((c) => alive && setCover(c));
+    void loadCover(albumId).then((c) => alive && setCover(c));
     return () => {
       alive = false;
     };
@@ -164,7 +201,34 @@ export function useCover(albumId: string): string | undefined {
   return cover;
 }
 
+/** Several albums' covers at once (a playlist's songs come from many albums), by album id; only the ones that have one. */
+export function useCovers(albumIds: readonly string[]): Record<string, string> {
+  const [urls, setUrls] = useState<Record<string, string>>({});
+  const wanted = albumIds.join('|');
+  useEffect(() => {
+    const ids = wanted ? wanted.split('|') : [];
+    if (!isDesktop()) {
+      setUrls(Object.fromEntries(ids.flatMap((id) => (webCovers.has(id) ? [[id, webCovers.get(id)!]] : []))));
+      return;
+    }
+    let alive = true;
+    for (const id of ids) {
+      void loadCover(id).then((c) => alive && c && setUrls((known) => (known[id] === c ? known : { ...known, [id]: c })));
+    }
+    return () => {
+      alive = false;
+    };
+  }, [wanted]);
+  return urls;
+}
+
 const images = new Map<string, Promise<string | undefined>>();
+
+/** An image of the library's cache, asked for once. */
+function loadImage(hash: string): Promise<string | undefined> {
+  if (!images.has(hash)) images.set(hash, invoke<string | null>('library_image', { hash }).then((c) => c ?? undefined, () => undefined));
+  return images.get(hash)!;
+}
 
 /** A poster or backdrop from the library's image cache (made once by the import), or nothing. */
 export function usePoster(hash: string | null | undefined): string | undefined {
@@ -173,13 +237,38 @@ export function usePoster(hash: string | null | undefined): string | undefined {
     setUrl(undefined);
     if (!hash || !isDesktop()) return;
     let alive = true;
-    if (!images.has(hash)) images.set(hash, invoke<string | null>('library_image', { hash }).then((c) => c ?? undefined, () => undefined));
-    void images.get(hash)!.then((u) => alive && setUrl(u));
+    void loadImage(hash).then((u) => alive && setUrl(u));
     return () => {
       alive = false;
     };
   }, [hash]);
   return url;
+}
+
+/** Several images of the cache at once (Home's banner), in the order asked; nothing where there is none. */
+export function usePosters(hashes: readonly (string | null | undefined)[]): (string | undefined)[] {
+  const [urls, setUrls] = useState<Record<string, string>>({});
+  const wanted = hashes.map((h) => h ?? '').join('|');
+  useEffect(() => {
+    if (!isDesktop()) return;
+    let alive = true;
+    for (const hash of wanted.split('|')) {
+      if (hash) void loadImage(hash).then((u) => alive && u && setUrls((known) => (known[hash] === u ? known : { ...known, [hash]: u })));
+    }
+    return () => {
+      alive = false;
+    };
+  }, [wanted]);
+  return hashes.map((h) => (h ? urls[h] : undefined));
+}
+
+/**
+ * A page shows these videos now (a film, a series' episodes): the desktop app makes the pictures they lack from
+ * the videos themselves, before the rest of the library's. `show` is the series' key when its page has no backdrop.
+ */
+export function wantFrames(paths: string[], show?: string): void {
+  if (!isDesktop() || paths.length === 0) return;
+  void invoke('frames_want', { paths, show: show ?? null }).catch(() => {});
 }
 
 const openedCovers = new Map<string, Promise<string | undefined>>();
@@ -210,6 +299,8 @@ export function toTrack(t: LibTrack, cover?: string): Track {
     number: t.number ?? undefined,
     year: t.year ?? undefined,
     cover,
+    // A file that can't be found: its row says so and doesn't play (the window offers to find it).
+    unavailable: t.missing ? strings.missing.short : undefined,
   };
 }
 
