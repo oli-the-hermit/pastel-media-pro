@@ -16,9 +16,18 @@ body {
   background: transparent;
 }
 
+/* The playing video fills the page: its height is the page's, never the picture's, so the controls stay in view. */
 .mp-video {
   height: 100%;
+  min-height: 0;
+}
+/* With the picture up, the player's middle is a hole onto it. Around the player the page stays solid: a shadow of
+   the page's colour covers everything outside its rounded edge, so only the picture and its bars show through. */
+.mp-video.has-picture {
   --ps-media-backdrop: transparent;
+}
+.mp-video.has-picture > .mp-video-player {
+  box-shadow: 0 0 0 100vmax var(--ps-bg);
 }
 
 /* The app sits in a positioned layer after the browser's video element, so it paints above it. */
@@ -32,7 +41,8 @@ body {
   display: none;
   position: fixed;
   object-fit: contain;
-  background: var(--ps-bg);
+  /* The bars beside the picture are the player's backdrop, as the desktop engine paints them. */
+  background: var(--ps-media-backdrop);
 }
 
 .mp-web-video.is-shown {
@@ -66,10 +76,6 @@ body {
   display: flex;
   flex-direction: column;
   gap: var(--ps-space-24);
-}
-
-.mp-streaming > :first-child {
-  align-self: flex-start;
 }
 
 /* The empty player: its sentence, then one way to open files. */
@@ -151,6 +157,12 @@ body {
   overflow-wrap: anywhere;
 }
 
+.mp-title-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ps-space-8);
+}
+
 .mp-title-facts {
   display: flex;
   flex-wrap: wrap;
@@ -167,8 +179,21 @@ body {
 }
 
 .mp-season-pick {
-  align-self: flex-start;
   min-width: 200px;
+}
+
+/* A season's line: which season at its start, how its episodes are shown at its end (ux.md §6). */
+.mp-season-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ps-space-12);
+}
+
+.mp-episode-views {
+  display: flex;
+  gap: var(--ps-space-4);
+  margin-inline-start: auto;
 }
 
 .mp-heading-sm {
@@ -180,4 +205,487 @@ body {
   display: flex;
   flex-direction: column;
   gap: var(--ps-space-4);
+}
+
+/* About: the version, the licence and the third-party notices (plan 10.2). */
+.mp-about p {
+  margin: 0;
+  color: var(--ps-text-2);
+}
+
+.mp-about-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-4);
+}
+
+.mp-about-head h2 {
+  margin: 0;
+  font-size: var(--ps-font-size-xl);
+  color: var(--ps-text-1);
+}
+
+.mp-about-url {
+  user-select: text;
+}
+
+.mp-about-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ps-space-8);
+}
+
+.mp-about-text {
+  max-height: 40vh;
+  margin: 0;
+  padding: var(--ps-space-12);
+  overflow: auto;
+  border-radius: var(--ps-radius-md);
+  background: var(--ps-surface-2);
+  color: var(--ps-text-2);
+  font-size: var(--ps-font-size-xs);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+/* Settings → Library: a folder that can't be found stays listed, with a note. */
+.mp-folder-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.mp-folders li.is-gone .mp-folder-path {
+  color: var(--ps-text-3);
+}
+
+.mp-folder-gone {
+  font-size: var(--ps-font-size-xs);
+  color: var(--ps-warning);
+}
+
+/* Settings → Online: what goes online, a key that is saved, and the title picker ("Not the right title?"). */
+.mp-online-privacy {
+  margin: 0;
+  color: var(--ps-text-2);
+  max-width: 70ch;
+}
+
+.mp-online-saved {
+  margin: 0;
+  color: var(--ps-text-1);
+}
+
+.mp-online-key {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-8);
+}
+
+.mp-match-search {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--ps-space-8);
+}
+
+.mp-match-search > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.mp-match-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-4);
+  max-height: 46vh;
+  overflow: auto;
+}
+
+.mp-match-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--ps-space-8);
+}
+
+/* A settings tab made of two parts (Library: the folders, then the pictures kept). */
+.mp-settings-parts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-24);
+}
+
+/* Settings → Library: how much the cache holds. */
+.mp-storage-use {
+  margin: 0;
+  color: var(--ps-text-1);
+}
+
+/* "Can't find this file": the dialog's name and old path, the line on a title page, an episode's row. */
+.mp-missing-name {
+  margin: 0;
+  font-weight: var(--ps-font-weight-medium);
+  color: var(--ps-text-1);
+  overflow-wrap: anywhere;
+}
+
+.mp-missing-path {
+  margin: 0;
+  font-size: var(--ps-font-size-sm);
+  color: var(--ps-text-3);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.mp-title-note {
+  margin: 0 0 var(--ps-space-8);
+  color: var(--ps-warning);
+}
+
+.mp-episodes .is-missing {
+  color: var(--ps-text-3);
+}
+
+/* The player when a file can't be played: its name, the reason under Details, Open files. */
+.mp-cant-play-file {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  color: var(--ps-text-1);
+}
+
+.mp-cant-play-details {
+  max-width: 60ch;
+  font-size: var(--ps-font-size-xs);
+  color: var(--ps-text-3);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+/* Help: short sections and the keyboard shortcuts. */
+.mp-help {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-24);
+}
+
+.mp-help section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-8);
+}
+
+.mp-help h3 {
+  margin: 0;
+  font-size: var(--ps-font-size-md);
+  color: var(--ps-text-1);
+}
+
+.mp-help p {
+  margin: 0;
+  color: var(--ps-text-2);
+}
+
+.mp-keys {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-8);
+  margin: 0;
+}
+
+.mp-keys div {
+  display: flex;
+  align-items: baseline;
+  gap: var(--ps-space-12);
+}
+
+.mp-keys dt {
+  flex: none;
+  width: 10ch;
+}
+
+.mp-keys dd {
+  margin: 0;
+  color: var(--ps-text-2);
+}
+
+.mp-keys kbd {
+  padding: var(--ps-space-2) var(--ps-space-6);
+  border-radius: var(--ps-radius-sm);
+  background: var(--ps-surface-3);
+  color: var(--ps-text-1);
+  font-family: inherit;
+  font-size: var(--ps-font-size-xs);
+  white-space: nowrap;
+}
+
+/* A media page's controls, the same on every page, in two lines (ux.md §6). Each kind of control has a shape of
+   its own, so they are told apart at a glance:
+     first   the search, the one field, across the line; at its end what acts on the library, as bare icons
+     second  the choices that filter the list, as chips, at the start; the sort, a quiet menu, at the end */
+.mp-page-controls {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-12);
+}
+.mp-page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ps-space-12);
+}
+.mp-page-head > .mp-search {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.mp-add--icons {
+  gap: var(--ps-space-2);
+  margin-inline-start: auto;
+}
+/* The sort: the order in use as plain text with a chevron, no field around it. */
+.mp-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ps-space-6);
+  height: var(--ps-icon-button-size-sm);
+  margin-inline-start: auto;
+  padding: 0 var(--ps-space-8) 0 var(--ps-space-12);
+  border: none;
+  border-radius: var(--ps-radius-md);
+  background: none;
+  color: var(--ps-text-2);
+  font: inherit;
+  font-size: var(--ps-font-size-sm);
+  font-weight: var(--ps-font-weight-semibold);
+  cursor: pointer;
+  transition: background var(--ps-dur-2) var(--ps-ease-standard), color var(--ps-dur-2) var(--ps-ease-standard);
+}
+.mp-sort:hover,
+.mp-sort.is-active {
+  background: var(--ps-surface-2);
+  color: var(--ps-text-1);
+}
+
+/* Songs as a list, on a card like an album's. */
+.mp-songs {
+  padding: var(--ps-space-16);
+  border-radius: var(--ps-radius-3xl);
+  background: var(--ps-surface-1);
+}
+/* A dialog's form (a playlist's name and description): its fields, then its buttons. */
+.mp-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-16);
+}
+
+/* Streaming's Home: the banner, then its rows. */
+.mp-home {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-32);
+  min-width: 0;
+}
+
+/* A part of a page under its own small heading (an artist's albums, their loose songs). */
+.mp-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-12);
+}
+.mp-title-poster--round {
+  aspect-ratio: 1;
+  border-radius: var(--ps-radius-pill);
+}
+
+.mp-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ps-space-8);
+}
+
+.mp-folder-facts {
+  font-size: var(--ps-font-size-xs);
+  color: var(--ps-text-3);
+}
+
+/* A film's synopsis on its title page (from the .nfo beside it). */
+.mp-title-overview {
+  max-width: 70ch;
+  margin: 0 0 var(--ps-space-8);
+  color: var(--ps-text-2);
+}
+
+.mp-title-poster {
+  overflow: hidden;
+}
+
+.mp-title-poster img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* The review list (ux.md §2b): filters, a status line, the files (only the rows in view are drawn), and Add. */
+/* The review list needs more room than a wide dialog's form width (a design-system size to add, with DataTable). */
+.mp-review-dialog {
+  --ps-modal-max-width-wide: 1040px;
+}
+
+.mp-review {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-12);
+  min-width: 0;
+}
+
+.mp-review-filters {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-12);
+}
+
+.mp-review-filters > :first-child {
+  align-self: flex-start;
+}
+
+.mp-review-selects {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: var(--ps-space-8);
+}
+
+.mp-review-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ps-space-8) var(--ps-space-16);
+}
+
+.mp-review-checks label,
+.mp-review-footer label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ps-space-8);
+  color: var(--ps-text-2);
+  font-size: var(--ps-font-size-sm);
+}
+
+.mp-review-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ps-space-4) var(--ps-space-16);
+  color: var(--ps-text-3);
+  font-size: var(--ps-font-size-xs);
+}
+
+.mp-review-table {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--ps-radius-md);
+  background: var(--ps-surface-2);
+  overflow: hidden;
+}
+
+.mp-review-body {
+  height: min(44vh, 420px);
+  overflow-y: auto;
+}
+
+.mp-review-row {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) 56px 72px 80px 56px;
+  align-items: center;
+  gap: var(--ps-space-8);
+  padding: 0 var(--ps-space-12) 0 var(--ps-space-4);
+  color: var(--ps-text-2);
+  font-size: var(--ps-font-size-sm);
+}
+
+.mp-review-head {
+  height: 36px;
+  color: var(--ps-text-3);
+  font-size: var(--ps-font-size-xs);
+  font-weight: var(--ps-font-weight-semibold);
+}
+
+.mp-review-check {
+  display: grid;
+  place-items: center;
+}
+
+.mp-review-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.mp-review-file,
+.mp-review-folder {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mp-review-file {
+  color: var(--ps-text-1);
+}
+
+.mp-review-folder {
+  color: var(--ps-text-3);
+  font-size: var(--ps-font-size-xs);
+}
+
+.mp-review-row.is-in-library .mp-review-file {
+  color: var(--ps-text-3);
+}
+
+.mp-review-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.mp-review-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ps-space-12);
+}
+
+.mp-review-actions {
+  display: flex;
+  gap: var(--ps-space-8);
+}
+
+/* The import queue's card clears the now-playing bar. */
+.mp-queue {
+  --ps-transfer-card-bottom: calc(var(--ps-space-16) * 5);
+}
+
+/* The player with its queue open: the song, and the queue beside it; under it in a narrow window. The queue is
+   as tall as the window leaves it and scrolls inside. */
+.mp-player.has-queue {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--ps-space-24);
+}
+.mp-player.has-queue > :first-child {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.mp-player-queue {
+  flex: none;
+  max-height: 72vh;
+}
+@media (max-width: 900px) {
+  .mp-player.has-queue {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .mp-player-queue {
+    width: 100%;
+    max-height: 50vh;
+  }
 }
