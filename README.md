@@ -10,9 +10,15 @@ as [Focus Space](https://github.com/oli-the-hermit/Focus-Space).
 
 > **Status: alpha, on the way to v0.1.** A file opened from Windows ("Open with", a double-click, a
 > drop on the window) plays at once in the built-in player (libmpv), and several files become one
-> queue. Music and Streaming read the folders you add in Settings → Library: your albums and songs,
-> and your films and series, one series per show, each with its own title page. Before v0.1 comes
-> the import flow: a review list, an import queue and a library database.
+> queue you can reorder. Music, Streaming and Playlists read the folders you add in Settings →
+> Library, through a review list and an import queue into a library database: your albums, artists
+> and songs, and your films and series, each with its own title page, a backdrop taken from the
+> video when it has no art, and its episodes as a list or a row. Nothing in your folders is ever
+> changed, and a file that moved can be found again.
+>
+> The app works without the internet. If you save your own TMDB key in Settings → Online, it looks
+> your films and series up there (names, descriptions, posters, a rating); see
+> [docs/third-party.md](docs/third-party.md) for what is sent and to whom.
 
 ## Setup
 
