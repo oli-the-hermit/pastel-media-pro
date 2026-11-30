@@ -89,7 +89,10 @@ fn pending(conn: &Connection, lib: &Library) -> Vec<Job> {
     let mut jobs = vec![];
     for m in lib.movies.iter().filter(|m| !m.missing) {
         let Some(id) = file_id(&m.id) else { continue };
-        let clip = m.year.is_none() && m.duration.is_some_and(|d| d < CLIP_SECONDS);
+        let clip = match m.shelf.as_deref() {
+            Some(shelf) => shelf == "clip",
+            None => m.year.is_none() && m.duration.is_some_and(|d| d < CLIP_SECONDS),
+        };
         if allowed.contains_key(&id) && !clip && open("movie", &id.to_string(), -1) {
             jobs.push(Job::Movie { file_id: id, name: m.title.clone(), year: m.year });
         }
@@ -163,7 +166,7 @@ pub fn start_over(app: &AppHandle) {
 
 /// After a change in Settings: the pages are told, and the library is read here too, so lookups start at once and
 /// not only when a page that shows the library is opened.
-fn restart(app: &AppHandle) {
+pub fn restart(app: &AppHandle) {
     start_over(app);
     announce(app);
     let app = app.clone();

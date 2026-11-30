@@ -70,6 +70,35 @@ export interface LibVideo {
   addedAt?: number;
   /** The file isn't where the library has it ("Can't find this file"). */
   missing?: boolean;
+  /** In bytes; 0 when it is not known. */
+  size?: number;
+  /** "film" or "clip", when the person said which; otherwise its length says it. */
+  shelf?: 'film' | 'clip' | null;
+  /** The person said what this file is. */
+  marked?: boolean;
+  /** The files of one film, the best first, when there are several (this one among them). */
+  versions?: LibVersion[];
+}
+
+/** One file of a film that has several. */
+export interface LibVersion {
+  id: string;
+  path: string;
+  fileName: string;
+  duration: number | null;
+  width: number | null;
+  height: number | null;
+  size: number;
+  missing: boolean;
+  /** What its name says it is ("Director's cut"), when it does. */
+  edition: string | null;
+}
+
+/** What a person wrote about a series; nothing where they left it as it was found. */
+export interface SeriesWords {
+  title: string | null;
+  year: number | null;
+  overview: string | null;
 }
 
 export interface LibSeries {
@@ -88,6 +117,8 @@ export interface LibSeries {
   ratingSource?: string | null;
   /** TMDB knows this series. */
   matched?: boolean;
+  /** What the person wrote about it themselves. */
+  own?: SeriesWords | null;
   episodes: LibVideo[];
 }
 

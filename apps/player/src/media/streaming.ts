@@ -4,7 +4,7 @@
  * on their own.
  */
 import { progressOf, resumePoint, type Play } from './history';
-import type { LibSeries, LibVideo, Library } from './library';
+import type { LibSeries, LibVersion, LibVideo, Library } from './library';
 import { byName, firstFew, latestFirst, matcher } from './listing';
 
 export type StreamingSection = 'home' | 'movies' | 'series' | 'clips';
@@ -35,12 +35,28 @@ export interface Shelves {
   series: LibSeries[];
 }
 
-/** A video whose length is known and short. One whose length is not known stays a film. */
-export const isClip = (v: LibVideo) => v.duration != null && v.duration > 0 && v.duration < CLIP_MAX;
+/** What the person said it is, or else a video whose length is known and short. One whose length is not known stays a film. */
+export const isClip = (v: LibVideo) => (v.shelf ? v.shelf === 'clip' : v.duration != null && v.duration > 0 && v.duration < CLIP_MAX);
+
+/** A film as one of its versions: the same title, with that file's path, length and picture. */
+export function asVersion(v: LibVideo, of: LibVersion): LibVideo {
+  return { ...v, path: of.path, fileName: of.fileName, duration: of.duration, width: of.width, height: of.height, size: of.size, missing: of.missing };
+}
+
+/** A film with several versions is the one watched last, so it goes on there; before that, the best of them. */
+function lastWatchedVersion(v: LibVideo, history: History): LibVideo {
+  if (!v.versions || v.versions.length < 2) return v;
+  const at = (x: LibVersion) => (x.missing ? 0 : (history.get(x.path)?.lastPlayedAt ?? 0));
+  const last = v.versions.reduce((a, b) => (at(b) > at(a) ? b : a));
+  return at(last) > 0 ? asVersion(v, last) : v;
+}
+
+const NO_HISTORY: History = new Map();
 
 /** The library's videos on their shelves. */
-export function shelve(library: Pick<Library, 'movies' | 'series'>): Shelves {
-  return { films: library.movies.filter((v) => !isClip(v)), clips: library.movies.filter(isClip), series: library.series };
+export function shelve(library: Pick<Library, 'movies' | 'series'>, history: History = NO_HISTORY): Shelves {
+  const movies = library.movies.map((v) => lastWatchedVersion(v, history));
+  return { films: movies.filter((v) => !isClip(v)), clips: movies.filter(isClip), series: library.series };
 }
 
 export const videoName = (v: LibVideo) => v.title || v.fileName;

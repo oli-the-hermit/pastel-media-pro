@@ -3,7 +3,7 @@ import { Combobox, EmptyState, FilterChips, IconFileVideo, IconMonitor, Segmente
 import { strings } from '../strings';
 import { useHistory } from './history';
 import { AddButtons } from './LibraryFolders';
-import { EMPTY_LIBRARY, type Library } from './library';
+import { EMPTY_LIBRARY, type LibVideo, type Library } from './library';
 import { useRemembered } from './remember';
 import { SortMenu } from './SortMenu';
 import {
@@ -44,7 +44,7 @@ export function StreamingPage({ library }: { library: Library | null }) {
   const [opened, setOpened] = useState<Opened | null>(null);
   const [hero, setHero] = useState(0);
   const history = useHistory(library != null);
-  const shelves = useMemo(() => shelve(library ?? EMPTY_LIBRARY), [library]);
+  const shelves = useMemo(() => shelve(library ?? EMPTY_LIBRARY, history), [library, history]);
   const found = useMemo(() => searchStreaming(shelves, query), [shelves, query]);
 
   const orders = section === 'series' ? SERIES_SORTS : VIDEO_SORTS;
@@ -68,9 +68,11 @@ export function StreamingPage({ library }: { library: Library | null }) {
   // Closing a title's page puts the focus back on the tile that opened it, so a keyboard user keeps their place.
   const root = useRef<HTMLDivElement>(null);
   const returnTo = useRef<string | null>(null);
+  // A series is kept by its key: its id is its place in the list, which changes with the library.
+  const keyOf = (id: string) => shelves.series.find((s) => s.id === id)?.key ?? id;
   const open: OpenTitle = (title, tileId) => {
     returnTo.current = tileId;
-    setOpened(title);
+    setOpened(title.kind === 'series' ? { kind: 'series', id: keyOf(title.id) } : title);
   };
   useEffect(() => {
     if (opened !== null || returnTo.current === null) return;
@@ -82,19 +84,24 @@ export function StreamingPage({ library }: { library: Library | null }) {
   const pick = (option: ComboboxOption) => {
     const at = option.id.indexOf(':');
     setQuery('');
-    setOpened({ kind: option.id.slice(0, at) === 'series' ? 'series' : 'video', id: option.id.slice(at + 1) });
+    const id = option.id.slice(at + 1);
+    setOpened(option.id.slice(0, at) === 'series' ? { kind: 'series', id: keyOf(id) } : { kind: 'video', id });
   };
 
   if (!library) return <EmptyState>{strings.library.reading}</EmptyState>;
 
   const close = () => setOpened(null);
   if (opened?.kind === 'video') {
-    const video = library.movies.find((v) => v.id === opened.id);
-    if (video) return <VideoTitle key={video.id} video={video} backLabel={BACK[section]} onBack={close} />;
+    // The same film, even when another of its files is the best one now.
+    const is = (v: LibVideo) => v.id === opened.id || !!v.versions?.some((x) => x.id === opened.id);
+    const video = shelves.films.find(is) ?? shelves.clips.find(is);
+    // Marked as an episode: its series is what is open now, once the library has it.
+    const marked = (seriesKey: string | null) => seriesKey && setOpened({ kind: 'series', id: seriesKey });
+    if (video) return <VideoTitle key={opened.id} video={video} backLabel={BACK[section]} onBack={close} onMarked={marked} />;
   }
   if (opened?.kind === 'series') {
-    const show = library.series.find((s) => s.id === opened.id);
-    if (show) return <SeriesTitle key={show.id} series={show} backLabel={BACK[section]} onBack={close} />;
+    const show = library.series.find((s) => (s.key ?? s.id) === opened.id);
+    if (show) return <SeriesTitle key={opened.id} series={show} backLabel={BACK[section]} onBack={close} />;
   }
 
   const searching = query.trim() !== '';

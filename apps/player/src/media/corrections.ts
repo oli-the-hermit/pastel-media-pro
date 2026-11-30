@@ -1,0 +1,78 @@
+/**
+ * What the person says a file is (the desktop app's `corrections.rs`), and what is in it (`details.rs`). Nothing here
+ * touches a file: the library remembers it, and a rescan never undoes it.
+ */
+
+/** What a file can be marked as. */
+export type MarkKind = 'movie' | 'episode' | 'clip';
+
+export interface MarkedFile {
+  path: string;
+  season: number | null;
+  episode: number | null;
+}
+
+export interface Mark {
+  kind: MarkKind;
+  /** A film's or a clip's own name, or the series' name. */
+  title: string | null;
+  year: number | null;
+  /** The key of the series it joins, when there is one already; otherwise the title makes it. */
+  series: string | null;
+}
+
+export interface Stream {
+  kind: string;
+  codec: string | null;
+  language: string | null;
+  title: string | null;
+  channels: string | null;
+  external: boolean;
+}
+
+export interface Details {
+  fileName: string;
+  folder: string;
+  size: number;
+  /** Seconds since 1970. */
+  changedAt: number;
+  addedAt: number;
+  container: string | null;
+  duration: number | null;
+  width: number | null;
+  height: number | null;
+  fps: number | null;
+  hdr: string | null;
+  chapters: number;
+  streams: Stream[];
+}
+
+async function invoke<T>(cmd: string, args: Record<string, unknown>): Promise<T> {
+  return (await import('@tauri-apps/api/core')).invoke<T>(cmd, args);
+}
+
+/** Says what files are; the key of the series they joined, for episodes. */
+export const markVideos = (files: MarkedFile[], what: Mark) => invoke<string | null>('video_mark', { files, what });
+/** The file is again what its name says. */
+export const unmarkVideo = (path: string) => invoke<void>('video_unmark', { path });
+/** The file is not a copy of the film it is shown with. */
+export const standAlone = (path: string) => invoke<void>('video_stand_alone', { path });
+/** What the person writes about a series; what they leave empty is as it was found. */
+export const describeSeries = (key: string, title: string, year: number | null, overview: string) =>
+  invoke<void>('series_describe', { key, title: title.trim() || null, year, overview: overview.trim() || null });
+export const videoDetails = (path: string) => invoke<Details>('video_details', { path });
+
+/** The folder a path is in. */
+export const folderOf = (path: string) => path.replace(/[\\/][^\\/]*$/, '');
+
+/** Words of a release name whose numbers are not an episode's. */
+const NOT_A_NUMBER = /\[[^\]]*\]|\([^)]*\)|\b\d{3,4}[pi]\b|\b(?:x|h\.?)26[45]\b|\b(?:19|20)\d{2}\b|\d\.\d|\b(?:ac|mp|hi)\d+p?\b|\b\d{1,2}bit\b|\b\d+(?:mm|k|fps)\b/gi;
+
+/** The season and episode a file's name seems to give: "S01E05", "1x05", or the last number in it. */
+export function guessNumbers(fileName: string): { season: number | null; episode: number | null } {
+  const stem = fileName.replace(/\.[^.]+$/, '');
+  const both = /\bS(\d{1,2})[ ._-]?E(\d{1,3})/i.exec(stem) ?? /\b(\d{1,2})x(\d{2,3})\b/i.exec(stem);
+  if (both) return { season: Number(both[1]), episode: Number(both[2]) };
+  const numbers = stem.replace(NOT_A_NUMBER, ' ').match(/\d{1,3}(?!\d)/g);
+  return { season: null, episode: numbers ? Number(numbers[numbers.length - 1]) : null };
+}

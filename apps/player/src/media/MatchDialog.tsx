@@ -21,17 +21,26 @@ interface Asked {
 
 const yearOf = (text: string): number | null => (/^(18|19|20)\d{2}$/.test(text.trim()) ? Number(text.trim()) : null);
 
-/** A result's poster, or the kind of title while there is none. */
-function ResultPoster({ path, kind }: { path: string | null; kind: TitleKind }) {
-  const [image, setImage] = useState<string>();
+/** A result: its poster (the kind of title while there is none), its name and year, and a few words. */
+function Result({ candidate: c, kind, disabled, onClick }: { candidate: Candidate; kind: TitleKind; disabled: boolean; onClick: () => void }) {
+  const [poster, setPoster] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
-    void posterOf(path).then((p) => alive && setImage(p));
+    void posterOf(c.posterPath).then((p) => alive && setPoster(p ?? null));
     return () => {
       alive = false;
     };
-  }, [path]);
-  return <span className="mp-match-poster">{image ? <img src={image} alt="" /> : kind === 'movie' ? <IconFileVideo size={18} /> : <IconMonitor size={18} />}</span>;
+  }, [c.posterPath]);
+  return (
+    <ListRow
+      icon={kind === 'movie' ? <IconFileVideo size={18} /> : <IconMonitor size={18} />}
+      picture={poster}
+      title={[c.title, c.year ? `(${c.year})` : ''].filter(Boolean).join(' ')}
+      description={[c.originalTitle && c.originalTitle !== c.title ? c.originalTitle : '', c.overview].filter(Boolean).join(' · ') || undefined}
+      disabled={disabled}
+      onClick={onClick}
+    />
+  );
 }
 
 /**
@@ -93,7 +102,6 @@ export function MatchDialog({ target, onClose }: { target: MatchTarget | null; o
       .finally(() => setBusy(false));
   };
   const nothing = found?.otherKind && target ? strings.match.otherKind(target.kind) : strings.match.nothing;
-  const about = (c: Candidate) => [c.originalTitle && c.originalTitle !== c.title ? c.originalTitle : '', c.overview].filter(Boolean).join(' · ') || undefined;
 
   return (
     <Modal isOpen={target !== null} title={strings.match.title} onClose={onClose} dismissible wide>
@@ -121,16 +129,10 @@ export function MatchDialog({ target, onClose }: { target: MatchTarget | null; o
                 {[found.anyYear && asked.current.year ? strings.match.anyYear(asked.current.year) : '', strings.match.found(found.results.length, found.total)].filter(Boolean).join(' ')}
               </p>
               <div className="mp-match-list">
-                <div role="list" aria-label={strings.match.results}>
+                <div role="list" className="mp-match-results" aria-label={strings.match.results}>
                   {found.results.map((c) => (
                     <div role="listitem" key={c.id}>
-                      <ListRow
-                        icon={<ResultPoster path={c.posterPath} kind={target.kind} />}
-                        title={[c.title, c.year ? `(${c.year})` : ''].filter(Boolean).join(' ')}
-                        description={about(c)}
-                        disabled={busy}
-                        onClick={() => choose(c.id)}
-                      />
+                      <Result candidate={c} kind={target.kind} disabled={busy} onClick={() => choose(c.id)} />
                     </div>
                   ))}
                 </div>

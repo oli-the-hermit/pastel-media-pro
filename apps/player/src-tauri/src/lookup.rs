@@ -348,6 +348,26 @@ fn keep_show(ctx: &Ctx, key: &str, t: &Title, listed: &[Season], episodes: &[Epi
     Ok(matched(ctx, "show", key, &external, asked_at, extras.whole))
 }
 
+/// A file that was looked up as a film and is an episode: what was found for the film goes, and its series is asked
+/// about again, for its name and picture.
+pub fn now_an_episode(conn: &Connection, file_id: i64, series: &str) {
+    unmatch_movie(conn, file_id);
+    let _ = conn.execute("DELETE FROM lookups WHERE kind = 'movie' AND key = ?1", [file_id.to_string()]);
+    ask_again(conn, "show", series);
+}
+
+/// A file that is a film or a clip after all: an episode's name and picture go, and it may be looked up by its name.
+/// A film that was matched before keeps its match.
+pub fn now_a_film(conn: &Connection, file_id: i64) {
+    let key = file_id.to_string();
+    let matched: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM lookups WHERE kind = 'movie' AND key = ?1 AND state IN ('matched', 'chosen'))", [&key], |r| r.get(0)).unwrap_or(false);
+    if !matched {
+        let _ = conn.execute("DELETE FROM metadata WHERE file_id = ?1 AND source IN ('tmdb', 'omdb')", [file_id]);
+        let _ = conn.execute("UPDATE videos SET still = NULL, frames_tried = 0 WHERE file_id = ?1 AND still IN (SELECT hash FROM images WHERE origin = 'tmdb')", [file_id]);
+        let _ = conn.execute("DELETE FROM lookups WHERE kind = 'movie' AND key = ?1 AND state IN ('none', 'failed')", [&key]);
+    }
+}
+
 /// What a person picked a title for: a film's file, or a series with its episodes.
 pub enum Target<'a> {
     Movie(i64),

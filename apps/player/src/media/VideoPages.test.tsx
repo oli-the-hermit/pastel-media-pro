@@ -25,7 +25,17 @@ const ep = (season: number, episode: number, episodeTitle: string | null = null)
 const LIBRARY: Library = {
   ...EMPTY_LIBRARY,
   roots: ['D:\\Videos'],
-  movies: [video('Heat', { year: 1995, fileName: 'Heat (1995).mkv' })],
+  movies: [
+    video('Heat', { year: 1995, fileName: 'Heat (1995).mkv', rating: 7.9, ratingSource: 'TMDB' }),
+    video('Ronin', {
+      year: 1998,
+      path: 'D:/Videos/big.mkv',
+      versions: [
+        { id: 'v90', path: 'D:/Videos/big.mkv', fileName: 'big.mkv', duration: 7300, width: 3840, height: 2160, size: 40e9, missing: false, edition: null },
+        { id: 'v91', path: 'D:/Videos/small.mkv', fileName: 'small.mkv', duration: 7000, width: 1280, height: 720, size: 1e9, missing: false, edition: 'Unrated' },
+      ],
+    }),
+  ],
   series: [{ id: 's0', title: 'Dark', episodes: [ep(0, 1, 'Behind the scenes'), ep(1, 1, 'Secrets'), ep(1, 2), ep(2, 1, 'Beginnings and Endings')] }],
 };
 
@@ -49,6 +59,24 @@ describe('Streaming title pages', () => {
     expect(screen.getByRole('button', { name: strings.videos.play })).toBeTruthy();
     await user.click(screen.getByRole('button', { name: strings.videos.allMovies }));
     expect(screen.getByRole('list', { name: strings.streaming.views.movies.label })).toBeTruthy();
+  });
+
+  it('shows the score as stars, and not the file name of a film that is known', async () => {
+    const user = await open('movies');
+    await user.click(screen.getByRole('button', { name: /Heat/ }));
+    expect(screen.getByRole('img', { name: strings.videos.ratingLabel('TMDB', '7.9') })).toBeTruthy();
+    expect(screen.queryByText(/Heat \(1995\)\.mkv/)).toBeNull();
+  });
+
+  it('lets a film’s version be chosen', async () => {
+    const user = await open('movies');
+    await user.click(screen.getByRole('button', { name: /Ronin/ }));
+    const pick = screen.getByRole('combobox', { name: strings.videos.versions(2) });
+    expect(pick.textContent).toContain('4K');
+    await user.click(pick);
+    await user.click(screen.getByRole('option', { name: /720p · Unrated/ }));
+    expect(screen.getByRole('combobox', { name: strings.videos.versions(2) }).textContent).toContain('720p');
+    expect(screen.getByText(/1998 · .* · 720p/)).toBeTruthy();
   });
 
   it('keeps a keyboard user’s place: Back takes focus on open, the tile gets it back after', async () => {
