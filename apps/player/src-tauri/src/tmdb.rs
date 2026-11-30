@@ -8,6 +8,8 @@
 
 use crate::online::{Failure, Http};
 use serde_json::Value;
+use std::cell::Cell;
+use std::time::{Duration, Instant};
 
 pub const POSTER: &str = "w342";
 pub const BACKDROP: &str = "w1280";
@@ -217,16 +219,48 @@ impl<'a> Tmdb<'a> {
     }
 }
 
-/// The IMDb rating of a title, from OMDb; nothing when OMDb has none for it.
-pub fn imdb_rating(http: &Http, key: &str, imdb_id: &str) -> Result<Option<f64>, Failure> {
-    let base = crate::online::base("OMDB", "https://www.omdbapi.com");
-    let answer = http.json(&format!("{base}/"), &[("i", imdb_id), ("apikey", key)], None)?;
-    if answer.get("Response").and_then(Value::as_str) == Some("False") {
-        // "Invalid API key!" comes as an answer, not as a status
-        let why = answer.get("Error").and_then(Value::as_str).unwrap_or_default().to_lowercase();
-        return if why.contains("key") { Err(Failure::Unauthorized) } else { Ok(None) };
+/// After OMDb said that a day's lookups are used up, how long it is left alone.
+const OMDB_REST: Duration = Duration::from_secs(3600);
+
+/// OMDb, asked with one key.
+pub struct Omdb {
+    pub base: String,
+    pub key: String,
+    /// When it said that the day's lookups are used up.
+    spent: Cell<Option<Instant>>,
+}
+
+impl Omdb {
+    pub fn new(key: String) -> Omdb {
+        Omdb::at(crate::online::base("OMDB", "https://www.omdbapi.com"), key)
     }
-    Ok(answer.get("imdbRating").and_then(Value::as_str).and_then(|r| r.parse::<f64>().ok()).filter(|r| *r > 0.0))
+
+    pub fn at(base: String, key: String) -> Omdb {
+        Omdb { base, key, spent: Cell::new(None) }
+    }
+
+    /// The IMDb rating of a title; nothing when OMDb has none for it.
+    pub fn rating(&self, http: &Http, imdb_id: &str) -> Result<Option<f64>, Failure> {
+        if self.spent.get().is_some_and(|at| at.elapsed() < OMDB_REST) {
+            return Err(Failure::Limit);
+        }
+        let answer = http.json(&format!("{}/", self.base), &[("i", imdb_id), ("apikey", &self.key)], None).and_then(|answer| {
+            if answer.get("Response").and_then(Value::as_str) != Some("False") {
+                return Ok(answer.get("imdbRating").and_then(Value::as_str).and_then(|r| r.parse::<f64>().ok()).filter(|r| *r > 0.0));
+            }
+            // "Invalid API key!" can come as an answer, not as a status
+            let why = answer.get("Error").and_then(Value::as_str).unwrap_or_default().to_lowercase();
+            match why {
+                w if w.contains("limit") => Err(Failure::Limit),
+                w if w.contains("key") => Err(Failure::Unauthorized),
+                _ => Ok(None),
+            }
+        });
+        if answer == Err(Failure::Limit) {
+            self.spent.set(Some(Instant::now()));
+        }
+        answer
+    }
 }
 
 #[cfg(test)]
@@ -318,12 +352,17 @@ mod tests {
             ("/?i=tt0000002&apikey=k", 200, br#"{"Title":"New","imdbRating":"N/A","Response":"True"}"#.to_vec()),
             ("/?i=tt0133093&apikey=bad", 200, br#"{"Response":"False","Error":"Invalid API key!"}"#.to_vec()),
         ]);
-        std::env::set_var("PASTEL_OMDB_URL", &fake.url);
         let http = Http::new();
-        assert_eq!(imdb_rating(&http, "k", "tt0133093"), Ok(Some(8.7)));
-        assert_eq!(imdb_rating(&http, "k", "tt0000001"), Ok(None));
-        assert_eq!(imdb_rating(&http, "k", "tt0000002"), Ok(None));
-        assert_eq!(imdb_rating(&http, "bad", "tt0133093"), Err(Failure::Unauthorized));
-        std::env::remove_var("PASTEL_OMDB_URL");
+        let omdb = Omdb::at(fake.url.clone(), "k".into());
+        assert_eq!(omdb.rating(&http, "tt0133093"), Ok(Some(8.7)));
+        assert_eq!(omdb.rating(&http, "tt0000001"), Ok(None));
+        assert_eq!(omdb.rating(&http, "tt0000002"), Ok(None));
+        assert_eq!(Omdb::at(fake.url.clone(), "bad".into()).rating(&http, "tt0133093"), Err(Failure::Unauthorized));
+        // The day's lookups are used up: OMDb is left alone for a while
+        fake.set("/?i=tt0000002&apikey=k", 401, br#"{"Response":"False","Error":"Request limit reached!"}"#.to_vec());
+        assert_eq!(omdb.rating(&http, "tt0000002"), Err(Failure::Limit));
+        let asked = fake.asked().len();
+        assert_eq!(omdb.rating(&http, "tt0133093"), Err(Failure::Limit));
+        assert_eq!(fake.asked().len(), asked);
     }
 }

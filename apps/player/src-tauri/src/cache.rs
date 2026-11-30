@@ -104,6 +104,8 @@ pub fn clear(conn: &Connection, cache: &Path) -> usize {
          UPDATE videos SET frames_tried = 1;
          DELETE FROM images WHERE origin <> 'own';"
     ));
+    // What TMDB gave is fetched again, by the id each title was matched with.
+    let _ = crate::lookup::ask_all_again(conn);
     remove_files(cache, &gone);
     gone.len()
 }
@@ -161,6 +163,7 @@ pub fn cache_clear(app: AppHandle) -> Result<CacheInfo, String> {
         clear(&conn, &images_dir(&app));
         info(&conn)
     };
+    crate::online_work::start_over(&app);
     changed(&app);
     Ok(now)
 }
@@ -229,7 +232,8 @@ mod tests {
         picture(&conn, &cache, "show", "backdrop", "frame", 10, 1);
         conn.execute_batch(
             "UPDATE videos SET poster = 'mine', backdrop = 'frame' WHERE file_id = 1;
-             INSERT INTO shows(key, source, backdrop, fetched_at) VALUES ('dark', 'frame', 'show', 1);",
+             INSERT INTO shows(key, source, backdrop, fetched_at) VALUES ('dark', 'frame', 'show', 1);
+             INSERT INTO lookups(kind, key, state, external_id, tried_at) VALUES ('movie', '1', 'matched', 'tmdb:603', 9), ('movie', '2', 'none', NULL, 9);",
         )
         .unwrap();
         assert_eq!(clear(&conn, &cache), 2);
@@ -238,6 +242,8 @@ mod tests {
         assert_eq!((poster.as_deref(), backdrop), (Some("mine"), None));
         let show: Option<String> = conn.query_row("SELECT backdrop FROM shows WHERE key = 'dark'", [], |r| r.get(0)).unwrap();
         assert_eq!(show, None);
+        let tried: Vec<i64> = conn.prepare("SELECT tried_at FROM lookups ORDER BY key").unwrap().query_map([], |r| r.get(0)).unwrap().flatten().collect();
+        assert_eq!(tried, [0, 9], "a matched title's pictures are fetched again");
         std::fs::remove_dir_all(cache).ok();
     }
 

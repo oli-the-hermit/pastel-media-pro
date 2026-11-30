@@ -22,8 +22,8 @@ export interface OnlineStatus {
   matched: number;
   unmatched: number;
   waiting: number;
-  /** Why lookups stopped: the key was refused, or there is no connection. */
-  trouble: 'key' | 'offline' | null;
+  /** Why lookups stopped: the key was refused, there is no connection, or TMDB has a fault. */
+  trouble: 'key' | 'offline' | 'service' | null;
   /** Covers of albums that have none are looked for at MusicBrainz (no key needed). */
   albumCovers: boolean;
 }

@@ -282,7 +282,8 @@ export const strings = {
     waiting: (n: number) => (n === 1 ? '1 waiting' : `${n.toLocaleString()} waiting`),
     lookUpNow: 'Look up now',
     troubleKey: 'TMDB no longer accepts the key. Remove it and save a new one.',
-    troubleOffline: 'No answer from TMDB. Lookups go on the next time you open your library, or with Look up now.',
+    troubleOffline: 'No connection to TMDB. Lookups go on by themselves when it is back.',
+    troubleService: 'TMDB is having problems. Lookups go on by themselves in a moment.',
     languageLabel: 'Language of titles and descriptions',
     languageHint: 'When TMDB has no text in it, a title keeps what it has. Changing it looks everything up again.',
     languages: {
