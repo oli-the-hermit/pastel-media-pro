@@ -4,6 +4,7 @@ use tauri::{DragDropEvent, Manager, WindowEvent};
 mod bridge;
 pub mod art;
 pub mod cache;
+mod categories;
 mod choices;
 pub mod corrections;
 pub mod db;

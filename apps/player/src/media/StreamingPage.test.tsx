@@ -20,15 +20,15 @@ const video = (title: string, more: Partial<LibVideo> = {}): LibVideo => ({
   ...more,
 });
 
-const heat = video('Heat', { year: 1995, duration: 10200, addedAt: 30 });
-const ronin = video('Ronin', { year: 1998, duration: 7300, addedAt: 20 });
+const heat = video('Heat', { year: 1995, duration: 10200, addedAt: 30, categories: ['crime', 'drama'] });
+const ronin = video('Ronin', { year: 1998, duration: 7300, addedAt: 20, categories: ['action', 'crime'] });
 const jamboo = video('Coco Jamboo', { year: 1996, duration: 215, addedAt: 10 });
 const [e1, e2, e3] = [1, 2, 3].map((e) => video('Dark', { season: e < 3 ? 1 : 2, episode: e < 3 ? e : 1, duration: 3000, addedAt: 5 }));
 const LIBRARY: Library = {
   ...EMPTY_LIBRARY,
   roots: ['D:/Videos'],
   movies: [heat, ronin, jamboo],
-  series: [{ id: 's0', title: 'Dark', episodes: [e1, e2, e3] }],
+  series: [{ id: 's0', title: 'Dark', categories: ['anime', 'drama'], episodes: [e1, e2, e3] }],
 };
 
 const home = strings.streaming.home;
@@ -131,5 +131,26 @@ describe('Streaming', () => {
     const episodes = within(screen.getByRole('region', { name: strings.videos.season(1) })).getAllByRole('listitem').map((li) => li.textContent);
     expect(episodes[0]).toContain(strings.videos.watched);
     expect(episodes[1]).toContain('left');
+  });
+
+  it('groups films and series by category, as tabs, and remembers one for each', async () => {
+    const user = open();
+    const tabs = () => screen.getByRole('radiogroup', { name: strings.streaming.categoriesLabel });
+    const names = () => within(tabs()).getAllByRole('radio').map((r) => r.textContent);
+    const shown = () => titles(document.querySelector('.ps-title-grid, .mp-streaming') as HTMLElement);
+    expect(screen.queryByRole('radiogroup', { name: strings.streaming.categoriesLabel })).toBeNull();
+    await section(user, 'movies');
+    expect(names()).toEqual(['All', 'Action', 'Crime', 'Drama']);
+    await user.click(within(tabs()).getByRole('radio', { name: 'Drama' }));
+    expect(shown()).toEqual(['Heat']);
+    await section(user, 'series');
+    expect(names()).toEqual(['All', 'Anime', 'Drama']);
+    await section(user, 'movies');
+    expect(within(tabs()).getByRole('radio', { name: 'Drama' }).getAttribute('aria-checked')).toBe('true');
+    await user.click(within(tabs()).getByRole('radio', { name: 'All' }));
+    expect(shown()).toEqual(['Heat', 'Ronin']);
+    // Clips have none
+    await section(user, 'clips');
+    expect(screen.queryByRole('radiogroup', { name: strings.streaming.categoriesLabel })).toBeNull();
   });
 });

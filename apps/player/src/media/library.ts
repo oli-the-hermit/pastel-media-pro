@@ -58,6 +58,8 @@ export interface LibVideo {
   /** From a `.nfo` or a sidecar beside the file. */
   overview?: string | null;
   genres?: string[];
+  /** What it is grouped by (the desktop app's `categories.rs`): "anime", "drama"… */
+  categories?: string[];
   /** Images in the library's cache (`usePoster`): the art beside the file, or for a backdrop that has none, a frame of the video. */
   poster?: string | null;
   backdrop?: string | null;
@@ -119,6 +121,8 @@ export interface LibSeries {
   year?: number | null;
   overview?: string | null;
   genres?: string[];
+  /** What it is grouped by, as a film is. */
+  categories?: string[];
   rating?: number | null;
   ratingSource?: string | null;
   /** TMDB knows this series. */

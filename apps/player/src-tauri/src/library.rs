@@ -80,6 +80,8 @@ pub struct LibVideo {
     /// From a `.nfo` or a sidecar.
     pub overview: Option<String>,
     pub genres: Vec<String>,
+    /// What it is grouped by (`categories.rs`).
+    pub categories: Vec<String>,
     /// Images (`library_image`): the art beside the file, or for a backdrop that has none, a frame of the video.
     pub poster: Option<String>,
     pub backdrop: Option<String>,
@@ -154,6 +156,8 @@ pub struct LibSeries {
     pub year: Option<u16>,
     pub overview: Option<String>,
     pub genres: Vec<String>,
+    /// What it is grouped by (`categories.rs`).
+    pub categories: Vec<String>,
     pub rating: Option<f64>,
     /// "IMDb" (through OMDb), "TMDB", or nothing for a rating from `tvshow.nfo`.
     pub rating_source: Option<String>,
@@ -862,6 +866,7 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
                     height: r.get(13)?,
                     overview: r.get(17)?,
                     genres: r.get::<_, Option<String>>(18)?.map(|g| g.split(", ").map(String::from).collect()).unwrap_or_default(),
+                    categories: vec![],
                     added_at: r.get(20)?,
                     size: r.get::<_, i64>(30)?.max(0) as u64,
                     hdr: r.get(31)?,
@@ -888,6 +893,7 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
     describe_series(conn, &mut lib.series)?;
     let same = same_film(conn)?;
     lib.movies = group_versions(std::mem::take(&mut lib.movies), &same);
+    crate::categories::describe(conn, &mut lib)?;
     // An album with no year in its tags takes the one found online with its cover.
     if lib.albums.iter().any(|a| a.year.is_none()) {
         let years: HashMap<String, u32> = conn

@@ -3,15 +3,15 @@ import { Combobox, EmptyState, FilterChips, IconButton, IconFileVideo, IconMonit
 import { strings } from '../strings';
 import { useHistory } from './history';
 import { AddButtons } from './LibraryFolders';
-import { EMPTY_LIBRARY, type LibVideo, type Library } from './library';
+import { EMPTY_LIBRARY, usePosters, type LibVideo, type Library } from './library';
 import { LookDialog } from './LookDialog';
 import { refreshOnline, useOnline, usePeople } from './online';
 import { PersonPage, type PersonRef } from './PersonPage';
 import { useRemembered } from './remember';
 import { SortMenu } from './SortMenu';
 import {
-  SERIES_SORTS, STREAMING_SECTIONS, VIDEO_SORTS, WATCH_FILTERS, keep, searchStreaming, seriesState, shelve, sortSeries, sortVideos, suggestStreaming,
-  videoState, withPeople, type StreamingSection, type VideoSort, type Watch,
+  SERIES_SORTS, STREAMING_SECTIONS, VIDEO_SORTS, WATCH_FILTERS, categoriesIn, inCategory, keep, searchStreaming, seriesState, shelve, sortSeries, sortVideos,
+  suggestStreaming, videoState, withPeople, type Category, type StreamingSection, type VideoSort, type Watch,
 } from './streaming';
 import { StreamingHome, type OpenTitle } from './StreamingHome';
 import { CastCard, SeriesGrid, SeriesTitle, VideoGrid, VideoTitle } from './VideoPages';
@@ -61,13 +61,14 @@ type OpenedPerson = { person: PersonRef };
  * Streaming (D15): films, series and clips. Its sections are Home (a banner and rows of suggestions) and the three
  * shelves. Controls as on every media page (ux.md §6): the sections, a segmented control, above; the search, a
  * field across the page, with Add a folder / Add files as bare icons at its end; and on a shelf, what was watched
- * as chips with the sort, a quiet menu, at the end. The search looks through all three shelves: on Home it lists
+ * as chips with the sort, a quiet menu, at the end. Movies and Series have their categories as tabs under the sections. The search looks through all three shelves: on Home it lists
  * what it finds of each, on a shelf it narrows that shelf.
  */
 export function StreamingPage({ library }: { library: Library | null }) {
   const [section, setSection] = useState<StreamingSection>('home');
   const [query, setQuery] = useState('');
   const [watch, setWatch] = useState<Watch>('all');
+  const [picked, setPicked] = useState<{ movies: Category; series: Category }>({ movies: 'all', series: 'all' });
   const [sorts, setSorts] = useRemembered<Record<Shelf, VideoSort>>('pastelmedia_streaming_sort', DEFAULT_SORTS, (v) => !!v && typeof v === 'object');
   const [opened, setOpened] = useState<Opened | null>(null);
   const [person, setPerson] = useState<OpenedPerson | null>(null);
@@ -84,28 +85,45 @@ export function StreamingPage({ library }: { library: Library | null }) {
 
   const orders = section === 'series' ? SERIES_SORTS : VIDEO_SORTS;
   const sort = section !== 'home' && orders.includes(sorts[section]) ? sorts[section] : 'az';
-  const films = useMemo(() => sortVideos(keep(found.films, watch, (v) => videoState(v, history)), sort, history), [found, watch, sort, history]);
+  // The categories of the shelf that is open. One whose last title is gone shows everything again.
+  const tabs = useMemo(() => (section === 'movies' ? categoriesIn(shelves.films) : section === 'series' ? categoriesIn(shelves.series) : []), [section, shelves]);
+  const asked = section === 'movies' || section === 'series' ? picked[section] : 'all';
+  const category = tabs.includes(asked) ? asked : 'all';
+  const films = useMemo(
+    () => sortVideos(keep(inCategory(found.films, section === 'movies' ? category : 'all'), watch, (v) => videoState(v, history)), sort, history),
+    [found, section, category, watch, sort, history],
+  );
   const clips = useMemo(() => sortVideos(keep(found.clips, watch, (v) => videoState(v, history)), sort, history), [found, watch, sort, history]);
-  const series = useMemo(() => sortSeries(keep(found.series, watch, (s) => seriesState(s, history)), sort, history), [found, watch, sort, history]);
+  const series = useMemo(
+    () => sortSeries(keep(inCategory(found.series, section === 'series' ? category : 'all'), watch, (s) => seriesState(s, history)), sort, history),
+    [found, section, category, watch, sort, history],
+  );
 
+  const titles = useMemo(() => suggestStreaming(shelves, query), [shelves, query]);
+  const art = usePosters(
+    useMemo(() => [...titles.map((t) => t.picture), ...people.slice(0, 4).map((p) => p.face)], [titles, people]),
+    'tile',
+  );
   const suggestions = useMemo<ComboboxOption[]>(
     () => [
-      ...suggestStreaming(shelves, query).map((s) => ({
+      ...titles.map((s, i) => ({
         id: `${s.kind}:${s.id}`,
         label: s.label || strings.videos.unknownSeries,
         detail: s.detail || undefined,
         group: strings.streaming.kinds[s.kind],
         icon: s.kind === 'series' ? <IconMonitor size={16} /> : <IconFileVideo size={16} />,
+        picture: art[i] ?? null,
       })),
-      ...people.slice(0, 4).map((p) => ({
+      ...people.slice(0, 4).map((p, i) => ({
         id: `person:${p.id}`,
         label: p.name,
         detail: strings.videos.titles(p.films.length + p.series.length),
         group: strings.streaming.people,
         icon: <IconUser size={16} />,
+        picture: art[titles.length + i] ?? null,
       })),
     ],
-    [shelves, query, people],
+    [titles, people, art],
   );
 
   // Closing a title's page puts the focus back on the tile that opened it, so a keyboard user keeps their place.
@@ -194,6 +212,7 @@ export function StreamingPage({ library }: { library: Library | null }) {
         onOpen={open}
         onSeeAll={(to, order) => {
           setWatch('all');
+          setPicked({ movies: 'all', series: 'all' });
           if (to !== 'home') setSorts({ ...sorts, [to]: order });
           setSection(to);
         }}
@@ -235,6 +254,18 @@ export function StreamingPage({ library }: { library: Library | null }) {
         <div className="mp-page-head">
           <SegmentedControl options={SECTIONS} value={section} onChange={setSection} ariaLabel={strings.streaming.viewsLabel} />
         </div>
+        {(section === 'movies' || section === 'series') && tabs.length > 0 && (
+          <FilterChips
+            variant="tabs"
+            options={[
+              { value: 'all', label: strings.streaming.allCategories },
+              ...tabs.map((c) => ({ value: c, label: c === 'all' ? strings.streaming.allCategories : strings.streaming.categories[c] })),
+            ]}
+            value={category}
+            onChange={(c: Category) => setPicked({ ...picked, [section]: c })}
+            ariaLabel={strings.streaming.categoriesLabel}
+          />
+        )}
         <div className="mp-page-head">
           <Combobox
             variant="search"

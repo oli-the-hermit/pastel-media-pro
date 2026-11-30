@@ -158,6 +158,25 @@ pub fn find(conn: &Connection, query: &str, most: usize) -> rusqlite::Result<Vec
     Ok(ids.into_iter().filter_map(|id| of(conn, id as u64).ok().flatten()).collect())
 }
 
+/// Where the faces of those who have none yet can be had, out of the titles they are in.
+fn faces(conn: &Connection, people: &[PersonInfo]) -> Vec<art::Want> {
+    let Ok(mut titles) = conn.prepare("SELECT DISTINCT d.json FROM credits c JOIN tmdb_docs d ON d.kind = c.kind AND d.id = c.title AND d.sub = '' WHERE c.person = ?1 LIMIT 3") else {
+        return vec![];
+    };
+    people
+        .iter()
+        .filter(|p| p.face.is_none())
+        .filter_map(|p| {
+            let kept: Vec<String> = titles.query_map([p.id as i64], |r| r.get(0)).ok()?.flatten().collect();
+            let path = kept.iter().find_map(|json| {
+                let t: Title = serde_json::from_str(json).ok()?;
+                t.cast.into_iter().chain(t.crew).find(|x| x.id == p.id && x.photo.is_some())?.photo
+            })?;
+            Some(art::Want { kind: "person", id: p.id, role: "face", path })
+        })
+        .collect()
+}
+
 /// A title someone is known for.
 #[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
@@ -315,7 +334,9 @@ pub async fn people_find(app: AppHandle, query: String) -> Result<Vec<PersonInfo
     library::ensure_ready(&app)?;
     let db = app.state::<Db>();
     let conn = db.conn()?;
-    find(&conn, &query, 12).map_err(|e| e.to_string())
+    let people = find(&conn, &query, 12).map_err(|e| e.to_string())?;
+    art::want(&app, faces(&conn, &people));
+    Ok(people)
 }
 
 #[cfg(test)]
@@ -325,6 +346,20 @@ mod tests {
 
     fn person(id: u64, name: &str, role: &str) -> Person {
         Person { id, name: name.into(), role: Some(role.into()), photo: None }
+    }
+
+    #[test]
+    fn faces_are_asked_for_where_a_title_has_one() {
+        let conn = library();
+        let with = |id: u64, photo: &str| Person { photo: Some(photo.into()), ..person(id, "Akira Kurosawa", "Director") };
+        keep(&conn, "movie", &Title { id: 13, crew: vec![with(2, "/k.jpg")], ..Default::default() }).unwrap();
+        let doc = |t: Title| conn.execute("INSERT INTO tmdb_docs(kind, id, sub, lang, json, fetched_at) VALUES ('movie', ?1, '', 'en', ?2, 1)", params![t.id as i64, serde_json::to_string(&t).unwrap()]).unwrap();
+        doc(Title { id: 10, crew: vec![person(2, "Akira Kurosawa", "Director")], ..Default::default() });
+        doc(Title { id: 13, crew: vec![with(2, "/k.jpg")], ..Default::default() });
+        let found = find(&conn, "kurosawa", 5).unwrap();
+        let wants = faces(&conn, &found);
+        assert_eq!(wants.iter().map(|w| (w.id, w.role, w.path.as_str())).collect::<Vec<_>>(), [(2, "face", "/k.jpg")]);
+        assert!(faces(&conn, &find(&conn, "mifune", 5).unwrap()).is_empty(), "nothing has one");
     }
 
     fn library() -> Connection {

@@ -209,6 +209,8 @@ const NOBODY: PersonInfo[] = [];
 export function usePeople(query: string): PersonInfo[] {
   const [found, setFound] = useState<{ query: string; people: PersonInfo[] }>({ query: '', people: NOBODY });
   const asked = query.trim();
+  // Faces that were not here yet are fetched, and come a moment later.
+  const pictures = useArts();
   useEffect(() => {
     if (asked.length < 2 || !isDesktop()) return;
     let alive = true;
@@ -219,7 +221,7 @@ export function usePeople(query: string): PersonInfo[] {
       alive = false;
       window.clearTimeout(id);
     };
-  }, [asked]);
+  }, [asked, pictures]);
   // Those of the words before stay until the new ones are there; an empty search finds nobody.
   return asked.length < 2 ? NOBODY : found.people;
 }
