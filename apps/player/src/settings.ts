@@ -13,9 +13,14 @@ export interface Settings {
   showStreaming: boolean;
   /** Adding to the library shows the files found first, to check (ux.md §2b); its own checkbox turns it off. */
   showReview: boolean;
+  /** The next episode plays by itself when one ends. */
+  playNext: boolean;
+  /** The languages that come first: a two-letter code, or nothing for the file's own. Subtitles can also be 'off'. */
+  audioLanguage: string;
+  subtitleLanguage: string;
 }
 
-export const DEFAULT_SETTINGS: Settings = { startOn: 'player', showStreaming: true, showReview: true };
+export const DEFAULT_SETTINGS: Settings = { startOn: 'player', showStreaming: true, showReview: true, playNext: true, audioLanguage: '', subtitleLanguage: '' };
 
 const KEY = 'pastelmedia_settings';
 const LAST_PAGE_KEY = 'pastelmedia_last_page';
@@ -31,10 +36,14 @@ function storage(): Storage | null {
 function read(): Settings {
   try {
     const saved = JSON.parse(storage()?.getItem(KEY) ?? '{}') as Partial<Settings>;
+    const code = (v: unknown) => typeof v === 'string' && /^([a-z]{2}|off)?$/.test(v);
     return {
       startOn: (['player', 'music', 'streaming', 'last'] as const).includes(saved.startOn as StartPage) ? (saved.startOn as StartPage) : DEFAULT_SETTINGS.startOn,
       showStreaming: typeof saved.showStreaming === 'boolean' ? saved.showStreaming : DEFAULT_SETTINGS.showStreaming,
       showReview: typeof saved.showReview === 'boolean' ? saved.showReview : DEFAULT_SETTINGS.showReview,
+      playNext: typeof saved.playNext === 'boolean' ? saved.playNext : DEFAULT_SETTINGS.playNext,
+      audioLanguage: code(saved.audioLanguage) && saved.audioLanguage !== 'off' ? saved.audioLanguage! : DEFAULT_SETTINGS.audioLanguage,
+      subtitleLanguage: code(saved.subtitleLanguage) ? saved.subtitleLanguage! : DEFAULT_SETTINGS.subtitleLanguage,
     };
   } catch {
     return DEFAULT_SETTINGS;

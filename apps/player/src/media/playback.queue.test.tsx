@@ -2,7 +2,7 @@ import { act, renderHook } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { resetHistory } from './history';
-import type { LibTrack } from './library';
+import type { LibSeries, LibTrack, LibVideo } from './library';
 import { PlaybackProvider, usePlayback } from './playback';
 import { readLastSession } from './session';
 
@@ -113,5 +113,32 @@ describe('The queue, edited while it plays', () => {
     const kept = readLastSession();
     expect(ids(kept?.queue ?? [])).toBe('t1 t2 t5 t3 t4');
     expect(kept?.index).toBe(1);
+  });
+});
+
+describe('Videos one after the other', () => {
+  const episode = (n: number): LibVideo => ({ id: `e${n}`, title: 'Trigun', year: null, season: 1, episode: n, episodeTitle: null, fileName: `${n}.mkv`, path: `D:/Trigun/${n}.mkv` });
+  const series: LibSeries = { id: 's1', key: 'trigun', title: 'Trigun', episodes: [episode(1), episode(2), episode(3)] };
+
+  it('go on in their series, both ways, and end with it', () => {
+    const p = playing();
+    act(() => p.current.playVideo(episode(2), { source: { series }, fromStart: true }));
+    expect([p.current.previousVideo?.id, p.current.video?.id, p.current.nextVideo?.id]).toEqual(['e1', 'e2', 'e3']);
+    act(() => p.current.next());
+    expect([p.current.video?.id, p.current.nextVideo]).toEqual(['e3', null]);
+    act(() => p.current.next());
+    expect(p.current.video?.id).toBe('e3');
+    act(() => p.current.previous());
+    expect(p.current.video?.id).toBe('e2');
+    act(() => p.current.stop());
+    expect([p.current.video, p.current.nextVideo]).toEqual([null, null]);
+  });
+
+  it('opened together play as a list; a film alone has nothing after it', () => {
+    const p = playing();
+    act(() => p.current.playOpened([{ kind: 'video', ...episode(1) }, { kind: 'audio', ...song(1) }, { kind: 'video', ...episode(2) }]));
+    expect(p.current.nextVideo?.id).toBe('e2');
+    act(() => p.current.playVideo(episode(1)));
+    expect(p.current.nextVideo).toBeNull();
   });
 });

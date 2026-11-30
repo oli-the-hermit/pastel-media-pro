@@ -4,6 +4,7 @@ use tauri::{DragDropEvent, Manager, WindowEvent};
 mod bridge;
 pub mod art;
 pub mod cache;
+mod choices;
 pub mod corrections;
 pub mod db;
 pub mod details;
@@ -70,9 +71,10 @@ pub fn run() {
             if let Ok(dir) = app.path().app_data_dir() {
                 app.state::<db::Db>().set_path(dir.join("library.db"));
             }
-            // A debug build checked from a browser: no window, no engine; the page's IPC comes over localhost.
+            // A debug build checked from a browser: no window, an engine that shows nothing; the page's IPC comes over localhost.
             #[cfg(debug_assertions)]
             if bridge::start(app.handle()) {
+                engine::start_unseen(app.handle());
                 return Ok(());
             }
             engine::start(app.handle());
@@ -84,6 +86,10 @@ pub fn run() {
             engine::engine_command,
             engine::engine_set,
             engine::engine_status,
+            engine::engine_tracks,
+            engine::engine_pick_subtitle,
+            choices::choice_get,
+            choices::choice_set,
             library::library_get,
             library::library_cover,
             art::library_image,

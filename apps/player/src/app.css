@@ -30,6 +30,62 @@ body {
   box-shadow: 0 0 0 100vmax var(--ps-bg);
 }
 
+/* Full screen: the player lies over the whole window. The rest of the page is not drawn: the picture is behind it. */
+.mp-full-screen .mp-app-layer {
+  visibility: hidden;
+}
+.mp-full-screen .mp-video {
+  position: fixed;
+  inset: 0;
+  z-index: var(--ps-z-sticky);
+  visibility: visible;
+}
+.mp-full-screen .mp-video > .mp-video-player {
+  border-radius: 0;
+}
+/* The player holds the focus for its keys from the start: no ring around a film. Its controls show theirs. */
+.mp-video-player:focus-visible {
+  outline: none;
+}
+
+/* A series' episodes, over the end side of the picture. */
+.mp-episodes-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-12);
+  min-height: 0;
+  padding: var(--ps-space-16);
+}
+.mp-episodes-panel-list {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--ps-space-16);
+  min-height: 0;
+  overflow-y: auto;
+}
+.mp-episode-in-panel {
+  --ps-episode-card-width: 100%;
+
+  flex: none;
+}
+
+/* A video that ended: what to do now, over its last frame. */
+.mp-end {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--ps-space-32);
+  min-height: 100%;
+  padding: calc(var(--ps-space-48) * 2) var(--ps-space-48);
+}
+.mp-end-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--ps-space-12);
+}
+
 /* The app sits in a positioned layer after the browser's video element, so it paints above it. */
 .mp-app-layer {
   position: relative;

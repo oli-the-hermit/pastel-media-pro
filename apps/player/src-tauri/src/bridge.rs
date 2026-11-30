@@ -121,6 +121,13 @@ fn to_value<T: serde::Serialize>(v: T) -> Result<Value, String> {
 /// The commands the pages use, called as the window would call them.
 fn dispatch(app: &AppHandle, queue: &Arc<Queue>, cmd: &str, args: &Value) -> Result<Value, String> {
     match cmd {
+        "engine_load" => to_value(block(crate::engine::engine_load(app.clone(), app.state(), app.state(), arg(args, "path")?, arg(args, "start")?, arg(args, "paused")?, arg(args, "languages")?))?),
+        "engine_command" => to_value(block(crate::engine::engine_command(app.state(), arg(args, "args")?))?),
+        "engine_set" => to_value(block(crate::engine::engine_set(app.state(), arg(args, "name")?, arg(args, "value")?))?),
+        "engine_status" => to_value(block(crate::engine::engine_status(app.state()))?),
+        "engine_tracks" => to_value(block(crate::engine::engine_tracks(app.state()))?),
+        "choice_get" => to_value(block(crate::choices::choice_get(app.clone(), arg(args, "path")?, arg(args, "series")?))?),
+        "choice_set" => to_value(block(crate::choices::choice_set(app.clone(), arg(args, "path")?, arg(args, "series")?, arg(args, "choice")?))?),
         "library_get" => to_value(block(library::library_get(app.clone()))?),
         "library_cover" => to_value(block(library::library_cover(app.clone(), app.state(), arg(args, "albumId")?))?),
         "library_image" => to_value(block(crate::art::library_image(app.clone(), arg(args, "hash")?))?),
@@ -198,7 +205,7 @@ fn dispatch(app: &AppHandle, queue: &Arc<Queue>, cmd: &str, args: &Value) -> Res
         "place_relink" => to_value(crate::relink::place_relink(app.clone(), arg(args, "placeId")?, arg(args, "folder")?)?),
         "open_launched" => Ok(json!(false)),
         "open_take" => Ok(json!([])),
-        // Playback and the window itself aren't part of the bridge (no window, no engine).
+        // The window itself isn't part of the bridge; its engine shows nothing and makes no sound.
         _ if cmd.starts_with("plugin:") => Ok(Value::Null),
         _ => Err(format!("{cmd} isn't available in the browser bridge")),
     }

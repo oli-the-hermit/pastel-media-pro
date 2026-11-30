@@ -1,8 +1,15 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { isBlockingOverlayOpen, VideoPlayer } from '@pastel-studio/react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Button, IconSkip, IconViewList, isBlockingOverlayOpen, PlayerControl, VideoPlayer } from '@pastel-studio/react';
 import { isDesktop } from '@pastel-studio/desktop';
+import { strings } from '../strings';
 import { engine } from './engine';
+import type { Library } from './library';
 import { usePlayback } from './playback';
+import { videoName } from './streaming';
+import { useTracks } from './useTracks';
+import { useUpNext } from './useUpNext';
+import { EndScreen, EpisodesPanel, UpNext } from './VideoExtras';
+import { shownChapters, SKIP_SHOWN, skipsOf } from './watching';
 
 /** A CSS color as #rrggbb, for mpv's background (the bars beside the picture). */
 function hex(cssColor: string): string {
@@ -21,12 +28,12 @@ const IDLE_MS = 2600;
  * True once nothing has moved for a while, while a video plays: the player hides its controls and the pointer.
  * It listens on the window and only counts a pointer that really moved: the picture is drawn by the engine behind
  * the page, where the design system's own timer (VideoPlayer `autoHide`) kept being woken with nothing moving.
- * A pause, a move, a press or a key brings the controls back; an open menu or dialog keeps them.
+ * A pause, a move, a press or a key brings the controls back; an open menu or dialog keeps them, and so does `held`.
  */
-function useWatchingIdle(playing: boolean): boolean {
+function useWatchingIdle(playing: boolean, held: boolean): boolean {
   const [idle, setIdle] = useState(false);
   const isPlaying = useRef(playing);
-  isPlaying.current = playing;
+  isPlaying.current = playing && !held;
   const wake = useRef<() => void>(() => {});
   useEffect(() => {
     let timer = 0;
@@ -63,12 +70,43 @@ function useWatchingIdle(playing: boolean): boolean {
   }, []);
   // Paused or ended: the controls come back, and the wait starts again when it plays.
   useEffect(() => {
-    if (!playing) wake.current();
-  }, [playing]);
+    if (!playing || held) wake.current();
+  }, [playing, held]);
   return idle;
 }
 
+/**
+ * Full screen, kept by the page's root. The player's own would put a black sheet between the page and the picture,
+ * which the engine draws behind the window; the root has none. The stylesheet then spreads the player over the page.
+ */
+function useFullScreen(): { active: boolean; onToggle: () => void } {
+  const [active, setActive] = useState(false);
+  useEffect(() => {
+    const root = document.documentElement;
+    const sync = () => {
+      const on = document.fullscreenElement === root;
+      setActive(on);
+      root.classList.toggle('mp-full-screen', on);
+    };
+    document.addEventListener('fullscreenchange', sync);
+    return () => {
+      document.removeEventListener('fullscreenchange', sync);
+      root.classList.remove('mp-full-screen');
+      if (document.fullscreenElement === root) void document.exitFullscreen().catch(() => {});
+    };
+  }, []);
+  const onToggle = useCallback(() => {
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+    else void document.documentElement.requestFullscreen?.().catch(() => {});
+  }, []);
+  return { active, onToggle };
+}
+
+/** How high the controls stand over the picture, about: subtitles move up out of their way while they show. */
+const DOCK = 120;
+
 interface VideoViewProps {
+  library?: Library | null;
   /** The player's Back button: leaves the video. Stops it when not given. */
   onBack?: () => void;
 }
@@ -79,13 +117,42 @@ interface VideoViewProps {
  * system's spinner. In the desktop app mpv is told where the hole is as margins of the window (spike S7); in the
  * browser the playback's video element is moved into the hole's box.
  */
-export function VideoView({ onBack }: VideoViewProps) {
+export function VideoView({ library = null, onBack }: VideoViewProps) {
   const playback = usePlayback();
   const hole = useRef<HTMLDivElement>(null);
+  const player = useRef<HTMLDivElement>(null);
+  const [episodes, setEpisodes] = useState(false);
   const video = playback.video;
   const ready = playback.pictureReady;
   const { setVideoBox } = playback;
-  const idle = useWatchingIdle(ready && playback.engine.playing);
+  const idle = useWatchingIdle(ready && playback.engine.playing, episodes);
+  const fullscreen = useFullScreen();
+  const tracks = useTracks(playback);
+  const series = playback.source?.series;
+  const { source, nextVideo, playVideo, stop } = playback;
+  const leave = onBack ?? stop;
+  const upNext = useUpNext({
+    video,
+    next: nextVideo,
+    ready,
+    media: playback.engine,
+    chapters: tracks.chapters,
+    onPlay: (watched) => nextVideo && playVideo(nextVideo, { source: source ?? undefined, watched }),
+    onStop: leave,
+  });
+
+  // The player's own keys (J, L, F, C, 0 to 9) work from the start, without a click on it first.
+  useEffect(() => {
+    if (ready && !player.current?.contains(document.activeElement)) player.current?.focus({ preventScroll: true });
+  }, [ready]);
+  // The engine draws the subtitles into the picture: they stand above the controls while those show.
+  const raised = ready && !idle;
+  useEffect(() => {
+    if (!isDesktop()) return;
+    const height = hole.current?.clientHeight ?? 0;
+    const lift = raised && height > 0 ? Math.min(25, Math.round((DOCK / height) * 100)) : 0;
+    void engine.set('sub-pos', String(100 - lift)).catch(() => {});
+  }, [raised]);
 
   useEffect(() => {
     const native = isDesktop();
@@ -124,7 +191,12 @@ export function VideoView({ onBack }: VideoViewProps) {
   const engineState = playback.engine;
   const media = useMemo(() => (ready ? engineState : { ...engineState, playing: true, waiting: true }), [ready, engineState]);
 
+  const chapters = useMemo(() => shownChapters(tracks.chapters), [tracks.chapters]);
+  const skips = useMemo(() => skipsOf(tracks.chapters, media.duration), [tracks.chapters, media.duration]);
   if (!video) return null;
+  const now = media.currentTime;
+  const skip = ready && !media.ended ? skips.find((s) => now >= s.from && now < s.to - 1 && (!idle || now - s.from < SKIP_SHOWN)) : undefined;
+  const number = strings.videos.episodeShort(video.season, video.episode);
   return (
     <div className={ready ? 'mp-video has-picture' : 'mp-video'} aria-busy={!ready}>
       <VideoPlayer
@@ -134,8 +206,45 @@ export function VideoView({ onBack }: VideoViewProps) {
         fill
         autoHide={false}
         className={idle ? 'mp-video-player is-idle' : 'mp-video-player'}
-        title={video.title || video.fileName}
-        onBack={onBack ?? playback.stop}
+        ref={player}
+        title={series ? video.episodeTitle || strings.videos.episodeNumber(video.episode, video.lastEpisode) : videoName(video)}
+        overline={[series?.title, number].filter(Boolean).join(' · ') || undefined}
+        chapters={chapters.length > 0 ? chapters : undefined}
+        captions={tracks.captions}
+        settings={tracks.settings}
+        fullscreen={fullscreen}
+        onNext={nextVideo ? playback.next : undefined}
+        hasNext={!!nextVideo}
+        tools={
+          series ? (
+            <PlayerControl variant="ghost" size="sm" surface="overlay" label={strings.watch.episodes} pressed={episodes} onClick={() => setEpisodes(!episodes)}>
+              <IconViewList size={18} />
+            </PlayerControl>
+          ) : undefined
+        }
+        corner={
+          upNext.shown && nextVideo && !episodes ? (
+            <UpNext next={nextVideo} series={series} state={upNext} />
+          ) : skip && !episodes ? (
+            <Button size="lg" icon={<IconSkip size={18} />} onClick={() => media.seek(skip.to)}>
+              {strings.watch.skip[skip.kind]}
+            </Button>
+          ) : undefined
+        }
+        panel={episodes && series ? <EpisodesPanel series={series} current={video} onPlay={(e) => playVideo(e, { source: { series } })} onClose={() => setEpisodes(false)} /> : undefined}
+        ending={
+          ready && media.ended && !upNext.shown ? (
+            <EndScreen
+              video={video}
+              next={nextVideo}
+              library={library}
+              onNext={upNext.playNow}
+              onAgain={() => playVideo(video, { fromStart: true, source: source ?? undefined })}
+              onPlay={(v) => playVideo(v)}
+            />
+          ) : undefined
+        }
+        onBack={leave}
       >
         <div className="mp-video-hole" ref={hole} />
       </VideoPlayer>

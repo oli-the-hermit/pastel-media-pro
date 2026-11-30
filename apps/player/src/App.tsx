@@ -168,7 +168,8 @@ function Main({ launchedWithFiles }: { launchedWithFiles: boolean }) {
         bottomBar={playback.current && page !== 'player' ? <NowPlaying library={library} /> : undefined}
         overlays={
           <>
-            <ImportQueue />
+            {/* Not over a film: the corner is the player's, for what can be skipped and what plays next. */}
+            {video && page === 'player' ? undefined : <ImportQueue />}
             <ToastRegion toasts={toasts} />
             <Modal isOpen={helpOpen} title={strings.help.title} onClose={() => setHelpOpen(false)}>
               <HelpView />

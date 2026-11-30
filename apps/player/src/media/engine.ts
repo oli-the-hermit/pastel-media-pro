@@ -5,6 +5,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { INITIAL_MEDIA_STATE, type MediaController, type MediaState } from '@pastel-studio/react';
 import { isDesktop } from '@pastel-studio/desktop';
+import { strings } from '../strings';
+import type { Choice, FileChapter, StartLanguages, Track } from './watching';
 
 async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   return (await import('@tauri-apps/api/core')).invoke<T>(cmd, args);
@@ -24,6 +26,14 @@ export interface EngineStatus {
   eof?: string;
   idle?: string;
   buffering?: string;
+  /** The audio and subtitle track that are on ('no' for none), and how many tracks and chapters the file has. */
+  aid?: string;
+  sid?: string;
+  tracks?: string;
+  chapters?: string;
+  /** Seconds: how much later than the picture they come. */
+  subDelay?: string;
+  audioDelay?: string;
   video?: string;
   /** The picture's size as shown (aspect and rotation applied); empty for a song and until it is known. */
   dwidth?: string;
@@ -37,12 +47,29 @@ export interface EngineStatus {
 }
 
 export const engine = {
-  /** Plays a file, from `start` seconds in when given (for that file only). */
-  load: (path: string, start?: number) => invoke<void>('engine_load', { path, start: start && start > 0 ? start : null }),
+  /** Plays a file, from `start` seconds in when given (for that file only), with the languages that come first in it. */
+  load: (path: string, start?: number, languages?: StartLanguages) =>
+    invoke<void>('engine_load', { path, start: start && start > 0 ? start : null, languages: languages ?? null }),
+  /** What can be chosen in the file that is open. */
+  tracks: () => invoke<{ path: string; tracks: Track[]; chapters: FileChapter[] }>('engine_tracks'),
+  /** Adds a subtitle file the person picks; false when they picked none. */
+  pickSubtitle: () => invoke<boolean>('engine_pick_subtitle', { title: strings.watch.pickSubtitle, label: strings.details.subtitles }),
   command: (...args: string[]) => invoke<number>('engine_command', { args }),
   set: (name: string, value: string) => invoke<number>('engine_set', { name, value }),
   status: () => invoke<EngineStatus>('engine_status'),
 };
+
+/** What was chosen for a video before, or for its series; nothing when nothing was, or outside the desktop app. */
+export async function choiceOf(path: string, series?: string): Promise<Choice | null> {
+  if (!isDesktop()) return null;
+  return invoke<Choice | null>('choice_get', { path, series: series ?? null }).catch(() => null);
+}
+
+/** Remembers a choice; what it says nothing about stays as it was. */
+export function keepChoice(path: string, series: string | undefined, choice: Partial<Choice>): void {
+  if (!isDesktop()) return;
+  void invoke('choice_set', { path, series: series ?? null, choice: { audio: choice.audio ?? null, subtitles: choice.subtitles ?? null } }).catch(() => {});
+}
 
 export interface Engine extends MediaController {
   status: EngineStatus;

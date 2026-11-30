@@ -58,7 +58,7 @@ export function StreamingHome({ shelves, history, hero, onHero, onOpen, onSeeAll
     image: art[i],
     actions: (
       <>
-        <Button variant="primary" icon={<IconPlay />} onClick={() => playback.playVideo(p.video)}>
+        <Button variant="primary" icon={<IconPlay />} onClick={() => playback.playVideo(p.video, { source: p.series && { series: p.series } })}>
           {videoState(p.video, history) === 'progress' ? strings.videos.resumeShort : strings.videos.play}
         </Button>
         <Button data-tile-id={`hero:${p.id}`} onClick={() => onOpen(titleOf(p), `hero:${p.id}`)}>
@@ -91,7 +91,7 @@ export function StreamingHome({ shelves, history, hero, onHero, onOpen, onSeeAll
               id={`continue:${p.id}`}
               title={nameOf(p)}
               subtitle={[p.series ? strings.videos.episodeShort(p.video.season, p.video.episode) : '', leftLabel(p.video, history)].filter(Boolean).join(' · ') || undefined}
-              onClick={() => playback.playVideo(p.video)}
+              onClick={() => playback.playVideo(p.video, { source: p.series && { series: p.series } })}
             />
           ))}
         </MediaRow>

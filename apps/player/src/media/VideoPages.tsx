@@ -417,7 +417,7 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, backLab
 }
 
 /** One episode as a card of the row: its picture (a frame of the video), number, name, length and how far it was watched. */
-function EpisodeTile({ episode, history, current, onOpen, ...rest }: TileRest & { episode: LibVideo; history: History; current: boolean; onOpen: () => void }) {
+export function EpisodeTile({ episode, history, current, onOpen, ...rest }: TileRest & { episode: LibVideo; history: History; current: boolean; onOpen: () => void }) {
   const image = usePoster(episode.still ?? episode.backdrop);
   const play = history.get(episode.path);
   const number = strings.videos.episodeNumber(episode.episode, episode.lastEpisode);
@@ -443,12 +443,12 @@ function EpisodeTile({ episode, history, current, onOpen, ...rest }: TileRest & 
 type EpisodeView = 'list' | 'row';
 
 /** Episodes with no season (most anime releases) are listed under this one. */
-const NO_SEASON = -1;
-const seasonOf = (e: LibVideo) => e.season ?? NO_SEASON;
-const seasonName = (s: number) => strings.videos.season(s === NO_SEASON ? null : s);
+export const NO_SEASON = -1;
+export const seasonOf = (e: LibVideo) => e.season ?? NO_SEASON;
+export const seasonName = (s: number) => strings.videos.season(s === NO_SEASON ? null : s);
 
 /** A series' seasons in order. */
-function seasonsOf(series: LibSeries): number[] {
+export function seasonsOf(series: LibSeries): number[] {
   return [...new Set(series.episodes.map(seasonOf))].sort((a, b) => a - b);
 }
 
@@ -483,7 +483,7 @@ export function SeriesTitle({ series, backLabel, onBack, onPerson }: { series: L
     const card = document.querySelector<HTMLElement>(`[data-episode-id="${CSS.escape(goesOn)}"]`);
     card?.scrollIntoView?.({ inline: 'start', block: 'nearest' });
   }, [view, goesOn, season]);
-  const open = (e: LibVideo) => (e.missing ? missing.find({ path: e.path, name: e.fileName }) : playback.playVideo(e));
+  const open = (e: LibVideo) => (e.missing ? missing.find({ path: e.path, name: e.fileName }) : playback.playVideo(e, { source: { series } }));
   // The pictures the season shown lacks (and the series' backdrop) are made first, from the episodes themselves.
   const lacking = episodes.filter((e) => !e.still && !e.missing).map((e) => e.path).join('\n');
   const anyEpisode = episodes.find((e) => !e.missing)?.path ?? '';
@@ -511,7 +511,7 @@ export function SeriesTitle({ series, backLabel, onBack, onPerson }: { series: L
       match={series.key ? { kind: 'show', key: series.key, name: series.title, year: series.year, matched: !!series.matched } : undefined}
       play={
         first
-          ? { label: (resumes ? strings.videos.resumeFrom : strings.videos.playFrom)(first.season, first.episode), onClick: () => playback.playVideo(first) }
+          ? { label: (resumes ? strings.videos.resumeFrom : strings.videos.playFrom)(first.season, first.episode), onClick: () => playback.playVideo(first, { source: { series } }) }
           : null
       }
       info={info}
