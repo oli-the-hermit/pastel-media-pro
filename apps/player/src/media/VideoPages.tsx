@@ -13,7 +13,7 @@ import { usePoster, usePosters, wantFrames, type LibSeries, type LibVersion, typ
 import { MarkDialog, SeriesDialog } from './MarkDialog';
 import { MatchDialog, type MatchTarget } from './MatchDialog';
 import { useMissing } from './missing';
-import { useOnline } from './online';
+import { lookOk, useOnline, useTitleInfo, type TitleInfo } from './online';
 import { usePlayback } from './playback';
 import { useRemembered } from './remember';
 import { asVersion, isClip, leftOf, nextEpisode, seriesProgress, seriesState, videoName, videoState } from './streaming';
@@ -27,7 +27,7 @@ type TileRest = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'title'>;
  * name and its facts, the synopsis, Play), then what it holds. The pictures and words come from the art and `.nfo`
  * beside the files; a title with no backdrop of its own gets a frame of its video.
  */
-function TitlePage({ kind, title, facts, icon, poster, backdrop, overview, rating, match, onDetails, edit, play, also, note, onBack, backLabel, children }: {
+function TitlePage({ kind, title, facts, icon, poster, backdrop, overview, rating, match, info, onDetails, edit, play, also, note, onBack, backLabel, children }: {
   kind: string;
   title: string;
   facts: string[];
@@ -40,6 +40,8 @@ function TitlePage({ kind, title, facts, icon, poster, backdrop, overview, ratin
   rating?: { value: number; source?: string | null } | null;
   /** What "Not the right title?" asks about; its button shows once a TMDB key is saved. */
   match?: MatchTarget & { matched: boolean };
+  /** What is known of the title beyond its tile. */
+  info?: TitleInfo | null;
   /** Opens the file's name and what is in it. */
   onDetails?: () => void;
   /** What the gear does: says what the file is, or writes about a series. */
@@ -56,6 +58,7 @@ function TitlePage({ kind, title, facts, icon, poster, backdrop, overview, ratin
   const [image, behind] = usePosters([poster, backdrop]);
   const online = useOnline();
   const [matching, setMatching] = useState(false);
+  const [seen, setSeen] = useState(false);
   const score = rating ? rating.value.toFixed(1) : '';
   const finds = !!match && !!online?.tmdbKey;
   // What can be done about the title itself, in the header's top right corner (ux.md §6).
@@ -89,7 +92,7 @@ function TitlePage({ kind, title, facts, icon, poster, backdrop, overview, ratin
       <TitleHeader
         overline={kind}
         title={title}
-        facts={facts}
+        facts={info?.certification ? [...facts.slice(0, 2), info.certification, ...facts.slice(2)] : facts}
         summary={overview ?? undefined}
         rating={rating ? { value: score, source: rating.source ?? undefined, label: strings.videos.ratingLabel(rating.source, score), stars: rating.value / 2 } : undefined}
         poster={image}
@@ -110,10 +113,76 @@ function TitlePage({ kind, title, facts, icon, poster, backdrop, overview, ratin
         }
       >
         {note ? <p className="mp-title-note">{note}</p> : undefined}
+        {info ? <Credits info={info} /> : undefined}
       </TitleHeader>
+      {match && info?.look && finds ? (
+        <LookNote
+          reasons={info.reasons}
+          onFind={() => setMatching(true)}
+          onRight={() => void lookOk(match.kind, match.key).then(() => setSeen(true))}
+          hidden={seen}
+        />
+      ) : undefined}
       {match ? <MatchDialog target={matching ? match : null} onClose={() => setMatching(false)} /> : undefined}
       {children}
     </div>
+  );
+}
+
+/** Who made it and who plays in it, by name; its tagline over them. */
+function Credits({ info }: { info: TitleInfo }) {
+  const crew = (jobs: string[]) => [...new Set(info.crew.filter((p) => p.role && jobs.includes(p.role)).map((p) => p.name))].slice(0, 3).join(', ');
+  const lines: [string, string][] = [
+    [strings.videos.director, crew(['Director'])],
+    [strings.videos.creator, crew(['Creator'])],
+    [strings.videos.writer, crew(['Screenplay', 'Writer', 'Novel'])],
+    [strings.videos.cast, info.cast.slice(0, 5).map((p) => p.name).join(', ')],
+    [strings.videos.studio, info.studios.slice(0, 2).join(', ')],
+  ];
+  return (
+    <div className="mp-credits">
+      {info.tagline ? <p className="mp-tagline">{info.tagline}</p> : undefined}
+      <dl>
+        {lines
+          .filter(([, value]) => value)
+          .map(([name, value]) => (
+            <div key={name}>
+              <dt>{name}</dt>
+              <dd>{value}</dd>
+            </div>
+          ))}
+      </dl>
+    </div>
+  );
+}
+
+/** An unsure match, said on its own page: why, and the two things to do about it. */
+function LookNote({ reasons, hidden, onRight, onFind }: { reasons: string[]; hidden: boolean; onRight: () => void; onFind: () => void }) {
+  if (hidden) return null;
+  const why = reasons.map((r) => (strings.look.reasons as Record<string, string>)[r]).filter(Boolean).join(', ');
+  return (
+    <div className="mp-look-note" role="note">
+      <IconWarning size={18} />
+      <span>{strings.look.unsure(why)}</span>
+      <Button size="sm" onClick={onRight}>
+        {strings.look.right}
+      </Button>
+      <Button size="sm" variant="tonal" onClick={onFind}>
+        {strings.look.find}
+      </Button>
+    </div>
+  );
+}
+
+/** More of the library that belongs with a film: a row of tiles, or nothing. */
+function MoreRow({ title, films, history, onOpen }: { title: string; films: LibVideo[]; history: History; onOpen: (video: LibVideo) => void }) {
+  if (films.length === 0) return null;
+  return (
+    <MediaRow title={title} headingLevel={3}>
+      {films.map((v) => (
+        <VideoTile key={v.id} video={v} history={history} onClick={() => onOpen(v)} />
+      ))}
+    </MediaRow>
   );
 }
 
@@ -220,8 +289,11 @@ export function SeriesGrid({ series, history, label, onOpen }: { series: LibSeri
  * A film's or a clip's title page. Left part-way, its Play picks up there, with Start over beside it. A film with
  * several files is one title: which of them plays is chosen beside Play.
  */
-export function VideoTitle({ video: title, backLabel, onBack, onMarked }: {
+export function VideoTitle({ video: title, films = [], onOpen, backLabel, onBack, onMarked }: {
   video: LibVideo;
+  /** The library's films, for what else belongs with this one. */
+  films?: LibVideo[];
+  onOpen?: (video: LibVideo) => void;
   backLabel: string;
   onBack: () => void;
   /** The file was marked as something: the key of the series it is in now, if any. */
@@ -237,6 +309,8 @@ export function VideoTitle({ video: title, backLabel, onBack, onMarked }: {
   const version = versions.find((v) => v.path === asked);
   const video = version ? asVersion(title, version) : title;
   const left = resumePoint(history.get(video.path));
+  const info = useTitleInfo('movie', title.path, title);
+  const among = (ids: string[]) => films.filter((f) => f.id !== title.id && (ids.includes(f.id) || !!f.versions?.some((v) => ids.includes(v.id))));
   // No backdrop yet: one is made from the video, ahead of the rest of the library's.
   const { path, backdrop, missing: gone } = video;
   useEffect(() => {
@@ -278,6 +352,7 @@ export function VideoTitle({ video: title, backLabel, onBack, onMarked }: {
         </>
       }
       note={video.missing ? strings.missing.short : undefined}
+      info={info}
       onDetails={() => setDetails(true)}
       edit={{ label: strings.mark.title, onClick: () => setMarking(true) }}
       onBack={onBack}
@@ -285,6 +360,12 @@ export function VideoTitle({ video: title, backLabel, onBack, onMarked }: {
     >
       <DetailsDialog video={details ? video : null} onClose={() => setDetails(false)} />
       <MarkDialog video={marking ? video : null} onClose={() => setMarking(false)} onDone={onMarked} />
+      {info && onOpen ? (
+        <>
+          <MoreRow title={info.collection ?? ''} films={among(info.inCollection)} history={history} onOpen={onOpen} />
+          <MoreRow title={strings.videos.similar} films={among(info.similar)} history={history} onOpen={onOpen} />
+        </>
+      ) : undefined}
     </TitlePage>
   );
 }
@@ -293,7 +374,7 @@ export function VideoTitle({ video: title, backLabel, onBack, onMarked }: {
 function EpisodeTile({ episode, history, current, onOpen, ...rest }: TileRest & { episode: LibVideo; history: History; current: boolean; onOpen: () => void }) {
   const image = usePoster(episode.still ?? episode.backdrop);
   const play = history.get(episode.path);
-  const number = strings.videos.episodeNumber(episode.episode);
+  const number = strings.videos.episodeNumber(episode.episode, episode.lastEpisode);
   return (
     <EpisodeCard
       title={episode.episodeTitle || number}
@@ -336,6 +417,7 @@ export function SeriesTitle({ series, backLabel, onBack }: { series: LibSeries; 
   const [editing, setEditing] = useState(false);
   /** An episode whose file's details are shown, or that is being marked as something else. */
   const [asking, setAsking] = useState<{ about: 'details' | 'mark'; episode: LibVideo } | null>(null);
+  const info = useTitleInfo('show', series.key, series);
   const seasons = useMemo(() => seasonsOf(series), [series]);
   const started = seriesState(series, history) !== 'unwatched';
   const next = started ? nextEpisode(series, history) : null;
@@ -386,6 +468,7 @@ export function SeriesTitle({ series, backLabel, onBack }: { series: LibSeries; 
           ? { label: (resumes ? strings.videos.resumeFrom : strings.videos.playFrom)(first.season, first.episode), onClick: () => playback.playVideo(first) }
           : null
       }
+      info={info}
       edit={series.key ? { label: strings.mark.editSeries, onClick: () => setEditing(true) } : undefined}
       onBack={onBack}
       backLabel={backLabel}
@@ -429,7 +512,7 @@ export function SeriesTitle({ series, backLabel, onBack }: { series: LibSeries; 
                 <ListRow
                   className={e.missing ? 'is-missing' : undefined}
                   icon={e.missing ? <IconWarning size={18} /> : watched ? <IconCheck size={18} /> : <IconPlay size={18} />}
-                  title={strings.videos.episodeRow(e.episode, e.episodeTitle)}
+                  title={strings.videos.episodeRow(e.episode, e.episodeTitle, e.lastEpisode)}
                   description={[lengthOf(e), e.missing ? strings.missing.short : watched ? strings.videos.watched : leftLabel(e, history), e.episode == null ? e.fileName : '']
                     .filter(Boolean)
                     .join(' · ')}

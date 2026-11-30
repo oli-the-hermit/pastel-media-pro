@@ -332,6 +332,30 @@ export const strings = {
     removed: 'Saved. This title will not be looked up again.',
     failed: (reason: string) => `This could not be done: ${reason}`,
   },
+  /** "Needs a look": titles with no match, and matches that are less than sure. */
+  look: {
+    title: 'Needs a look',
+    open: (n: number) => (n === 1 ? '1 title needs a look' : `${n.toLocaleString()} titles need a look`),
+    about: 'Matches the app is not sure of, and titles it found nothing for. What you choose here is kept.',
+    reading: 'Reading…',
+    done: 'Nothing needs a look.',
+    nothing: 'No match found',
+    right: 'It is right',
+    leave: 'Leave it',
+    find: 'Find it…',
+    close: 'Close',
+    unsure: (why: string) => `The app is not sure this is the right title${why ? `: ${why}` : ''}.`,
+    reasons: {
+      'other-name': 'known by another name',
+      'close-name': 'the name is only similar',
+      'year-off': 'another year',
+      'year-near': 'a year apart',
+      'no-year': 'no year in the file name',
+      'length-off': 'another length',
+      several: 'several titles with this name',
+      'episodes-off': 'some episodes do not fit',
+    },
+  },
   /** Settings → Storage: the pictures the app keeps. */
   storage: {
     picturesLabel: 'Pictures kept on this computer',
@@ -416,10 +440,18 @@ export const strings = {
     viewList: 'As a list',
     viewRow: 'As a row of pictures',
     /** An episode card's first line, over its own name. */
-    episodeNumber: (episode: number | null) => (episode != null ? `Episode ${episode}` : 'Episode'),
+    episodeNumber: (episode: number | null, last?: number | null) => (episode == null ? 'Episode' : last ? `Episodes ${episode} to ${last}` : `Episode ${episode}`),
     /** An episode row: its number, then its own title when the file name gives one. */
-    episodeRow: (episode: number | null, title: string | null) =>
-      [episode != null ? `Episode ${episode}` : 'Episode', title].filter(Boolean).join(' · '),
+    episodeRow: (episode: number | null, title: string | null, last?: number | null) =>
+      [episode == null ? 'Episode' : last ? `Episodes ${episode} to ${last}` : `Episode ${episode}`, title].filter(Boolean).join(' · '),
+    /** A title's credits. */
+    director: 'Director',
+    creator: 'Created by',
+    writer: 'Writing',
+    cast: 'Cast',
+    studio: 'Studio',
+    /** A row of the library's titles that are like the one shown. */
+    similar: 'More like this',
     episodes: (n: number) => (n === 1 ? '1 episode' : `${n} episodes`),
     /** The buttons in a title page's top right corner. */
     tools: 'About this title',

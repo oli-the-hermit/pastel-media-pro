@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Combobox, EmptyState, FilterChips, IconFileVideo, IconMonitor, SegmentedControl, type ComboboxOption } from '@pastel-studio/react';
+import { Combobox, EmptyState, FilterChips, IconButton, IconFileVideo, IconMonitor, IconWarning, SegmentedControl, type ComboboxOption } from '@pastel-studio/react';
 import { strings } from '../strings';
 import { useHistory } from './history';
 import { AddButtons } from './LibraryFolders';
 import { EMPTY_LIBRARY, type LibVideo, type Library } from './library';
+import { LookDialog } from './LookDialog';
+import { refreshOnline, useOnline } from './online';
 import { useRemembered } from './remember';
 import { SortMenu } from './SortMenu';
 import {
@@ -26,6 +28,29 @@ const BACK: Record<StreamingSection, string> = {
   clips: strings.videos.allClips,
 };
 
+/** Titles that want a person's look, when there are any: an icon beside what acts on the library. */
+function LookButton() {
+  const online = useOnline();
+  const [open, setOpen] = useState(false);
+  const n = online?.tmdbKey ? online.look : 0;
+  return (
+    <>
+      {n > 0 ? (
+        <IconButton label={strings.look.open(n)} surface={0} onClick={() => setOpen(true)}>
+          <IconWarning size={18} />
+        </IconButton>
+      ) : undefined}
+      <LookDialog
+        open={open}
+        onClose={() => {
+          setOpen(false);
+          void refreshOnline();
+        }}
+      />
+    </>
+  );
+}
+
 /** A title open on its own page, over the lists. */
 type Opened = { kind: 'video' | 'series'; id: string };
 
@@ -44,6 +69,10 @@ export function StreamingPage({ library }: { library: Library | null }) {
   const [opened, setOpened] = useState<Opened | null>(null);
   const [hero, setHero] = useState(0);
   const history = useHistory(library != null);
+  // What wants a look changes with the library.
+  useEffect(() => {
+    if (library) void refreshOnline();
+  }, [library]);
   const shelves = useMemo(() => shelve(library ?? EMPTY_LIBRARY, history), [library, history]);
   const found = useMemo(() => searchStreaming(shelves, query), [shelves, query]);
 
@@ -97,7 +126,7 @@ export function StreamingPage({ library }: { library: Library | null }) {
     const video = shelves.films.find(is) ?? shelves.clips.find(is);
     // Marked as an episode: its series is what is open now, once the library has it.
     const marked = (seriesKey: string | null) => seriesKey && setOpened({ kind: 'series', id: seriesKey });
-    if (video) return <VideoTitle key={opened.id} video={video} backLabel={BACK[section]} onBack={close} onMarked={marked} />;
+    if (video) return <VideoTitle key={opened.id} video={video} films={shelves.films} onOpen={(v) => setOpened({ kind: 'video', id: v.id })} backLabel={BACK[section]} onBack={close} onMarked={marked} />;
   }
   if (opened?.kind === 'series') {
     const show = library.series.find((s) => (s.key ?? s.id) === opened.id);
@@ -170,6 +199,7 @@ export function StreamingPage({ library }: { library: Library | null }) {
             onPick={pick}
             placeholder={strings.streaming.search}
           />
+          <LookButton />
           <AddButtons preset="movies" icons />
         </div>
         {section !== 'home' && (

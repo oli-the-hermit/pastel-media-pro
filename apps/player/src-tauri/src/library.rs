@@ -67,6 +67,8 @@ pub struct LibVideo {
     pub year: Option<u16>,
     pub season: Option<u32>,
     pub episode: Option<u32>,
+    /// The last episode of a file that holds several.
+    pub last_episode: Option<u32>,
     /// An episode's own title, when its file name (or its `.nfo`) gives one.
     pub episode_title: Option<String>,
     pub file_name: String,
@@ -102,6 +104,9 @@ pub struct LibVideo {
     pub shelf: Option<String>,
     /// The person said what this file is.
     pub marked: bool,
+    /// What an episode's file name calls it, before anything was looked up; not for the pages.
+    #[serde(skip)]
+    pub file_title: Option<String>,
     /// The files of one film, the best first, when there are several (this one among them); empty for a single file.
     pub versions: Vec<LibVersion>,
 }
@@ -277,11 +282,16 @@ pub fn forget_missing_covers(app: &AppHandle) {
 }
 
 /// A series' episodes as the library in memory has them (file id, season, number), by the series' key.
-pub fn episodes_of(app: &AppHandle, key: &str) -> Vec<(i64, u32, u32)> {
+pub fn episodes_of(app: &AppHandle, key: &str) -> Vec<crate::numbering::File> {
     let state = app.state::<LibraryState>();
     let lib = state.library.lock().unwrap();
     let Some(series) = lib.as_ref().and_then(|l| l.series.iter().find(|s| s.key == key)) else { return vec![] };
-    series.episodes.iter().filter_map(|e| Some((e.id.strip_prefix('v')?.parse().ok()?, e.season.unwrap_or(1), e.episode?))).collect()
+    series.episodes.iter().filter_map(episode_file).collect()
+}
+
+/// An episode as the lookups take it: its file, what it says of its place, and its own name.
+pub fn episode_file(e: &LibVideo) -> Option<crate::numbering::File> {
+    Some(crate::numbering::File { id: e.id.strip_prefix('v')?.parse().ok()?, season: e.season, number: e.episode?, last: e.last_episode, title: e.file_title.clone() })
 }
 
 /// Forgets the library built in memory but keeps the songs' covers: for a change that touches no file (a picture
@@ -728,6 +738,10 @@ fn gone(flagged: bool, place: Option<i64>, path: &str) -> bool {
     flagged || (place.is_none() && !Path::new(path).is_file())
 }
 
+fn stem_of(path: &str) -> String {
+    Path::new(path).file_stem().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
 fn file_name_of(path: &str) -> String {
     Path::new(path).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default()
 }
@@ -768,7 +782,9 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
         .prepare(
             "SELECT f.id, f.path, o.kind, v.title, o.year, o.season,
                     o.episode, v.episode_title, v.show_folder, v.poster, v.backdrop, v.duration_ms, v.width, v.height,
-                    o.title, m.title, m.year, m.overview, m.genres, p.path, f.added_at, f.missing, f.place_id, v.still, v.frames_tried,
+                    -- Field by field: what stands beside the file, else TMDB's. An empty one never wins.
+                    o.title, COALESCE(NULLIF(m.title, ''), NULLIF(t.title, '')), COALESCE(m.year, t.year), COALESCE(NULLIF(m.overview, ''), NULLIF(t.overview, '')),
+                    COALESCE(NULLIF(m.genres, ''), NULLIF(t.genres, '')), p.path, f.added_at, f.missing, f.place_id, v.still, v.frames_tried,
                     m.rating,
                     (SELECT rating FROM metadata WHERE file_id = f.id AND source = 'omdb'),
                     (SELECT rating FROM metadata WHERE file_id = f.id AND source = 'tmdb'),
@@ -777,8 +793,9 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
              FROM videos v JOIN files f ON f.id = v.file_id
              LEFT JOIN places p ON p.id = f.place_id
              LEFT JOIN overrides o ON o.file_id = f.id
-             LEFT JOIN metadata m ON m.id = (SELECT id FROM metadata WHERE file_id = f.id AND source <> 'omdb'
-                                             ORDER BY CASE source WHEN 'nfo' THEN 0 WHEN 'sidecar' THEN 1 ELSE 2 END LIMIT 1)",
+             LEFT JOIN metadata m ON m.id = (SELECT id FROM metadata WHERE file_id = f.id AND source IN ('nfo', 'sidecar')
+                                             ORDER BY CASE source WHEN 'nfo' THEN 0 ELSE 1 END LIMIT 1)
+             LEFT JOIN metadata t ON t.file_id = f.id AND t.source = 'tmdb'",
         )?
         .query_map([], |r| {
             let path: String = r.get(1)?;
@@ -823,6 +840,7 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
                     year,
                     season: r.get::<_, Option<u32>>(5)?.or(parsed.season),
                     episode: r.get::<_, Option<u32>>(6)?.or(parsed.episode),
+                    last_episode: if kind == Kind::Episode && over_kind.is_none() { parse::last_episode(&stem_of(&path)) } else { None },
                     episode_title,
                     file_name: file_name_of(&path),
                     missing: gone(r.get(21)?, r.get(22)?, &path),
@@ -847,6 +865,7 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
                         _ => None,
                     },
                     marked: over_kind.is_some() || over_title.is_some(),
+                    file_title: parsed.episode_title.clone(),
                     versions: vec![],
                 },
                 kind,
@@ -1386,6 +1405,23 @@ mod tests {
         );
         let albums: Vec<_> = lib.albums.iter().map(|a| (a.title.as_str(), a.artist.as_str(), a.track_ids.len())).collect();
         assert_eq!(albums, vec![("English Folk", "", 3), ("Basket of Light", "Pentangle", 2), ("English Folk", "Someone", 1)]);
+    }
+
+    #[test]
+    fn what_stands_beside_a_file_comes_first_and_tmdb_fills_what_it_lacks() {
+        let conn = crate::db::memory();
+        conn.execute_batch(
+            "INSERT INTO files(id, path, size, mtime, kind, added_at, scanned_at) VALUES (1, 'D:\\F\\a.mkv', 1, 1, 'video', 1, 1), (2, 'D:\\F\\b.mkv', 1, 1, 'video', 1, 1);
+             INSERT INTO videos(file_id, kind, title) VALUES (1, 'movie', 'a'), (2, 'movie', 'b');
+             INSERT INTO metadata(file_id, source, external_id, title, year, overview, genres, fetched_at) VALUES
+               (1, 'nfo', 'imdb:tt1', NULL, NULL, NULL, NULL, 1), (1, 'tmdb', 'tmdb:1', 'Heat', 1995, 'A thief.', 'Crime', 1),
+               (2, 'nfo', NULL, 'My Ronin', NULL, '', NULL, 1), (2, 'tmdb', 'tmdb:2', 'Ronin', 1998, 'A case.', 'Action, Crime', 1);",
+        )
+        .unwrap();
+        let (lib, _) = from_db(&conn).unwrap();
+        let of = |id: &str| lib.movies.iter().find(|m| m.id == id).map(|m| (m.title.as_str(), m.year, m.overview.as_deref(), m.genres.len())).unwrap();
+        assert_eq!(of("v1"), ("Heat", Some(1995), Some("A thief."), 1), "a .nfo with only an id hides nothing");
+        assert_eq!(of("v2"), ("My Ronin", Some(1998), Some("A case."), 2));
     }
 
     #[test]

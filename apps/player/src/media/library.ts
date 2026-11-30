@@ -45,6 +45,8 @@ export interface LibVideo {
   year: number | null;
   season: number | null;
   episode: number | null;
+  /** The last episode of a file that holds several. */
+  lastEpisode?: number | null;
   /** An episode's own title, when its file name gives one. */
   episodeTitle: string | null;
   fileName: string;

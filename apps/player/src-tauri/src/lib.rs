@@ -19,10 +19,13 @@ pub mod matching;
 pub mod musicbrainz;
 pub mod online;
 pub mod online_work;
+mod look;
+mod numbering;
 mod open;
 pub mod parse;
 pub mod probe;
 pub mod relink;
+mod score;
 pub mod search;
 pub mod tmdb;
 
@@ -99,6 +102,10 @@ pub fn run() {
             corrections::video_stand_alone,
             corrections::series_describe,
             details::video_details,
+            look::look_list,
+            look::look_ok,
+            look::title_get,
+            look::title_refresh,
             online_work::online_status,
             online_work::online_set_key,
             online_work::online_set_place,

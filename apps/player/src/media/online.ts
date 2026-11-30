@@ -3,7 +3,7 @@
  * can do about it. Nothing here asks the internet: the desktop app does, with a key that stays in the system's
  * keychain. The window only ever learns whether a key is saved.
  */
-import { useEffect, useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { isDesktop } from '@pastel-studio/desktop';
 
 /** A library folder's own switch. */
@@ -21,6 +21,8 @@ export interface OnlineStatus {
   places: PlaceSwitch[];
   matched: number;
   unmatched: number;
+  /** How many want a person's look: no match, or an unsure one. */
+  look: number;
   waiting: number;
   /** Why lookups stopped: the key was refused, there is no connection, or TMDB has a fault. */
   trouble: 'key' | 'offline' | 'service' | null;
@@ -111,6 +113,61 @@ export function posterOf(path: string | null): Promise<string | undefined> {
 /** The person's own answer: a film by its file's path or a series by its key is this TMDB title, or has no match (`null`). */
 export const setMatch = (kind: TitleKind, key: string, tmdbId: number | null) =>
   invoke<void>('online_set_match', { kind, key, external: tmdbId == null ? null : `tmdb:${tmdbId}` });
+
+/** A title that wants a person's look. */
+export interface Look {
+  kind: TitleKind;
+  /** A film's file's path, or a series' key. */
+  key: string;
+  name: string;
+  /** What it was taken for; nothing when nothing was found. */
+  found: string | null;
+  year: number | null;
+  poster: string | null;
+  reasons: string[];
+}
+
+export const lookList = () => invoke<Look[]>('look_list');
+/** It is right as it is, or has no match and needs none. */
+export const lookOk = (kind: TitleKind, key: string) => invoke<void>('look_ok', { kind, key }).then(() => refreshOnline());
+/** Asks TMDB again about one title. */
+export const refreshTitle = (kind: TitleKind, key: string) => invoke<void>('title_refresh', { kind, key });
+
+export interface Credit {
+  name: string;
+  role: string | null;
+}
+
+/** What is known of one title, beyond its tile. */
+export interface TitleInfo {
+  tagline: string | null;
+  certification: string | null;
+  originalTitle: string | null;
+  status: string | null;
+  cast: Credit[];
+  crew: Credit[];
+  studios: string[];
+  collection: string | null;
+  /** Films of the library in the same collection, and titles of it like this one: videos' ids, or series' keys. */
+  inCollection: string[];
+  similar: string[];
+  look: boolean;
+  reasons: string[];
+}
+
+/** What is known of a title; read again when the library changes. `null` while it is read and when nothing is known. */
+export function useTitleInfo(kind: TitleKind, key: string | undefined, stamp: unknown): TitleInfo | null {
+  const [info, setInfo] = useState<TitleInfo | null>(null);
+  useEffect(() => {
+    if (!key || !isDesktop()) return;
+    let alive = true;
+    void invoke<TitleInfo | null>('title_get', { kind, key }).then((i) => alive && setInfo(i), () => {});
+    return () => {
+      alive = false;
+    };
+  }, [kind, key, stamp]);
+  return info;
+}
 
 /** For tests. */
 export function resetOnline(next: OnlineStatus | null = null): void {

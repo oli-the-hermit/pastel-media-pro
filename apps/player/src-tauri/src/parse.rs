@@ -27,6 +27,7 @@ macro_rules! re {
 }
 
 re!(SXXEXX, r"(?i)\bS(\d{1,2})[ ._-]?E(\d{1,3})(?:[ ._-]?(?:E|-E?)\d{1,3})?");
+re!(SEVERAL, r"(?i)\bS\d{1,2}[ ._-]?E(\d{1,3})((?:[ ._-]?E\d{1,3})+|-\d{1,3})");
 re!(NXNN, r"(?i)\b(\d{1,2})x(\d{2,3})\b");
 re!(SEASON_EPISODE_WORDS, r"(?i)\b(?:Season|Temporada)[ ._-]*(\d{1,2})[ ._,-]*(?:Episode|Episodio|Cap[ií]tulo|Cap)[ ._-]*(\d{1,3})");
 re!(ANIME_DASH, r"^(.+?)\s+-\s+(\d{2,4})(?:v\d)?(?:\s|$|\[|\()");
@@ -335,10 +336,25 @@ fn folded(title: &str) -> String {
     title.to_lowercase().replace('&', " and ").chars().map(unaccented).map(|c| if c.is_alphanumeric() { c } else { ' ' }).collect()
 }
 
-/// A film's name, to tell it from another film's: years, sequel numbers and parts are kept ("Rocky II" is not
-/// "Rocky"), a Roman numeral is its number, and spaces don't count ("Rosemary's Baby" and "Rosemarys Baby").
-pub fn name_key(title: &str) -> String {
-    let number = |w: &str| match w {
+/// The words of a name, folded, with Roman numerals as numbers.
+pub fn words(title: &str) -> Vec<String> {
+    folded(title).split_whitespace().enumerate().map(|(i, w)| if i == 0 { w } else { roman(w).unwrap_or(w) }.to_string()).collect()
+}
+
+/// The last episode a file holds, when its name says it holds several ("S01E01E02", "S01E01-E03", "S01E01-02").
+pub fn last_episode(stem: &str) -> Option<u32> {
+    let c = SEVERAL.captures(stem)?;
+    // "S01E01-1080p" is one episode
+    if stem[c.get(0)?.end()..].starts_with(|c: char| c.is_alphanumeric()) {
+        return None;
+    }
+    let first: u32 = c[1].parse().ok()?;
+    let last: u32 = c[2].rsplit(|c: char| !c.is_ascii_digit()).next()?.parse().ok()?;
+    (last > first && last - first < 10).then_some(last)
+}
+
+fn roman(w: &str) -> Option<&'static str> {
+    match w {
         "ii" => Some("2"),
         "iii" => Some("3"),
         "iv" => Some("4"),
@@ -349,9 +365,13 @@ pub fn name_key(title: &str) -> String {
         "ix" => Some("9"),
         "x" => Some("10"),
         _ => None,
-    };
-    let t = folded(title);
-    t.split_whitespace().enumerate().map(|(i, w)| if i == 0 { w } else { number(w).unwrap_or(w) }).collect()
+    }
+}
+
+/// A film's name, to tell it from another film's: years, sequel numbers and parts are kept ("Rocky II" is not
+/// "Rocky"), a Roman numeral is its number, and spaces don't count ("Rosemary's Baby" and "Rosemarys Baby").
+pub fn name_key(title: &str) -> String {
+    words(title).concat()
 }
 
 /// What episodes of one show have in common however their files are named: lower case, letters and digits only,
@@ -648,6 +668,21 @@ mod tests {
         assert_eq!(special_of("Nova"), None);
         // Not specials: the letters inside a word
         assert_eq!(parse("Casanova 2005.mkv").kind, Kind::Movie);
+    }
+
+    #[test]
+    fn a_file_can_hold_several_episodes() {
+        for (name, last) in [
+            ("Show S01E01E02", Some(2)),
+            ("Show.S01E01-E03.720p", Some(3)),
+            ("Show S01E01-02 Title", Some(2)),
+            ("Show S01E01E02E03", Some(3)),
+            ("Show.S01E01-1080p", None),
+            ("Show S01E05", None),
+            ("Show S01E05-01", None),
+        ] {
+            assert_eq!(last_episode(name), last, "{name}");
+        }
     }
 
     #[test]
