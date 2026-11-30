@@ -182,17 +182,18 @@ impl<'a> Tmdb<'a> {
     }
 
     pub fn search(&self, kind: Kind, title: &str, year: Option<u16>) -> Result<Vec<Candidate>, Failure> {
-        self.search_page(kind, title, year, 1).map(|p| p.results)
+        self.search_page(kind, title, year, 1, false).map(|p| p.results)
     }
 
-    /// One page of a search's answers (TMDB gives twenty at a time).
-    pub fn search_page(&self, kind: Kind, title: &str, year: Option<u16>, page: u32) -> Result<Page, Failure> {
+    /// One page of a search's answers (TMDB gives twenty at a time). `adult`: also titles TMDB marks as adult, which
+    /// only a search the person types asks for (their choice, 2026-11-30): a lookup by itself never does.
+    pub fn search_page(&self, kind: Kind, title: &str, year: Option<u16>, page: u32, adult: bool) -> Result<Page, Failure> {
         let (path, year_key) = match kind {
             Kind::Movie => ("/search/movie", "year"),
             Kind::Show => ("/search/tv", "first_air_date_year"),
         };
         let (year, page_text) = (year.map(|y| y.to_string()), page.to_string());
-        let mut query = vec![("query", title), ("language", self.language.as_str()), ("include_adult", "false"), ("page", page_text.as_str())];
+        let mut query = vec![("query", title), ("language", self.language.as_str()), ("include_adult", if adult { "true" } else { "false" }), ("page", page_text.as_str())];
         if let Some(y) = &year {
             query.push((year_key, y));
         }
@@ -311,7 +312,7 @@ mod tests {
         assert_eq!(found.len(), 4);
         assert_eq!((found[0].id, found[0].title.as_str(), found[0].year, found[0].poster_path.as_deref()), (603, "The Matrix", Some(1999), Some("/m.jpg")));
         let asked = fake.asked().pop().unwrap();
-        for part in ["query=The+Matrix", "year=1999", "language=en-US", "api_key=abc123"] {
+        for part in ["query=The+Matrix", "year=1999", "language=en-US", "include_adult=false", "api_key=abc123"] {
             assert!(asked.contains(part) || asked.contains(&part.replace('+', "%20")), "{part} in {asked}");
         }
         // A v4 token goes in a header, and not in the address

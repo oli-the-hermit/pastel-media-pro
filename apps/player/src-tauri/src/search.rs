@@ -113,18 +113,18 @@ pub fn search(tmdb: &Tmdb, kind: Kind, query: &str, year: Option<u16>, page: u32
         }
         Typed::Name { whole, name, year: typed } => {
             if let Some(y) = year {
-                let found = tmdb.search_page(kind, &name, Some(y), page)?;
+                let found = tmdb.search_page(kind, &name, Some(y), page, true)?;
                 if found.total > 0 {
                     return Ok(Found { page: found, ..Default::default() });
                 }
-                return Ok(Found { page: tmdb.search_page(kind, &name, None, page)?, any_year: true, ..Default::default() });
+                return Ok(Found { page: tmdb.search_page(kind, &name, None, page, true)?, any_year: true, ..Default::default() });
             }
-            let mut found = tmdb.search_page(kind, &name, None, page)?;
+            let mut found = tmdb.search_page(kind, &name, None, page, true)?;
             // A year typed beside the name puts that year's titles first; but a year can be the name's own
             // ("Blade Runner 2049"), so the whole of it is looked for too.
             if let (Some(y), 1) = (typed, page) {
-                let own_name = tmdb.search_page(kind, &whole, None, 1)?.results;
-                let that_year = tmdb.search_page(kind, &name, Some(y), 1)?.results;
+                let own_name = tmdb.search_page(kind, &whole, None, 1, true)?.results;
+                let that_year = tmdb.search_page(kind, &name, Some(y), 1, true)?.results;
                 found.results = together(vec![own_name, that_year, std::mem::take(&mut found.results)]);
                 found.total = found.total.max(found.results.len() as u32);
             }
@@ -158,7 +158,7 @@ mod tests {
     fn a_search_takes_years_addresses_and_pages() {
         let list = |items: &str, pages: u32, total: u32| format!(r#"{{"results":[{items}],"total_pages":{pages},"total_results":{total}}}"#).into_bytes();
         let film = |id: u64, title: &str, year: u16| format!(r#"{{"id":{id},"title":"{title}","release_date":"{year}-01-01"}}"#);
-        let q = |query: &str, rest: &str, page: u32| format!("/search/movie?query={query}&language=en-US&include_adult=false&page={page}{rest}&api_key=k");
+        let q = |query: &str, rest: &str, page: u32| format!("/search/movie?query={query}&language=en-US&include_adult=true&page={page}{rest}&api_key=k");
         let fake = Fake::start(vec![]);
         fake.set(&q("Heat", "", 1), 200, list(&[film(1, "Heat", 1986), film(2, "Heat", 1995)].join(","), 3, 45));
         fake.set(&q("Heat", "", 2), 200, list(&film(3, "Heat Wave", 2009), 3, 45));
