@@ -85,11 +85,17 @@ pub fn store(conn: &Connection, cache: &Path, img: &RgbImage, kind: &str, width:
     let file = cache.join(format!("{hash}.jpg"));
     std::fs::write(&file, &jpeg).ok()?;
     conn.execute(
-        "INSERT OR IGNORE INTO images(hash, kind, path, w, h, bytes, last_used_at, origin) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'frame')",
+        "INSERT INTO images(hash, kind, path, w, h, bytes, last_used_at, origin) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'frame')
+         ON CONFLICT(hash) DO UPDATE SET last_used_at = excluded.last_used_at",
         params![hash, kind, file.to_string_lossy(), rgb.width(), rgb.height(), jpeg.len() as i64, db::now()],
     )
     .ok()?;
     Some(hash)
+}
+
+/// Gives a video its frame, unless a picture (TMDB's, the person's own) came while the frame was being made.
+fn keep_frame(conn: &Connection, column: &str, file_id: i64, hash: &str) -> bool {
+    conn.execute(&format!("UPDATE videos SET {column} = ?2 WHERE file_id = ?1 AND {column} IS NULL"), params![file_id, hash]).is_ok_and(|n| n > 0)
 }
 
 /// The jobs a library still has for the frame maker: films with no backdrop, episodes with no picture, series with
@@ -321,11 +327,9 @@ fn make(app: &AppHandle, mpv: &crate::engine::mpv::Mpv, tmp: &Path, cache: &Path
     let conn = db.conn()?;
     let made = match (job, &img) {
         (Job::Backdrop(_), Some(img)) => store(&conn, cache, img, "backdrop", BACKDROP_WIDTH)
-            .map(|hash| conn.execute("UPDATE videos SET backdrop = ?2 WHERE file_id = ?1 AND backdrop IS NULL", params![id, hash]))
-            .is_some(),
+            .is_some_and(|hash| keep_frame(&conn, "backdrop", id, &hash)),
         (Job::Still(_), Some(img)) => store(&conn, cache, img, "still", STILL_WIDTH)
-            .map(|hash| conn.execute("UPDATE videos SET still = ?2 WHERE file_id = ?1", params![id, hash]))
-            .is_some(),
+            .is_some_and(|hash| keep_frame(&conn, "still", id, &hash)),
         (Job::Show(key, _), Some(img)) => store(&conn, cache, img, "backdrop", BACKDROP_WIDTH)
             .map(|hash| conn.execute("INSERT OR REPLACE INTO shows(key, source, backdrop, fetched_at) VALUES (?1, 'frame', ?2, ?3)", params![key, hash, db::now()]))
             .is_some(),
@@ -386,6 +390,21 @@ mod tests {
         // The same frame again is the same picture
         assert_eq!(store(&conn, &cache, &wide, "backdrop", BACKDROP_WIDTH), Some(hash));
         std::fs::remove_dir_all(cache).ok();
+    }
+
+    #[test]
+    fn a_frame_never_takes_the_place_of_a_picture_that_came_first() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        db::migrate(&mut conn).unwrap();
+        conn.execute_batch(
+            "INSERT INTO files(id, path, size, mtime, kind, added_at, scanned_at) VALUES (1, 'D:\\S\\a.mkv', 1, 1, 'video', 1, 1), (2, 'D:\\S\\b.mkv', 1, 1, 'video', 1, 1);
+             INSERT INTO videos(file_id, kind, title, still) VALUES (1, 'episode', 'a', 'tmdb'), (2, 'episode', 'b', NULL);",
+        )
+        .unwrap();
+        assert!(!keep_frame(&conn, "still", 1, "frame"));
+        assert!(keep_frame(&conn, "still", 2, "frame"));
+        let stills: Vec<String> = conn.prepare("SELECT still FROM videos ORDER BY file_id").unwrap().query_map([], |r| r.get(0)).unwrap().flatten().collect();
+        assert_eq!(stills, ["tmdb", "frame"]);
     }
 
     #[test]

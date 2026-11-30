@@ -39,7 +39,8 @@ pub fn keep_picture(conn: &Connection, cache: &Path, bytes: &[u8], kind: &str) -
     let file = cache.join(format!("{hash}.jpg"));
     std::fs::write(&file, &jpeg).ok()?;
     conn.execute(
-        "INSERT OR IGNORE INTO images(hash, kind, path, w, h, bytes, last_used_at, origin) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'tmdb')",
+        "INSERT INTO images(hash, kind, path, w, h, bytes, last_used_at, origin) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'tmdb')
+         ON CONFLICT(hash) DO UPDATE SET last_used_at = excluded.last_used_at",
         params![hash, kind, file.to_string_lossy(), img.width(), img.height(), jpeg.len() as i64, db::now()],
     )
     .ok()?;
@@ -66,6 +67,17 @@ fn note(conn: &Connection, kind: &str, key: &str, state: &str, external_id: Opti
            external_id = CASE WHEN lookups.state IN ('chosen', 'removed') THEN lookups.external_id ELSE excluded.external_id END, tried_at = excluded.tried_at",
         params![kind, key, state, external_id, db::now()],
     );
+}
+
+/// A matched title is asked again, by the id it was matched with: its pictures were lost, or a language changed.
+/// `tried_at` 0 says so (`online_work::pending`), and a version of the app that doesn't know it loses nothing.
+pub fn ask_again(conn: &Connection, kind: &str, key: &str) {
+    let _ = conn.execute("UPDATE lookups SET tried_at = 0 WHERE kind = ?1 AND key = ?2 AND state IN ('matched', 'chosen') AND external_id IS NOT NULL", params![kind, key]);
+}
+
+/// The same for every matched title.
+pub fn ask_all_again(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute("UPDATE lookups SET tried_at = 0 WHERE state IN ('matched', 'chosen') AND external_id IS NOT NULL", []).map(|_| ())
 }
 
 /// The TMDB id a title is known by before any search: the person's choice, or an id beside the file.
