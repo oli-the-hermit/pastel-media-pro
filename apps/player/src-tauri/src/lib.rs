@@ -2,6 +2,7 @@ use tauri::{DragDropEvent, Manager, WindowEvent};
 
 #[cfg(debug_assertions)]
 mod bridge;
+pub mod art;
 pub mod cache;
 pub mod corrections;
 pub mod db;
@@ -27,6 +28,7 @@ pub mod probe;
 pub mod relink;
 mod score;
 pub mod search;
+mod tech;
 pub mod tmdb;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -39,12 +41,27 @@ pub fn run() {
     }));
     builder
         .plugin(tauri_plugin_dialog::init())
+        // Pictures of the cache, by their hash: the window's address for them. Off the window's thread.
+        .register_asynchronous_uri_scheme_protocol(art::SCHEME, |ctx, request, responder| {
+            let app = ctx.app_handle().clone();
+            let path = request.uri().path().to_string();
+            tauri::async_runtime::spawn_blocking(move || {
+                let response = tauri::http::Response::builder();
+                responder.respond(match art::answer(&app, &path) {
+                    Some((bytes, mime)) => response.header("Content-Type", mime).header("Cache-Control", "public, max-age=31536000, immutable").body(bytes),
+                    None => response.status(404).body(vec![]),
+                }
+                .unwrap_or_default());
+            });
+        })
         .manage(engine::Engine::default())
         .manage(library::LibraryState::default())
         .manage(db::Db::default())
         .manage(import::ImportState::default())
         .manage(open::OpenState::default())
         .manage(frames::Frames::default())
+        .manage(art::Arts::default())
+        .manage(tech::Tech::default())
         .manage(online_work::Lookups::default())
         .manage(musicbrainz::Covers::default())
         .setup(|app| {
@@ -68,7 +85,7 @@ pub fn run() {
             engine::engine_status,
             library::library_get,
             library::library_cover,
-            library::library_image,
+            art::library_image,
             history::history_record,
             history::history_list,
             history::history_get,
@@ -105,6 +122,7 @@ pub fn run() {
             look::look_list,
             look::look_ok,
             look::title_get,
+            look::person_get,
             look::title_refresh,
             online_work::online_status,
             online_work::online_set_key,

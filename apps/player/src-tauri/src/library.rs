@@ -100,6 +100,9 @@ pub struct LibVideo {
     pub missing: bool,
     /// The file's size in bytes; 0 when it is not known.
     pub size: u64,
+    /// "HDR10" or "HLG", and the most channels of its audio ("5.1"): read in the background (`tech.rs`).
+    pub hdr: Option<String>,
+    pub channels: Option<String>,
     /// "film" or "clip", when the person said which (`corrections.rs`); otherwise its length says it.
     pub shelf: Option<String>,
     /// The person said what this file is.
@@ -122,6 +125,7 @@ pub struct LibVersion {
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub size: u64,
+    pub hdr: Option<String>,
     pub missing: bool,
     /// What its name says it is ("Director's cut", "Extended"), when it does.
     pub edition: Option<String>,
@@ -789,13 +793,14 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
                     (SELECT rating FROM metadata WHERE file_id = f.id AND source = 'omdb'),
                     (SELECT rating FROM metadata WHERE file_id = f.id AND source = 'tmdb'),
                     (SELECT external_id FROM metadata WHERE file_id = f.id AND source = 'tmdb'),
-                    o.external_id, f.size
+                    o.external_id, f.size, k.hdr, k.channels
              FROM videos v JOIN files f ON f.id = v.file_id
              LEFT JOIN places p ON p.id = f.place_id
              LEFT JOIN overrides o ON o.file_id = f.id
              LEFT JOIN metadata m ON m.id = (SELECT id FROM metadata WHERE file_id = f.id AND source IN ('nfo', 'sidecar')
                                              ORDER BY CASE source WHEN 'nfo' THEN 0 ELSE 1 END LIMIT 1)
-             LEFT JOIN metadata t ON t.file_id = f.id AND t.source = 'tmdb'",
+             LEFT JOIN metadata t ON t.file_id = f.id AND t.source = 'tmdb'
+             LEFT JOIN file_tech k ON k.file_id = f.id",
         )?
         .query_map([], |r| {
             let path: String = r.get(1)?;
@@ -859,6 +864,8 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
                     genres: r.get::<_, Option<String>>(18)?.map(|g| g.split(", ").map(String::from).collect()).unwrap_or_default(),
                     added_at: r.get(20)?,
                     size: r.get::<_, i64>(30)?.max(0) as u64,
+                    hdr: r.get(31)?,
+                    channels: r.get(32)?,
                     shelf: match over_kind.as_deref() {
                         Some("movie") => Some("film".into()),
                         Some("clip") => Some("clip".into()),
@@ -973,6 +980,7 @@ fn group_versions(movies: Vec<LibVideo>, same: &HashMap<String, String>) -> Vec<
                 width: v.width,
                 height: v.height,
                 size: v.size,
+                hdr: v.hdr.clone(),
                 missing: v.missing,
                 edition: edition_of(&v.file_name),
             })
@@ -1076,6 +1084,7 @@ pub async fn library_get(app: AppHandle) -> Result<Library, String> {
         // asked about yet are looked up, when the person switched that on.
         crate::frames::after_library(&app, &lib);
         crate::online_work::after_library(&app, &lib);
+        crate::tech::after_library(&app);
     }
     Ok(lib)
 }
@@ -1137,18 +1146,6 @@ pub async fn cover_url(files: Vec<PathBuf>) -> Result<Option<String>, String> {
     })
     .await
     .map_err(|e| e.to_string())
-}
-
-/// A poster or backdrop from the image cache (made once by the import), as a JPEG data URL.
-#[tauri::command]
-pub async fn library_image(app: AppHandle, hash: String) -> Result<Option<String>, String> {
-    if hash.len() != 32 || !hash.chars().all(|c| c.is_ascii_hexdigit()) {
-        return Ok(None);
-    }
-    let file = app.path().app_data_dir().map_err(|e| e.to_string())?.join("images").join(format!("{hash}.jpg"));
-    tauri::async_runtime::spawn_blocking(move || std::fs::read(file).ok().map(|jpg| format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(jpg))))
-        .await
-        .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -1456,5 +1453,31 @@ mod tests {
         conn.execute("UPDATE files SET missing = 1 WHERE id = 2", []).unwrap();
         let (lib, _) = from_db(&conn).unwrap();
         assert!(lib.movies.iter().any(|m| m.id == "v3" && m.versions.len() == 3 && m.versions[2].missing));
+    }
+
+    /// A large library, read whole (run by hand: cargo test --release large -- --ignored --nocapture).
+    #[test]
+    #[ignore]
+    fn a_large_library_is_read_in_time() {
+        let conn = crate::db::memory();
+        conn.execute("INSERT INTO places(id, path, created_at) VALUES (1, 'D:\\V', 1)", []).unwrap();
+        let words = "A long enough description, as TMDB writes them, to count for something when it is sent to the window. ".repeat(3);
+        let tx = conn.unchecked_transaction().unwrap();
+        for id in 1..=10_000i64 {
+            let path = if id <= 1500 { format!("D:\\V\\Films\\Some.Film.{id}.1999.1080p.BluRay.x264.mkv") } else { format!("D:\\V\\Shows\\Show {}\\Season {}\\Show.S{:02}E{:02}.720p.mkv", id % 200, id % 5 + 1, id % 5 + 1, id / 1000 % 25 + 1) };
+            tx.execute("INSERT OR IGNORE INTO files(id, place_id, path, size, mtime, kind, added_at, scanned_at) VALUES (?1, 1, ?2, 1, 1, 'video', 1, 1)", rusqlite::params![id, format!("{path}.{id}.mkv")]).unwrap();
+            tx.execute("INSERT INTO videos(file_id, kind, title, duration_ms) VALUES (?1, 'movie', 'x', 5000000)", [id]).unwrap();
+            tx.execute("INSERT INTO metadata(file_id, source, external_id, title, year, overview, genres, rating, fetched_at) VALUES (?1, 'tmdb', ?2, 'T', 1999, ?3, 'Drama, Crime', 7.1, 1)", rusqlite::params![id, format!("tmdb:{id}"), words]).unwrap();
+            tx.execute("INSERT INTO lookups(kind, key, state, external_id, tried_at) VALUES ('movie', ?1, 'matched', ?2, 1)", rusqlite::params![id.to_string(), format!("tmdb:{id}")]).unwrap();
+        }
+        tx.commit().unwrap();
+        for round in ["first", "again"] {
+            let at = std::time::Instant::now();
+            let (lib, _) = from_db(&conn).unwrap();
+            let read = at.elapsed();
+            let at = std::time::Instant::now();
+            let json = serde_json::to_string(&lib).unwrap();
+            println!("{round}: {} films, {} series, read {read:?}, written {:?}, {} KB", lib.movies.len(), lib.series.len(), at.elapsed(), json.len() / 1024);
+        }
     }
 }

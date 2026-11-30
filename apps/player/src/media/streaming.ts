@@ -40,7 +40,7 @@ export const isClip = (v: LibVideo) => (v.shelf ? v.shelf === 'clip' : v.duratio
 
 /** A film as one of its versions: the same title, with that file's path, length and picture. */
 export function asVersion(v: LibVideo, of: LibVersion): LibVideo {
-  return { ...v, path: of.path, fileName: of.fileName, duration: of.duration, width: of.width, height: of.height, size: of.size, missing: of.missing };
+  return { ...v, path: of.path, fileName: of.fileName, duration: of.duration, width: of.width, height: of.height, size: of.size, hdr: of.hdr, missing: of.missing };
 }
 
 /** A film with several versions is the one watched last, so it goes on there; before that, the best of them. */

@@ -408,6 +408,39 @@ body {
   font-style: italic;
 }
 
+/* Someone's page: their face beside their name. */
+.mp-person {
+  display: flex;
+  align-items: center;
+  gap: var(--ps-space-24);
+}
+
+.mp-person h2,
+.mp-person p {
+  margin: 0;
+}
+
+.mp-person p {
+  color: var(--ps-text-2);
+}
+
+.mp-person-face {
+  flex: none;
+  width: calc(var(--ps-space-48) * 3);
+  aspect-ratio: 1;
+  overflow: hidden;
+  border-radius: var(--ps-radius-round);
+  background: var(--ps-surface-2);
+}
+
+.mp-person-face > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 20%;
+}
+
 /* An unsure match, said on its own page. */
 .mp-look-note {
   display: flex;

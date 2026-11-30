@@ -39,23 +39,17 @@ pub enum Kept {
 /// Keeps a fetched picture in the image cache as it came (a JPEG), marked `tmdb`; its hash.
 pub fn keep_picture(conn: &Connection, cache: &Path, bytes: &[u8], kind: &str, remote: &str) -> Option<String> {
     let img = image::load_from_memory(bytes).ok()?;
-    let jpeg = if image::guess_format(bytes).ok() == Some(image::ImageFormat::Jpeg) {
-        bytes.to_vec()
-    } else {
-        let mut out = vec![];
-        image::DynamicImage::ImageRgb8(img.to_rgb8()).write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 86)).ok()?;
-        out
-    };
+    let jpeg = if image::guess_format(bytes).ok() == Some(image::ImageFormat::Jpeg) { bytes.to_vec() } else { crate::art::jpeg(&img, 86)? };
     let mut h = blake3::Hasher::new();
     h.update(kind.as_bytes());
     h.update(&jpeg);
     let hash = h.finalize().to_hex()[..32].to_string();
     let file = cache.join(format!("{hash}.jpg"));
-    std::fs::write(&file, &jpeg).ok()?;
+    let size = crate::art::write(cache, &hash, kind, &jpeg, &img, "jpg")?;
     conn.execute(
         "INSERT INTO images(hash, kind, path, w, h, bytes, last_used_at, origin, remote) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'tmdb', ?8)
          ON CONFLICT(hash) DO UPDATE SET last_used_at = excluded.last_used_at, remote = excluded.remote",
-        params![hash, kind, file.to_string_lossy(), img.width(), img.height(), jpeg.len() as i64, db::now(), remote],
+        params![hash, kind, file.to_string_lossy(), img.width(), img.height(), size as i64, db::now(), remote],
     )
     .ok()?;
     Some(hash)
@@ -93,7 +87,12 @@ impl<'a, 'b> Extras<'a, 'b> {
             let _ = self.ctx.conn.execute("UPDATE images SET last_used_at = ?2 WHERE hash = ?1", params![hash, db::now()]);
             return Some(hash);
         }
-        match self.ctx.tmdb.picture(path, size) {
+        // TMDB lists fewer sizes for an episode's picture than it has: the sharper one first, then the one it lists.
+        let mut answer = self.ctx.tmdb.picture(path, size);
+        if size == tmdb::STILL && matches!(answer, Err(Failure::NotFound | Failure::Unauthorized | Failure::Other(_))) {
+            answer = self.ctx.tmdb.picture(path, tmdb::STILL_LISTED);
+        }
+        match answer {
             Ok(bytes) => {
                 let kept = keep_picture(self.ctx.conn, self.ctx.cache, &bytes, kind, &remote);
                 self.whole &= kept.is_some();
@@ -709,11 +708,11 @@ mod tests {
             ("/tv/70523", 200, br#"{"id":70523,"name":"Dark","original_name":"Dark","first_air_date":"2017-12-01","overview":"A town.","episode_run_time":[60],
                 "genres":[{"name":"Crime"},{"name":"Drama"}],"vote_average":8.4,"vote_count":5,"external_ids":{"imdb_id":"tt5753856"},"poster_path":"/d.jpg","backdrop_path":"/db.jpg"}"#.to_vec()),
             ("/tv/70523/season/1", 200, br#"{"episodes":[{"episode_number":1,"name":"Secrets","overview":"A boy.","still_path":"/s1.jpg","runtime":51},{"episode_number":2,"name":"Lies","overview":"","still_path":null}]}"#.to_vec()),
-            ("/img/w342/m.jpg", 200, jpeg(10)),
+            ("/img/w780/m.jpg", 200, jpeg(10)),
             ("/img/w1280/b.jpg", 200, jpeg(20)),
-            ("/img/w342/d.jpg", 200, jpeg(30)),
+            ("/img/w780/d.jpg", 200, jpeg(30)),
             ("/img/w1280/db.jpg", 200, jpeg(40)),
-            ("/img/w300/s1.jpg", 200, jpeg(50)),
+            ("/img/w780/s1.jpg", 200, jpeg(50)),
             ("/omdb/?i=tt0133093&apikey=o", 200, br#"{"imdbRating":"8.7","Response":"True"}"#.to_vec()),
             ("/omdb/?i=tt5753856&apikey=o", 200, br#"{"Response":"False","Error":"Incorrect IMDb ID."}"#.to_vec()),
         ])
@@ -799,12 +798,12 @@ mod tests {
         let ctx = Ctx { conn: &conn, cache: &cache, http: &http, tmdb: &tmdb, omdb: Some(&omdb) };
         let art = |id: i64| -> (Option<String>, Option<String>) { conn.query_row("SELECT poster, backdrop FROM videos WHERE file_id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap() };
 
-        fake.set("/img/w342/m.jpg", 502, vec![]);
+        fake.set("/img/w780/m.jpg", 502, vec![]);
         assert_eq!(movie(&ctx, 1, "The Matrix", Some(1999)), Ok(Kept::Partly));
         assert_eq!(state_of(&conn, "movie", "1"), ("matched".into(), Some("tmdb:603".into()), 0));
         assert!(art(1).0.is_none() && art(1).1.is_some(), "the backdrop came");
         // It is asked again by its id: the search is not repeated, so a wrong name now changes nothing.
-        fake.set("/img/w342/m.jpg", 200, jpeg(10));
+        fake.set("/img/w780/m.jpg", 200, jpeg(10));
         let asked = fake.asked().len();
         assert_eq!(movie(&ctx, 1, "Anything else", None), Ok(Kept::Whole));
         let score: i64 = conn.query_row("SELECT score FROM lookups WHERE kind = 'movie' AND key = '1'", [], |r| r.get(0)).unwrap();
@@ -827,7 +826,7 @@ mod tests {
         assert_eq!(show(&ctx, "dark", "Dark", None, &[File::new(3, 1, 1)]), Ok(Kept::Whole));
         let poster = |conn: &Connection| -> Option<String> { conn.query_row("SELECT poster FROM shows WHERE key = 'dark' AND source = 'tmdb'", [], |r| r.get(0)).unwrap() };
         let before = poster(&conn);
-        fake.set("/img/w342/d.jpg", 500, vec![]);
+        fake.set("/img/w780/d.jpg", 500, vec![]);
         conn.execute("UPDATE images SET remote = NULL", []).unwrap();
         assert_eq!(show(&ctx, "dark", "Dark", None, &[File::new(3, 1, 1), File::new(4, 1, 2)]), Ok(Kept::Partly));
         assert!(before.is_some() && poster(&conn) == before);

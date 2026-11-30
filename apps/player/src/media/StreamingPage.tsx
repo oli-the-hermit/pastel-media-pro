@@ -5,7 +5,7 @@ import { useHistory } from './history';
 import { AddButtons } from './LibraryFolders';
 import { EMPTY_LIBRARY, type LibVideo, type Library } from './library';
 import { LookDialog } from './LookDialog';
-import { refreshOnline, useOnline } from './online';
+import { refreshOnline, useOnline, type Credit } from './online';
 import { useRemembered } from './remember';
 import { SortMenu } from './SortMenu';
 import {
@@ -13,7 +13,7 @@ import {
   videoState, type StreamingSection, type VideoSort, type Watch,
 } from './streaming';
 import { StreamingHome, type OpenTitle } from './StreamingHome';
-import { SeriesGrid, SeriesTitle, VideoGrid, VideoTitle } from './VideoPages';
+import { PersonPage, SeriesGrid, SeriesTitle, VideoGrid, VideoTitle } from './VideoPages';
 
 type Shelf = Exclude<StreamingSection, 'home'>;
 
@@ -53,6 +53,8 @@ function LookButton() {
 
 /** A title open on its own page, over the lists. */
 type Opened = { kind: 'video' | 'series'; id: string };
+/** Someone's page, over the title it was opened from. */
+type OpenedPerson = { person: Credit; from: Opened };
 
 /**
  * Streaming (D15): films, series and clips. Its sections are Home (a banner and rows of suggestions) and the three
@@ -67,6 +69,7 @@ export function StreamingPage({ library }: { library: Library | null }) {
   const [watch, setWatch] = useState<Watch>('all');
   const [sorts, setSorts] = useRemembered<Record<Shelf, VideoSort>>('pastelmedia_streaming_sort', DEFAULT_SORTS, (v) => !!v && typeof v === 'object');
   const [opened, setOpened] = useState<Opened | null>(null);
+  const [person, setPerson] = useState<OpenedPerson | null>(null);
   const [hero, setHero] = useState(0);
   const history = useHistory(library != null);
   // What wants a look changes with the library.
@@ -120,17 +123,37 @@ export function StreamingPage({ library }: { library: Library | null }) {
   if (!library) return <EmptyState>{strings.library.reading}</EmptyState>;
 
   const close = () => setOpened(null);
+  const openPerson = (p: Credit) => opened && setPerson({ person: p, from: opened });
+  if (person) {
+    const go = (to: Opened) => {
+      setPerson(null);
+      setOpened(to);
+    };
+    return (
+      <PersonPage
+        key={person.person.id}
+        person={person.person}
+        films={shelves.films}
+        series={shelves.series}
+        history={history}
+        onOpenFilm={(v) => go({ kind: 'video', id: v.id })}
+        onOpenSeries={(s) => go({ kind: 'series', id: s.key ?? s.id })}
+        onBack={() => setPerson(null)}
+        backLabel={strings.videos.backTitle}
+      />
+    );
+  }
   if (opened?.kind === 'video') {
     // The same film, even when another of its files is the best one now.
     const is = (v: LibVideo) => v.id === opened.id || !!v.versions?.some((x) => x.id === opened.id);
     const video = shelves.films.find(is) ?? shelves.clips.find(is);
     // Marked as an episode: its series is what is open now, once the library has it.
     const marked = (seriesKey: string | null) => seriesKey && setOpened({ kind: 'series', id: seriesKey });
-    if (video) return <VideoTitle key={opened.id} video={video} films={shelves.films} onOpen={(v) => setOpened({ kind: 'video', id: v.id })} backLabel={BACK[section]} onBack={close} onMarked={marked} />;
+    if (video) return <VideoTitle key={opened.id} video={video} films={shelves.films} onOpen={(v) => setOpened({ kind: 'video', id: v.id })} onPerson={openPerson} backLabel={BACK[section]} onBack={close} onMarked={marked} />;
   }
   if (opened?.kind === 'series') {
     const show = library.series.find((s) => (s.key ?? s.id) === opened.id);
-    if (show) return <SeriesTitle key={opened.id} series={show} backLabel={BACK[section]} onBack={close} />;
+    if (show) return <SeriesTitle key={opened.id} series={show} backLabel={BACK[section]} onBack={close} onPerson={openPerson} />;
   }
 
   const searching = query.trim() !== '';

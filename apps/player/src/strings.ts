@@ -450,6 +450,9 @@ export const strings = {
     writer: 'Writing',
     cast: 'Cast',
     studio: 'Studio',
+    /** Someone's page: back to the title it was opened from, and how many of the library's titles they are in. */
+    backTitle: 'Back',
+    inLibrary: (n: number) => (n === 1 ? '1 title in your library' : `${n.toLocaleString()} titles in your library`),
     /** A row of the library's titles that are like the one shown. */
     similar: 'More like this',
     episodes: (n: number) => (n === 1 ? '1 episode' : `${n} episodes`),

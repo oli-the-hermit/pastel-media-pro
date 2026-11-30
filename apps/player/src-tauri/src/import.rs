@@ -353,7 +353,7 @@ pub struct Picture {
     pub hash: String,
     pub kind: &'static str,
     /// The resized JPEG, or `None` when the cache has it already.
-    pub jpeg: Option<(Vec<u8>, u32, u32)>,
+    pub jpeg: Option<(Vec<u8>, image::DynamicImage)>,
 }
 
 pub struct VideoFacts {
@@ -381,17 +381,15 @@ fn picture(src: &Path, kind: &'static str, width: u32, cache: &Path) -> Option<P
     let bytes = std::fs::read(src).ok()?;
     let mut h = blake3::Hasher::new();
     h.update(kind.as_bytes());
+    // The size it is made in is part of what it is: the same art made larger is another picture.
+    h.update(&width.to_le_bytes());
     h.update(&bytes);
     let hash = h.finalize().to_hex()[..32].to_string();
     if cache.join(format!("{hash}.jpg")).is_file() {
         return Some(Picture { hash, kind, jpeg: None });
     }
-    let img = image::load_from_memory(&bytes).ok()?;
-    let img = if img.width() > width { img.resize(width, u32::MAX, image::imageops::FilterType::Triangle) } else { img };
-    let rgb = image::DynamicImage::ImageRgb8(img.to_rgb8());
-    let mut out = vec![];
-    rgb.write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 84)).ok()?;
-    Some(Picture { hash, kind, jpeg: Some((out, rgb.width(), rgb.height())) })
+    let img = crate::art::at_most(image::load_from_memory(&bytes).ok()?, width);
+    Some(Picture { hash, kind, jpeg: Some((crate::art::jpeg(&img, 86)?, img)) })
 }
 
 /// How many videos a folder holds, counted once per job.
@@ -438,8 +436,8 @@ pub fn read_file(f: &OnDisk, root: Option<&Path>, cache: &Path, counts: &FolderC
                 show,
                 probe: probe::probe(&f.path).unwrap_or_default(),
                 details: matching::details(&f.path, lone),
-                poster: art.poster.and_then(|p| picture(&p, "poster", 342, cache)),
-                backdrop: art.backdrop.and_then(|p| picture(&p, "backdrop", 1280, cache)),
+                poster: art.poster.and_then(|p| picture(&p, "poster", 780, cache)),
+                backdrop: art.backdrop.and_then(|p| picture(&p, "backdrop", 1920, cache)),
                 parsed,
                 show_folder,
             });
@@ -488,12 +486,12 @@ pub fn write_record(conn: &Connection, rec: &Record, place_id: Option<i64>, cach
     if let Some(v) = &rec.video {
         let mut pictures = vec![];
         for p in [&v.poster, &v.backdrop].into_iter().flatten() {
-            if let Some((jpeg, w, h)) = &p.jpeg {
+            if let Some((jpeg, img)) = &p.jpeg {
                 let file = cache.join(format!("{}.jpg", p.hash));
-                if std::fs::write(&file, jpeg).is_ok() {
+                if let Some(size) = crate::art::write(cache, &p.hash, p.kind, jpeg, img, "jpg") {
                     conn.execute(
                         "INSERT OR IGNORE INTO images(hash, kind, path, w, h, bytes, last_used_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                        params![p.hash, p.kind, path_string(&file), w, h, jpeg.len() as i64, now],
+                        params![p.hash, p.kind, path_string(&file), img.width(), img.height(), size as i64, now],
                     )?;
                     pictures.push(p.hash.clone());
                 }

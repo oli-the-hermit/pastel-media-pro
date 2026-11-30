@@ -12,9 +12,11 @@ use serde_json::Value;
 use std::cell::Cell;
 use std::time::{Duration, Instant};
 
-pub const POSTER: &str = "w342";
+pub const POSTER: &str = "w780";
 pub const BACKDROP: &str = "w1280";
-pub const STILL: &str = "w300";
+pub const STILL: &str = "w780";
+/// The largest size short of the original that TMDB lists for an episode's picture.
+pub const STILL_LISTED: &str = "w300";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -552,7 +554,7 @@ mod tests {
                 "genres":[{"id":80,"name":"Crime"}],"vote_average":0.0,"vote_count":0,"external_ids":{"imdb_id":"tt5753856"},"poster_path":"/d.jpg","backdrop_path":null}"#.to_vec()),
             ("/tv/70523/season/1", 200, br#"{"episodes":[{"episode_number":1,"name":"Secrets","overview":"A boy.","still_path":"/s1.jpg","runtime":51},{"episode_number":2,"name":"","overview":"","still_path":null,"runtime":null}]}"#.to_vec()),
             ("/find/tt0133093", 200, br#"{"movie_results":[{"id":603,"title":"The Matrix","release_date":"1999-03-31"}],"tv_results":[]}"#.to_vec()),
-            ("/img/w342/m.jpg", 200, b"JPEG".to_vec()),
+            ("/img/w780/m.jpg", 200, b"JPEG".to_vec()),
             ("/configuration", 401, b"{}".to_vec()),
         ]);
         let http = Http::new();

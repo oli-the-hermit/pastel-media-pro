@@ -1,6 +1,7 @@
 //! "Needs a look": titles TMDB had no plain answer for, and matches that are less than sure, with why. And what is
 //! known of one title beyond its tile: who made it, what it belongs to, what else is like it here.
 
+use crate::art::{self, Want};
 use crate::db::Db;
 use crate::lookup;
 use crate::tmdb::Kind;
@@ -126,8 +127,12 @@ pub async fn title_refresh(app: AppHandle, kind: String, key: String) -> Result<
 #[derive(Serialize, Debug, Default, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Credit {
+    /// TMDB's number of the person.
+    pub id: u64,
     pub name: String,
     pub role: Option<String>,
+    /// Their face (a picture's hash), once it was fetched.
+    pub face: Option<String>,
 }
 
 /// What is known of one title, beyond its tile.
@@ -146,6 +151,13 @@ pub struct TitleInfo {
     /// ("v12") for films, series' keys for series.
     pub in_collection: Vec<String>,
     pub similar: Vec<String>,
+    /// Its name as it is drawn, and a large backdrop: pictures' hashes, once they were fetched. The large one belongs to
+    /// `backdrop_of`, TMDB's usual one: another backdrop on the page is the person's own, and stays.
+    pub logo: Option<String>,
+    /// light, dark or mixed: where it can be seen.
+    pub logo_tone: Option<String>,
+    pub backdrop: Option<String>,
+    pub backdrop_of: Option<String>,
     /// Its match wants a person's look, and why.
     pub look: bool,
     pub reasons: Vec<String>,
@@ -166,7 +178,8 @@ fn owned(conn: &Connection, kind: &str) -> HashMap<u64, Vec<String>> {
     out
 }
 
-pub fn info(conn: &Connection, kind: &str, key: &str) -> rusqlite::Result<Option<TitleInfo>> {
+/// What is known of a title, and the pictures of it that are still to be fetched.
+pub fn info(conn: &Connection, kind: &str, key: &str) -> rusqlite::Result<Option<(TitleInfo, Vec<Want>)>> {
     let row: Option<(Option<String>, bool, Option<String>)> = conn
         .query_row("SELECT external_id, look = 1 AND seen_ok = 0 AND state = 'matched', reasons FROM lookups WHERE kind = ?1 AND key = ?2", [kind, key], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
         .optional()?;
@@ -174,7 +187,29 @@ pub fn info(conn: &Connection, kind: &str, key: &str) -> rusqlite::Result<Option
     let which = if kind == "movie" { Kind::Movie } else { Kind::Show };
     let Some(t) = external.as_deref().and_then(|e| e.strip_prefix("tmdb:")?.parse().ok()).and_then(|n| lookup::doc(conn, which, n)) else { return Ok(None) };
     let here = owned(conn, kind);
-    let credits = |people: &[crate::tmdb::Person]| people.iter().map(|p| Credit { name: p.name.clone(), role: p.role.clone() }).collect();
+    let word = art::kind_word(which);
+    let mut wants = vec![];
+    let mut picture = |kind: &'static str, id: u64, role: &'static str, path: Option<&str>| {
+        let path = path?;
+        let here = art::kept(conn, kind, id, role);
+        if here.is_none() {
+            wants.push(Want { kind, id, role, path: path.to_string() });
+        }
+        here
+    };
+    let logo = picture(word, t.id, "logo", art::logo_of(&t, &crate::online::language(conn)).as_deref());
+    // Worth fetching when it is larger than the usual one, or nobody says how large it is.
+    let large = t.backdrop_path.as_deref().filter(|p| t.backdrops.iter().find(|b| b.path == *p).is_none_or(|b| b.width > 1280));
+    let backdrop = picture(word, t.id, "backdrop", large);
+    let cast: Vec<Credit> = t
+        .cast
+        .iter()
+        .enumerate()
+        .map(|(i, p)| Credit { id: p.id, name: p.name.clone(), role: p.role.clone(), face: if i < art::FACES { picture("person", p.id, "face", p.photo.as_deref()) } else { None } })
+        .collect();
+    let backdrop_of: Option<String> = t.backdrop_path.as_ref().and_then(|p| {
+        conn.query_row("SELECT hash FROM images WHERE remote = ?1 AND kind = 'backdrop'", [format!("{}{p}", crate::tmdb::BACKDROP)], |r| r.get(0)).optional().ok().flatten()
+    });
     let mut in_collection = vec![];
     if let Some((collection, _)) = &t.collection {
         let same: Vec<i64> = conn
@@ -184,12 +219,17 @@ pub fn info(conn: &Connection, kind: &str, key: &str) -> rusqlite::Result<Option
         in_collection.extend(same.iter().filter_map(|id| here.get(&(*id as u64))).flatten().cloned());
     }
     in_collection.sort();
-    Ok(Some(TitleInfo {
+    let logo_tone: Option<String> = conn.query_row("SELECT tone FROM art WHERE kind = ?1 AND id = ?2 AND role = 'logo'", params![word, t.id as i64], |r| r.get(0)).optional()?.flatten();
+    let title = TitleInfo {
+        logo,
+        logo_tone,
+        backdrop,
+        backdrop_of,
         similar: t.similar.iter().filter_map(|id| here.get(id)).flatten().cloned().collect(),
         in_collection,
         collection: t.collection.map(|c| c.1),
-        cast: credits(&t.cast),
-        crew: credits(&t.crew),
+        cast,
+        crew: t.crew.iter().map(|p| Credit { id: p.id, name: p.name.clone(), role: p.role.clone(), face: None }).collect(),
         studios: t.studios,
         tagline: t.tagline,
         certification: t.certification,
@@ -197,15 +237,55 @@ pub fn info(conn: &Connection, kind: &str, key: &str) -> rusqlite::Result<Option
         status: t.status,
         look,
         reasons: reasons(why),
-    }))
+    };
+    Ok(Some((title, wants)))
 }
 
 #[tauri::command]
 pub async fn title_get(app: AppHandle, kind: String, key: String) -> Result<Option<TitleInfo>, String> {
     library::ensure_ready(&app)?;
+    let found = {
+        let db = app.state::<Db>();
+        let conn = db.conn()?;
+        info(&conn, &kind, &row_key(&conn, &kind, &key)?).map_err(|e| e.to_string())?
+    };
+    Ok(found.map(|(title, wants)| {
+        art::want(&app, wants);
+        title
+    }))
+}
+
+/// Someone of a cast or crew, and the library's titles they are in: ids of videos for films, series' keys for series.
+#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PersonInfo {
+    pub name: String,
+    pub face: Option<String>,
+    pub films: Vec<String>,
+    pub series: Vec<String>,
+}
+
+pub fn person(conn: &Connection, id: u64) -> rusqlite::Result<Option<PersonInfo>> {
+    let rows: Vec<(String, i64, String)> = conn
+        .prepare(
+            "SELECT d.kind, d.id, MAX(json_extract(p.value, '$.name')) FROM tmdb_docs d,
+               (SELECT value FROM json_each(json_array('$.cast', '$.crew'))) part, json_each(d.json, part.value) p
+             WHERE d.sub = '' AND json_extract(p.value, '$.id') = ?1 GROUP BY d.kind, d.id",
+        )?
+        .query_map([id as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let Some(name) = rows.first().map(|r| r.2.clone()) else { return Ok(None) };
+    let (films, series) = (owned(conn, "movie"), owned(conn, "show"));
+    let of = |kind: &str, here: &HashMap<u64, Vec<String>>| rows.iter().filter(|r| r.0 == kind).filter_map(|r| here.get(&(r.1 as u64))).flatten().cloned().collect();
+    Ok(Some(PersonInfo { name, face: art::kept(conn, "person", id, "face"), films: of("movie", &films), series: of("tv", &series) }))
+}
+
+#[tauri::command]
+pub async fn person_get(app: AppHandle, id: u64) -> Result<Option<PersonInfo>, String> {
+    library::ensure_ready(&app)?;
     let db = app.state::<Db>();
     let conn = db.conn()?;
-    info(&conn, &kind, &row_key(&conn, &kind, &key)?).map_err(|e| e.to_string())
+    person(&conn, id).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -245,11 +325,27 @@ mod tests {
         for (id, json) in [(10, doc(10, 7, "12,99,13")), (12, doc(12, 7, "")), (13, doc(13, 8, ""))] {
             conn.execute("INSERT INTO tmdb_docs(kind, id, sub, lang, json, fetched_at) VALUES ('movie', ?1, '', 'en-US', ?2, 1)", params![id, json]).unwrap();
         }
-        let of = info(&conn, "movie", "1").unwrap().unwrap();
+        let (of, wants) = info(&conn, "movie", "1").unwrap().unwrap();
+        assert_eq!(wants.len(), 0, "no picture is named");
         assert_eq!((of.tagline.as_deref(), of.certification.as_deref(), of.collection.as_deref()), (Some("Once."), Some("R"), Some("The saga")));
         assert_eq!((of.in_collection.clone(), of.similar.clone()), (vec!["v3".to_string()], vec!["v3".to_string(), "v4".to_string()]), "only what is here");
-        assert_eq!(of.cast, [Credit { name: "Someone".into(), role: Some("Hero".into()) }]);
+        assert_eq!(of.cast, [Credit { id: 1, name: "Someone".into(), role: Some("Hero".into()), face: None }]);
         assert_eq!((of.look, of.reasons.len()), (true, 2));
+        let someone = person(&conn, 1).unwrap().unwrap();
+        assert_eq!((someone.name.as_str(), someone.films.len(), someone.series.len()), ("Someone", 3, 0), "every film of theirs that is here, each once");
+        assert_eq!(person(&conn, 99).unwrap(), None);
         assert_eq!(info(&conn, "movie", "2").unwrap(), None);
+        // Its logo, its large backdrop and the faces of its cast are asked for once, and shown when they are here
+        conn.execute(
+            "UPDATE tmdb_docs SET json = json_set(json, '$.backdropPath', '/b.jpg', '$.logos', json('[{\"path\":\"/l.svg\",\"lang\":\"en\"}]'), '$.cast[0].photo', '/f.jpg', '$.backdrops', json('[{\"path\":\"/b.jpg\",\"width\":3840}]')) WHERE id = 10",
+            [],
+        )
+        .unwrap();
+        let wanted = |conn: &Connection| info(conn, "movie", "1").unwrap().unwrap().1.into_iter().map(|w| (w.kind, w.role)).collect::<Vec<_>>();
+        assert_eq!(wanted(&conn), [("movie", "logo"), ("movie", "backdrop"), ("person", "face")]);
+        conn.execute("INSERT INTO art(kind, id, role, hash) VALUES ('movie', 10, 'logo', 'hl'), ('person', 1, 'face', 'hf')", []).unwrap();
+        assert_eq!(wanted(&conn), [("movie", "backdrop")]);
+        let (of, _) = info(&conn, "movie", "1").unwrap().unwrap();
+        assert_eq!((of.logo.as_deref(), of.cast[0].face.as_deref(), of.backdrop), (Some("hl"), Some("hf"), None));
     }
 }

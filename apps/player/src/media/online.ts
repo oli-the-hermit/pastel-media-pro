@@ -134,8 +134,12 @@ export const lookOk = (kind: TitleKind, key: string) => invoke<void>('look_ok', 
 export const refreshTitle = (kind: TitleKind, key: string) => invoke<void>('title_refresh', { kind, key });
 
 export interface Credit {
+  /** TMDB's number of the person. */
+  id: number;
   name: string;
   role: string | null;
+  /** Their face (a picture's hash), once it was fetched. */
+  face: string | null;
 }
 
 /** What is known of one title, beyond its tile. */
@@ -151,13 +155,53 @@ export interface TitleInfo {
   /** Films of the library in the same collection, and titles of it like this one: videos' ids, or series' keys. */
   inCollection: string[];
   similar: string[];
+  /** Its name as it is drawn, and where that can be seen; a large backdrop, which belongs to TMDB's usual one. */
+  logo: string | null;
+  logoTone: 'light' | 'dark' | 'mixed' | null;
+  backdrop: string | null;
+  backdropOf: string | null;
   look: boolean;
   reasons: string[];
 }
 
-/** What is known of a title; read again when the library changes. `null` while it is read and when nothing is known. */
+/** Someone of a cast or crew, and the library's titles they are in: videos' ids, and series' keys. */
+export interface PersonInfo {
+  name: string;
+  face: string | null;
+  films: string[];
+  series: string[];
+}
+
+export const personInfo = (id: number) => invoke<PersonInfo | null>('person_get', { id });
+
+/** Counts the pictures that came for what is open (a logo, faces): what shows them reads again. */
+let arts = 0;
+const artListeners = new Set<() => void>();
+let hearing = false;
+function useArts(): number {
+  useEffect(() => {
+    if (hearing || !isDesktop()) return;
+    hearing = true;
+    void import('@tauri-apps/api/event').then(({ listen }) =>
+      listen('library://art', () => {
+        arts += 1;
+        artListeners.forEach((l) => l());
+      }),
+    );
+  }, []);
+  return useSyncExternalStore(
+    (l) => {
+      artListeners.add(l);
+      return () => artListeners.delete(l);
+    },
+    () => arts,
+  );
+}
+
+/** What is known of a title; read again when the library changes, and when pictures of it came. `null` while it is read and when nothing is known. */
 export function useTitleInfo(kind: TitleKind, key: string | undefined, stamp: unknown): TitleInfo | null {
   const [info, setInfo] = useState<TitleInfo | null>(null);
+  const pictures = useArts();
   useEffect(() => {
     if (!key || !isDesktop()) return;
     let alive = true;
@@ -165,7 +209,7 @@ export function useTitleInfo(kind: TitleKind, key: string | undefined, stamp: un
     return () => {
       alive = false;
     };
-  }, [kind, key, stamp]);
+  }, [kind, key, stamp, pictures]);
   return info;
 }
 

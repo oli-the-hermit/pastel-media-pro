@@ -327,6 +327,14 @@ pub(crate) fn frame_engine(app: &AppHandle, dir: &std::path::Path) -> Result<mpv
     mpv::Mpv::new(&dll, mpv::Output::Images(dir))
 }
 
+/// Whether the player has a file open and is not paused.
+#[cfg(windows)]
+pub(crate) fn is_playing(app: &AppHandle) -> bool {
+    let engine = app.state::<Engine>();
+    let guard = engine.mpv.lock().unwrap();
+    guard.as_ref().is_some_and(|m| m.get("idle-active").as_deref() == Some("no") && m.get("pause").as_deref() == Some("no"))
+}
+
 /// An engine that shows and plays nothing, to read what is in a file.
 #[cfg(windows)]
 pub(crate) fn reading_engine(app: &AppHandle) -> Result<mpv::Mpv, String> {

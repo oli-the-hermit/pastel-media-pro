@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Emitter, Manager};
 
 /// The limit until a person picks another, in megabytes.
-pub const DEFAULT_CAP_MB: u64 = 1024;
+pub const DEFAULT_CAP_MB: u64 = 4096;
 const CAP_KEY: &str = "image_cache_mb";
 
 #[derive(Serialize, Debug, PartialEq, Eq)]
@@ -34,7 +34,7 @@ pub fn info(conn: &Connection) -> CacheInfo {
 
 fn remove_files(cache: &Path, hashes: &[String]) {
     for hash in hashes {
-        let _ = std::fs::remove_file(cache.join(format!("{hash}.jpg")));
+        crate::art::remove(cache, hash);
     }
 }
 
@@ -48,7 +48,8 @@ const IN_USE: &str = "SELECT poster FROM videos WHERE poster IS NOT NULL
      UNION SELECT still FROM videos WHERE still IS NOT NULL
      UNION SELECT poster FROM shows WHERE poster IS NOT NULL
      UNION SELECT backdrop FROM shows WHERE backdrop IS NOT NULL
-     UNION SELECT cover FROM album_art WHERE cover IS NOT NULL";
+     UNION SELECT cover FROM album_art WHERE cover IS NOT NULL
+     UNION SELECT hash FROM art";
 
 /// A picture is kept before the row that points at it is written, on another connection: a new one is left alone.
 const NEW_SECONDS: i64 = 600;
@@ -64,15 +65,16 @@ pub fn sweep(conn: &Connection, cache: &Path) -> usize {
     gone.len()
 }
 
-/// Brings the cache under `cap_bytes` by dropping episode pictures, the least recently made first. They are marked
-/// as asked, so they come back when their series is opened, not by themselves. How many were dropped.
+/// Brings the cache under `cap_bytes`: large backdrops, faces and logos first, which come back when their page is opened,
+/// then episode pictures, the least recently made first (marked as asked, so they come back when their series is
+/// opened, not by themselves). What tiles show is never dropped. How many were dropped.
 pub fn trim(conn: &Connection, cache: &Path, cap_bytes: u64) -> usize {
     let mut total = info(conn).bytes;
     if total <= cap_bytes {
         return 0;
     }
     let stills: Vec<(String, i64)> = conn
-        .prepare("SELECT hash, bytes FROM images WHERE kind = 'still' AND origin <> 'own' ORDER BY last_used_at, hash")
+        .prepare("SELECT hash, bytes FROM images WHERE kind IN ('full', 'face', 'logo', 'still') AND origin <> 'own' ORDER BY kind = 'still', last_used_at, hash")
         .and_then(|mut st| st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map(|m| m.flatten().collect()))
         .unwrap_or_default();
     let mut dropped = vec![];
@@ -81,6 +83,7 @@ pub fn trim(conn: &Connection, cache: &Path, cap_bytes: u64) -> usize {
             break;
         }
         let _ = conn.execute("UPDATE videos SET still = NULL, frames_tried = 1 WHERE still = ?1", [&hash]);
+        let _ = conn.execute("DELETE FROM art WHERE hash = ?1", [&hash]);
         let _ = conn.execute("DELETE FROM images WHERE hash = ?1", [&hash]);
         total = total.saturating_sub(bytes as u64);
         dropped.push(hash);
@@ -101,6 +104,7 @@ pub fn clear(conn: &Connection, cache: &Path) -> usize {
          UPDATE shows SET poster = NULL WHERE poster IN ({AGAIN});
          UPDATE shows SET backdrop = NULL WHERE backdrop IN ({AGAIN});
          DELETE FROM album_art WHERE cover IN ({AGAIN});
+         DELETE FROM art;
          UPDATE videos SET frames_tried = 1;
          DELETE FROM images WHERE origin <> 'own';"
     ));
@@ -164,6 +168,7 @@ pub fn cache_clear(app: AppHandle) -> Result<CacheInfo, String> {
         info(&conn)
     };
     crate::online_work::start_over(&app);
+    crate::art::forget(&app);
     changed(&app);
     Ok(now)
 }
