@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Play } from './history';
-import type { LibSeries, LibVideo } from './library';
+import type { LibSeries, LibVersion, LibVideo } from './library';
 import {
   buildHome, episodesOf, keep, nextEpisode, searchStreaming, seriesState, shelve, sortSeries, sortVideos, suggestStreaming, videoState,
 } from './streaming';
@@ -37,7 +37,31 @@ const play = (v: LibVideo, position: number, at: number, finished = false): [str
 ];
 const none = new Map<string, Play>();
 
+describe('a film with several files', () => {
+  const file = (id: string, missing = false): LibVersion => ({ id, path: `D:/F/${id}.mkv`, fileName: `${id}.mkv`, duration: 6000, width: 1, height: 1, size: 1, missing, edition: null });
+  const film = video('Heat', { path: 'D:/F/best.mkv', duration: 6000, versions: [file('best'), file('other'), file('gone', true)] });
+  const at = (id: string, when: number) => new Map([play({ ...film, path: `D:/F/${id}.mkv` }, 600, when)]);
+
+  it('is the best one until another is watched, and then goes on with that one', () => {
+    expect(shelve({ movies: [film], series: [] }).films[0].path).toBe('D:/F/best.mkv');
+    const other = shelve({ movies: [film], series: [] }, at('other', 9)).films[0];
+    expect([other.id, other.path, other.fileName]).toEqual([film.id, 'D:/F/other.mkv', 'other.mkv']);
+    expect(videoState(other, at('other', 9))).toBe('progress');
+  });
+
+  it('never goes on with a file that cannot be found', () => {
+    expect(shelve({ movies: [film], series: [] }, at('gone', 9)).films[0].path).toBe('D:/F/best.mkv');
+  });
+});
+
 describe('the shelves', () => {
+  it('puts a video where the person said, whatever its length', () => {
+    const short = video('Short', { duration: 300, shelf: 'film' });
+    const long = video('Concert', { duration: 9000, shelf: 'clip' });
+    const found = shelve({ movies: [short, long], series: [] });
+    expect([found.films, found.clips]).toEqual([[short], [long]]);
+  });
+
   it('puts short videos with Clips and the rest, also the ones of unknown length, with Movies', () => {
     expect(shelves.clips).toEqual([jamboo]);
     expect(shelves.films).toEqual([heat, ronin, quiet, unknown]);

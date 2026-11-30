@@ -16,9 +16,15 @@ pub enum Failure {
     NotFound,
     /// 401 or 403: the key is wrong, or was taken back.
     Unauthorized,
-    /// 429 or 503: asked too fast; try later.
-    Busy,
-    /// No connection, a timeout, an answer that can't be read.
+    /// The key is fine, but what it may ask in a day is used up (OMDb says so with a 401).
+    Limit,
+    /// 429 or 503: asked too fast; try later, after this many seconds when the service said how many.
+    Busy(Option<u64>),
+    /// No connection, or a timeout: the service was not reached.
+    Offline,
+    /// The service answered with a fault of its own (500, 502, 504).
+    Server(u16),
+    /// An answer that can't be read.
     Other(String),
 }
 
@@ -27,7 +33,10 @@ impl std::fmt::Display for Failure {
         match self {
             Failure::NotFound => write!(f, "not found"),
             Failure::Unauthorized => write!(f, "the key was not accepted"),
-            Failure::Busy => write!(f, "the service is busy, try again in a moment"),
+            Failure::Limit => write!(f, "this key's lookups for today are used up"),
+            Failure::Busy(_) => write!(f, "the service is busy, try again in a moment"),
+            Failure::Offline => write!(f, "there is no connection"),
+            Failure::Server(code) => write!(f, "the service answered {code}"),
             Failure::Other(why) => write!(f, "{why}"),
         }
     }
@@ -66,11 +75,24 @@ impl Http {
         }
         request.call().map_err(|e| match e {
             ureq::Error::Status(404, _) => Failure::NotFound,
-            ureq::Error::Status(401 | 403, _) => Failure::Unauthorized,
-            ureq::Error::Status(429 | 503, _) => Failure::Busy,
+            ureq::Error::Status(401 | 403, answer) => {
+                use std::io::Read;
+                let mut why = String::new();
+                let _ = answer.into_reader().take(2048).read_to_string(&mut why);
+                if why.to_lowercase().contains("limit") {
+                    Failure::Limit
+                } else {
+                    Failure::Unauthorized
+                }
+            }
+            ureq::Error::Status(429 | 503, answer) => Failure::Busy(answer.header("Retry-After").and_then(|s| s.trim().parse().ok())),
+            ureq::Error::Status(code, _) if code >= 500 => Failure::Server(code),
             ureq::Error::Status(code, _) => Failure::Other(format!("the service answered {code}")),
             // The kind only ("connection failed", "dns failed"): the full text names the address.
-            ureq::Error::Transport(t) => Failure::Other(t.kind().to_string()),
+            ureq::Error::Transport(t) => match t.kind() {
+                ureq::ErrorKind::Dns | ureq::ErrorKind::ConnectionFailed | ureq::ErrorKind::Io | ureq::ErrorKind::ProxyConnect => Failure::Offline,
+                kind => Failure::Other(kind.to_string()),
+            },
         })
     }
 
@@ -136,11 +158,16 @@ pub fn forget_key(service: &str) -> Result<(), String> {
 
 /// Where a service is asked. A debug build can point each at a stand-in (`PASTEL_TMDB_URL`, `PASTEL_TMDB_IMAGES`,
 /// `PASTEL_OMDB_URL`, `PASTEL_MUSICBRAINZ_URL`, `PASTEL_COVERART_URL`), so checks never call the real ones.
+///
+/// A test that was given no stand-in reaches nothing at all: no test may ever ask a real service.
 pub fn base(name: &str, real: &str) -> String {
     if cfg!(debug_assertions) {
         if let Ok(url) = std::env::var(format!("PASTEL_{name}_URL")) {
             return url.trim_end_matches('/').to_string();
         }
+    }
+    if cfg!(test) {
+        return "http://127.0.0.1:1".into();
     }
     real.to_string()
 }
@@ -169,8 +196,11 @@ pub mod fake {
     use std::net::TcpListener;
     use std::sync::{Arc, Mutex};
 
+    type Routes = Arc<Mutex<HashMap<String, (u16, Vec<u8>)>>>;
+
     pub struct Fake {
         pub url: String,
+        routes: Routes,
         asked: Arc<Mutex<Vec<String>>>,
     }
 
@@ -179,7 +209,8 @@ pub mod fake {
         pub fn start(routes: Vec<(&str, u16, Vec<u8>)>) -> Fake {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let url = format!("http://{}", listener.local_addr().unwrap());
-            let routes: HashMap<String, (u16, Vec<u8>)> = routes.into_iter().map(|(p, s, b)| (p.to_string(), (s, b))).collect();
+            let routes: Routes = Arc::new(Mutex::new(routes.into_iter().map(|(p, s, b)| (p.to_string(), (s, b))).collect()));
+            let answers = routes.clone();
             let asked = Arc::new(Mutex::new(vec![]));
             let log = asked.clone();
             std::thread::spawn(move || {
@@ -201,13 +232,22 @@ pub mod fake {
                     let path = target.split('?').next().unwrap_or("/").to_string();
                     let auth = headers.iter().find(|h| h.to_lowercase().starts_with("authorization:")).cloned().unwrap_or_default();
                     log.lock().unwrap().push(format!("{target} {auth}").trim().to_string());
-                    let (status, body) = routes.get(&target).or_else(|| routes.get(&path)).cloned().unwrap_or((404, b"{}".to_vec()));
+                    let (status, body) = {
+                        let routes = answers.lock().unwrap();
+                        routes.get(&target).or_else(|| routes.get(&path)).cloned().unwrap_or((404, b"{}".to_vec()))
+                    };
                     let mut stream = stream;
-                    let _ = write!(stream, "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                    let later = if status == 429 { "Retry-After: 7\r\n" } else { "" };
+                    let _ = write!(stream, "HTTP/1.1 {status} X\r\n{later}Content-Length: {}\r\nConnection: close\r\n\r\n", body.len());
                     let _ = stream.write_all(&body);
                 }
             });
-            Fake { url, asked }
+            Fake { url, routes, asked }
+        }
+
+        /// Changes what a path answers from now on.
+        pub fn set(&self, path: &str, status: u16, body: Vec<u8>) {
+            self.routes.lock().unwrap().insert(path.to_string(), (status, body));
         }
 
         pub fn asked(&self) -> Vec<String> {
@@ -222,14 +262,17 @@ mod tests {
 
     #[test]
     fn a_failure_never_repeats_the_address_that_was_asked() {
-        let fake = fake::Fake::start(vec![("/ok", 200, br#"{"a":1}"#.to_vec()), ("/denied", 401, b"{}".to_vec()), ("/slow", 429, b"{}".to_vec())]);
+        let fake = fake::Fake::start(vec![("/ok", 200, br#"{"a":1}"#.to_vec()), ("/denied", 401, b"{}".to_vec()), ("/slow", 429, b"{}".to_vec()), ("/broken", 502, b"{}".to_vec()), ("/spent", 401, br#"{"Response":"False","Error":"Request limit reached!"}"#.to_vec())]);
         let http = Http::new();
         assert_eq!(http.json(&format!("{}/ok", fake.url), &[("api_key", "SECRET")], None).unwrap()["a"], 1);
         assert_eq!(http.json(&format!("{}/denied", fake.url), &[("api_key", "SECRET")], None), Err(Failure::Unauthorized));
-        assert_eq!(http.json(&format!("{}/slow", fake.url), &[], None), Err(Failure::Busy));
+        assert_eq!(http.json(&format!("{}/slow", fake.url), &[], None), Err(Failure::Busy(Some(7))));
+        assert_eq!(http.json(&format!("{}/broken", fake.url), &[], None), Err(Failure::Server(502)));
+        assert_eq!(http.json(&format!("{}/spent", fake.url), &[], None), Err(Failure::Limit));
         assert_eq!(http.json(&format!("{}/nothing", fake.url), &[], None), Err(Failure::NotFound));
         // Nothing listens there
         let gone = http.json("http://127.0.0.1:1/x", &[("api_key", "SECRET")], None).unwrap_err();
+        assert_eq!(gone, Failure::Offline);
         assert!(!gone.to_string().contains("SECRET") && !gone.to_string().contains("127.0.0.1"), "{gone}");
         // A token rides in a header, not in the address
         http.json(&format!("{}/ok", fake.url), &[], Some("TOKEN")).unwrap();

@@ -96,6 +96,39 @@ pub struct LibVideo {
     pub added_at: i64,
     /// The file isn't where the library has it ("Can't find this file").
     pub missing: bool,
+    /// The file's size in bytes; 0 when it is not known.
+    pub size: u64,
+    /// "film" or "clip", when the person said which (`corrections.rs`); otherwise its length says it.
+    pub shelf: Option<String>,
+    /// The person said what this file is.
+    pub marked: bool,
+    /// The files of one film, the best first, when there are several (this one among them); empty for a single file.
+    pub versions: Vec<LibVersion>,
+}
+
+/// One file of a film that has several.
+#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LibVersion {
+    pub id: String,
+    pub path: String,
+    pub file_name: String,
+    pub duration: Option<f64>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub size: u64,
+    pub missing: bool,
+    /// What its name says it is ("Director's cut", "Extended"), when it does.
+    pub edition: Option<String>,
+}
+
+/// What a person wrote about a series; nothing where they left it as it was found.
+#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SeriesWords {
+    pub title: Option<String>,
+    pub year: Option<u16>,
+    pub overview: Option<String>,
 }
 
 #[derive(Serialize, Clone, Default)]
@@ -117,6 +150,8 @@ pub struct LibSeries {
     pub rating_source: Option<String>,
     /// TMDB knows this series.
     pub matched: bool,
+    /// What the person wrote about it themselves (`corrections.rs`), over what was found.
+    pub own: Option<SeriesWords>,
     pub episodes: Vec<LibVideo>,
     /// A frame was asked for its backdrop already and gave none; not for the pages.
     #[serde(skip)]
@@ -403,6 +438,10 @@ pub struct VideoEntry {
     pub kind: Kind,
     pub show_folder: Option<String>,
     pub show_title: String,
+    /// The person said what this is: the files around it change nothing.
+    pub fixed: bool,
+    /// The series the person put it in (`parse::series_key`), over what its folder or name says.
+    pub series_key: Option<String>,
 }
 
 /// Songs into albums (by album artist, or artist, and album title; songs without an album share one), videos into
@@ -469,8 +508,12 @@ pub fn assemble(roots: Vec<String>, audio: Vec<(LibTrack, String)>, mut videos: 
         match e.kind {
             Kind::Movie => lib.movies.push(e.video),
             Kind::Episode => {
-                let show = series.entry(parse::series_key(e.show_folder.as_deref().unwrap_or(&e.show_title))).or_default();
-                show.folder = show.folder.take().or(e.show_folder);
+                let key = e.series_key.clone().unwrap_or_else(|| parse::series_key(e.show_folder.as_deref().unwrap_or(&e.show_title)));
+                let show = series.entry(key).or_default();
+                // A file the person put in a series says nothing about the folder the series is named after.
+                if e.series_key.is_none() {
+                    show.folder = show.folder.take().or(e.show_folder);
+                }
                 show.titles.push(e.show_title);
                 show.episodes.push(e.video);
             }
@@ -549,6 +592,8 @@ pub fn scan_all(roots: &[PathBuf]) -> (Library, HashMap<String, Vec<PathBuf>>) {
                 kind: parsed.kind,
                 show_folder: parse::show_folder_in(&rel, root_name.as_deref()),
                 show_title: parsed.title,
+                fixed: false,
+                series_key: None,
             }
         })
         .collect();
@@ -565,7 +610,7 @@ pub fn scan_all(roots: &[PathBuf]) -> (Library, HashMap<String, Vec<PathBuf>>) {
 ///   a show named without season marks.
 /// Sequels stay films: they carry a year, or a one-digit number and a film's length.
 fn settle_folders(videos: &mut [VideoEntry]) {
-    let key_of = |e: &VideoEntry| parse::series_key(e.show_folder.as_deref().unwrap_or(&e.show_title));
+    let key_of = |e: &VideoEntry| e.series_key.clone().unwrap_or_else(|| parse::series_key(e.show_folder.as_deref().unwrap_or(&e.show_title)));
     let related = |a: &str, b: &str| !a.is_empty() && !b.is_empty() && (a == b || a.starts_with(&format!("{b} ")) || b.starts_with(&format!("{a} ")));
     let mut by_dir: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     for (i, e) in videos.iter().enumerate() {
@@ -610,6 +655,9 @@ fn settle_folders(videos: &mut [VideoEntry]) {
             for &i in &idx {
                 let key = key_of(&videos[i]);
                 let e = &mut videos[i];
+                if e.fixed {
+                    continue;
+                }
                 match e.kind {
                     Kind::Episode => {
                         if key != top && (owns || related(&key, &top)) {
@@ -640,7 +688,7 @@ fn settle_folders(videos: &mut [VideoEntry]) {
         let mut runs: BTreeMap<String, Vec<(usize, u32, bool)>> = BTreeMap::new();
         for &i in &idx {
             let e = &videos[i];
-            if e.kind == Kind::Movie && e.video.year.is_none() {
+            if e.kind == Kind::Movie && e.video.year.is_none() && !e.fixed {
                 if let Some((base, n, padded)) = parse::numbered(&e.video.title) {
                     runs.entry(parse::series_key(&base)).or_default().push((i, n, padded));
                 }
@@ -724,7 +772,8 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
                     m.rating,
                     (SELECT rating FROM metadata WHERE file_id = f.id AND source = 'omdb'),
                     (SELECT rating FROM metadata WHERE file_id = f.id AND source = 'tmdb'),
-                    (SELECT external_id FROM metadata WHERE file_id = f.id AND source = 'tmdb')
+                    (SELECT external_id FROM metadata WHERE file_id = f.id AND source = 'tmdb'),
+                    o.external_id, f.size
              FROM videos v JOIN files f ON f.id = v.file_id
              LEFT JOIN places p ON p.id = f.place_id
              LEFT JOIN overrides o ON o.file_id = f.id
@@ -739,8 +788,9 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
             let rel = crate::import::rel_of(place.as_deref().map(Path::new), Path::new(&path));
             let parsed = parse::parse(&rel);
             let place_name = place.as_deref().and_then(|p| Path::new(p).file_name()).map(|n| n.to_string_lossy().into_owned());
-            let kind = match r.get::<_, Option<String>>(2)?.as_deref() {
-                Some("movie") => Kind::Movie,
+            let (over_kind, over_id): (Option<String>, Option<String>) = (r.get(2)?, r.get(29)?);
+            let kind = match over_kind.as_deref() {
+                Some("movie" | "clip") => Kind::Movie,
                 Some(_) => Kind::Episode,
                 None => parsed.kind.clone(),
             };
@@ -749,7 +799,14 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
             // A film's `.nfo` names the film; an episode's names the episode (its show comes from the folder or name).
             let (title, episode_title) = match kind {
                 Kind::Movie => (over_title.clone().or(meta_title).unwrap_or_else(|| parsed_title.clone()), parsed.episode_title.clone()),
-                Kind::Episode => (over_title.clone().unwrap_or_else(|| parsed_title.clone()), meta_title.or(parsed.episode_title.clone())),
+                // A file whose name reads as a film's and that was put in a series: what it is named is the episode's name.
+                Kind::Episode => (
+                    over_title.clone().unwrap_or_else(|| parsed_title.clone()),
+                    meta_title.or(parsed.episode_title.clone()).or_else(|| {
+                        let own = over_title.as_deref().filter(|t| parsed.kind == Kind::Movie && parse::series_key(t) != parse::series_key(&parsed_title));
+                        own.and_then(|_| parse::numbered(&parsed_title).is_none().then(|| parsed_title.clone()))
+                    }),
+                ),
             };
             let year = r.get::<_, Option<u16>>(4)?.or(parsed.year).or(if kind == Kind::Movie { r.get(16)? } else { None });
             // IMDb's rating when OMDb gave one, else TMDB's score, else what a `.nfo` says.
@@ -783,15 +840,28 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
                     overview: r.get(17)?,
                     genres: r.get::<_, Option<String>>(18)?.map(|g| g.split(", ").map(String::from).collect()).unwrap_or_default(),
                     added_at: r.get(20)?,
+                    size: r.get::<_, i64>(30)?.max(0) as u64,
+                    shelf: match over_kind.as_deref() {
+                        Some("movie") => Some("film".into()),
+                        Some("clip") => Some("clip".into()),
+                        _ => None,
+                    },
+                    marked: over_kind.is_some() || over_title.is_some(),
+                    versions: vec![],
                 },
                 kind,
-                show_folder: parse::show_folder_in(&rel, place_name.as_deref()),
+                // A person's own name for the show is over its folder's.
+                show_folder: if over_title.is_some() { None } else { parse::show_folder_in(&rel, place_name.as_deref()) },
                 show_title: over_title.unwrap_or(parsed_title),
+                fixed: over_kind.is_some(),
+                series_key: over_id.as_deref().and_then(|id| id.strip_prefix("series:")).map(String::from),
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let (mut lib, sources) = assemble(roots, audio, videos);
     describe_series(conn, &mut lib.series)?;
+    let same = same_film(conn)?;
+    lib.movies = group_versions(std::mem::take(&mut lib.movies), &same);
     // An album with no year in its tags takes the one found online with its cover.
     if lib.albums.iter().any(|a| a.year.is_none()) {
         let years: HashMap<String, u32> = conn
@@ -806,6 +876,103 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
     Ok((lib, sources))
 }
 
+/// The film each file is a copy of, for the files that are sure to be: matched by the person, or by a file name that is
+/// the title's own. Not those the person said stand alone (`overrides.external_id` = "alone").
+fn same_film(conn: &Connection) -> rusqlite::Result<HashMap<String, String>> {
+    type Row = (i64, String, String, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>);
+    let rows: Vec<Row> = conn
+        .prepare(
+            "SELECT m.file_id, m.external_id, f.path, p.path, m.title, m.original_title, l.state, o.external_id
+             FROM metadata m JOIN files f ON f.id = m.file_id LEFT JOIN places p ON p.id = f.place_id
+             LEFT JOIN lookups l ON l.kind = 'movie' AND l.key = CAST(m.file_id AS TEXT) LEFT JOIN overrides o ON o.file_id = m.file_id
+             WHERE m.source = 'tmdb' AND m.external_id IS NOT NULL
+               AND m.external_id IN (SELECT external_id FROM metadata WHERE source = 'tmdb' GROUP BY external_id HAVING count(*) > 1)",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut out = HashMap::new();
+    for (id, film, path, place, title, original, state, own) in rows {
+        let name = parse::name_key(&parse::parse(&crate::import::rel_of(place.as_deref().map(Path::new), Path::new(&path))).title);
+        let named = !name.is_empty() && [title, original].into_iter().flatten().any(|t| parse::name_key(&t) == name);
+        if own.as_deref() != Some("alone") && (named || state.as_deref() == Some("chosen")) {
+            out.insert(format!("v{id}"), film);
+        }
+    }
+    Ok(out)
+}
+
+/// What a file's name says its cut is.
+fn edition_of(file_name: &str) -> Option<String> {
+    let t = file_name.to_lowercase().replace(['.', '_', '-', '\'', '’'], " ");
+    let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+    [
+        ("director s cut", "Director's cut"),
+        ("directors cut", "Director's cut"),
+        ("final cut", "Final cut"),
+        ("extended", "Extended"),
+        ("unrated", "Unrated"),
+        ("uncut", "Uncut"),
+        ("theatrical", "Theatrical"),
+        ("remastered", "Remastered"),
+        ("imax", "IMAX"),
+        ("35mm", "35 mm"),
+        ("open matte", "Open matte"),
+    ]
+    .into_iter()
+    .find(|(word, _)| format!(" {t} ").contains(&format!(" {word} ")))
+    .map(|(_, name)| name.to_string())
+}
+
+/// Several files of one film become one title with its versions, the best picture first (a file that can't be found
+/// last). What one of them lacks (a poster, words) comes from another.
+fn group_versions(movies: Vec<LibVideo>, same: &HashMap<String, String>) -> Vec<LibVideo> {
+    let mut groups: HashMap<String, Vec<LibVideo>> = HashMap::new();
+    let mut order: Vec<(Option<String>, Option<LibVideo>)> = vec![];
+    for m in movies {
+        match same.get(&m.id).filter(|_| m.shelf.as_deref() != Some("clip")) {
+            Some(film) => {
+                if !groups.contains_key(film) {
+                    order.push((Some(film.clone()), None));
+                }
+                groups.entry(film.clone()).or_default().push(m);
+            }
+            None => order.push((None, Some(m))),
+        }
+    }
+    let one = |mut files: Vec<LibVideo>| {
+        files.sort_by(|a, b| (a.missing, b.height.unwrap_or(0), b.width.unwrap_or(0), b.size, &a.path).cmp(&(b.missing, a.height.unwrap_or(0), a.width.unwrap_or(0), a.size, &b.path)));
+        if files.len() < 2 {
+            return files.into_iter().next();
+        }
+        let versions = files
+            .iter()
+            .map(|v| LibVersion {
+                id: v.id.clone(),
+                path: v.path.clone(),
+                file_name: v.file_name.clone(),
+                duration: v.duration,
+                width: v.width,
+                height: v.height,
+                size: v.size,
+                missing: v.missing,
+                edition: edition_of(&v.file_name),
+            })
+            .collect();
+        let mut rest = files.into_iter();
+        let mut main = rest.next()?;
+        for other in rest {
+            main.poster = main.poster.take().or(other.poster);
+            main.backdrop = main.backdrop.take().or(other.backdrop);
+            main.overview = main.overview.take().or(other.overview);
+            main.year = main.year.or(other.year);
+            main.added_at = main.added_at.max(other.added_at);
+        }
+        main.versions = versions;
+        Some(main)
+    };
+    order.into_iter().filter_map(|(film, alone)| alone.or_else(|| groups.remove(&film?).and_then(one))).collect()
+}
+
 /// What is known of each series as a whole (`shows`): its facts from `tvshow.nfo`, and a backdrop when its folder
 /// has no art for one (a frame of an episode, `frames.rs`).
 fn describe_series(conn: &Connection, series: &mut [LibSeries]) -> rusqlite::Result<()> {
@@ -816,6 +983,8 @@ fn describe_series(conn: &Connection, series: &mut [LibSeries]) -> rusqlite::Res
         .collect::<rusqlite::Result<_>>()?;
     // The folder's own words and art first, then what was looked up, then a frame. OMDb's row only holds a rating.
     let rank = |source: &str| match source {
+        // What the person wrote themselves
+        "user" => -1,
         "nfo" => 0,
         "frame" => 2,
         _ => 1,
@@ -830,6 +999,7 @@ fn describe_series(conn: &Connection, series: &mut [LibSeries]) -> rusqlite::Res
             (None, None) => (rated("nfo"), None),
         };
         s.matched = mine.iter().any(|r| r.1 == "tmdb");
+        s.own = mine.iter().find(|r| r.1 == "user").map(|r| SeriesWords { title: r.8.clone(), year: r.2, overview: r.3.clone() });
         let mut named = false;
         for (_, source, year, overview, genres, _, poster, backdrop, title) in mine.into_iter().filter(|r| r.1 != "omdb") {
             // Its name as `tvshow.nfo` or TMDB writes it, over the folder's
@@ -889,6 +1059,11 @@ pub async fn library_get(app: AppHandle) -> Result<Library, String> {
         crate::online_work::after_library(&app, &lib);
     }
     Ok(lib)
+}
+
+/// A library video's file, by its path.
+pub fn video_id(conn: &Connection, path: &str) -> Result<i64, String> {
+    conn.query_row("SELECT f.id FROM files f JOIN videos v ON v.file_id = f.id WHERE f.path = ?1", [path], |r| r.get(0)).map_err(|_| "this file is not in the library".to_string())
 }
 
 fn cover_bytes(files: &[PathBuf]) -> Option<Vec<u8>> {
@@ -1211,5 +1386,39 @@ mod tests {
         );
         let albums: Vec<_> = lib.albums.iter().map(|a| (a.title.as_str(), a.artist.as_str(), a.track_ids.len())).collect();
         assert_eq!(albums, vec![("English Folk", "", 3), ("Basket of Light", "Pentangle", 2), ("English Folk", "Someone", 1)]);
+    }
+
+    #[test]
+    fn copies_of_one_film_are_one_title_with_its_versions() {
+        let conn = crate::db::memory();
+        conn.execute_batch(
+            "INSERT INTO places(id, path, created_at) VALUES (1, 'D:\\F', 1);
+             INSERT INTO files(id, place_id, path, size, mtime, kind, added_at, scanned_at) VALUES
+               (1, 1, 'D:\\F\\Heat.1995.720p.mkv', 10, 1, 'video', 5, 1),
+               (2, 1, 'D:\\F\\Heat (1995) Directors Cut 2160p.mkv', 40, 1, 'video', 9, 1),
+               (3, 1, 'D:\\F\\some rip.mkv', 20, 1, 'video', 1, 1),
+               (4, 1, 'D:\\F\\Not Heat at all.mkv', 20, 1, 'video', 1, 1),
+               (5, 1, 'D:\\F\\Heat.1995.1080p.mkv', 30, 1, 'video', 1, 1),
+               (6, 1, 'D:\\F\\Ronin.mkv', 30, 1, 'video', 1, 1);
+             INSERT INTO videos(file_id, kind, title, width, height, poster) VALUES (1, 'movie', 'Heat', 1280, 720, 'p'), (2, 'movie', 'Heat', 3840, 2160, NULL),
+               (3, 'movie', 'some rip', 1920, 1080, NULL), (4, 'movie', 'x', 1, 1, NULL), (5, 'movie', 'Heat', 1920, 1080, NULL), (6, 'movie', 'Ronin', 1, 1, NULL);
+             INSERT INTO metadata(file_id, source, external_id, title, fetched_at) SELECT id, 'tmdb', 'tmdb:949', 'Heat', 1 FROM files WHERE id < 6;
+             INSERT INTO lookups(kind, key, state, external_id, tried_at) VALUES ('movie', '3', 'chosen', 'tmdb:949', 1), ('movie', '4', 'matched', 'tmdb:949', 1);
+             INSERT INTO overrides(file_id, external_id) VALUES (5, 'alone');",
+        )
+        .unwrap();
+        let (lib, _) = from_db(&conn).unwrap();
+        let shown: Vec<(&str, usize)> = lib.movies.iter().map(|m| (m.id.as_str(), m.versions.len())).collect();
+        // 1 and 2 by their names, 3 because the person picked it; 4 was matched by itself and its name says otherwise,
+        // 5 stands alone because the person said so
+        assert!(shown.contains(&("v2", 3)) && shown.contains(&("v4", 0)) && shown.contains(&("v5", 0)) && shown.contains(&("v6", 0)), "{shown:?}");
+        assert_eq!(shown.len(), 4);
+        let heat = lib.movies.iter().find(|m| m.id == "v2").unwrap();
+        assert_eq!(heat.versions.iter().map(|v| v.id.as_str()).collect::<Vec<_>>(), ["v2", "v3", "v1"], "the best picture first");
+        assert_eq!((heat.poster.as_deref(), heat.added_at, heat.versions[0].edition.as_deref()), (Some("p"), 9, Some("Director's cut")));
+        // The best one can't be found: the next one is the film's file
+        conn.execute("UPDATE files SET missing = 1 WHERE id = 2", []).unwrap();
+        let (lib, _) = from_db(&conn).unwrap();
+        assert!(lib.movies.iter().any(|m| m.id == "v3" && m.versions.len() == 3 && m.versions[2].missing));
     }
 }

@@ -225,6 +225,13 @@ body {
   color: var(--ps-text-1);
 }
 
+/* Smaller than the app's own name: TMDB's terms ask for that. */
+.mp-about-tmdb {
+  width: auto;
+  height: var(--ps-space-16);
+  align-self: flex-start;
+}
+
 .mp-about-url {
   user-select: text;
 }
@@ -295,12 +302,35 @@ body {
   min-width: 0;
 }
 
+.mp-match-search > .mp-match-year {
+  flex: none;
+  width: calc(var(--ps-space-48) * 2);
+}
+
 .mp-match-list {
   display: flex;
   flex-direction: column;
   gap: var(--ps-space-4);
-  max-height: 46vh;
+  max-height: 52vh;
   overflow: auto;
+}
+
+.mp-match-count {
+  margin: 0;
+  color: var(--ps-text-2);
+  font-size: var(--ps-font-size-sm);
+}
+
+.mp-match-results {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-6);
+}
+
+.mp-match-more {
+  display: flex;
+  justify-content: center;
+  padding: var(--ps-space-8);
 }
 
 .mp-match-foot {
@@ -341,6 +371,91 @@ body {
 .mp-title-note {
   margin: 0 0 var(--ps-space-8);
   color: var(--ps-warning);
+}
+
+/* Which of a film's files plays, beside Play. */
+.mp-version-pick {
+  min-width: calc(var(--ps-space-48) * 4);
+}
+
+.mp-episode-row {
+  display: flex;
+  align-items: center;
+  gap: var(--ps-space-4);
+}
+
+.mp-episode-row > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Details: names at the left, values beside them. */
+.mp-details {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-10);
+  max-height: 60vh;
+  margin: 0;
+  overflow: auto;
+  user-select: text;
+}
+
+.mp-details > div {
+  display: grid;
+  grid-template-columns: calc(var(--ps-space-48) * 3) 1fr;
+  gap: var(--ps-space-4) var(--ps-space-16);
+}
+
+.mp-details dt {
+  color: var(--ps-text-2);
+}
+
+.mp-details dd {
+  grid-column: 2;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* What is this?: the series' list in a dialog, as Pastel Studio Pro shows its labels. */
+.mp-series-picker {
+  --ps-field-bg: var(--ps-surface-2);
+  --ps-checkbox-fill: var(--ps-surface-2);
+  width: 100%;
+}
+
+.mp-mark-numbers {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--ps-space-16);
+}
+
+.mp-mark-others,
+.mp-mark-row > label {
+  display: flex;
+  align-items: center;
+  gap: var(--ps-space-10);
+  min-width: 0;
+}
+
+.mp-mark-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-6);
+  max-height: 30vh;
+  overflow: auto;
+}
+
+.mp-mark-row {
+  display: grid;
+  grid-template-columns: 1fr calc(var(--ps-space-48) * 2);
+  align-items: center;
+  gap: var(--ps-space-16);
+}
+
+.mp-mark-row span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .mp-episodes .is-missing {

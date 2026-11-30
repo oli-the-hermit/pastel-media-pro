@@ -3,7 +3,9 @@ use tauri::{DragDropEvent, Manager, WindowEvent};
 #[cfg(debug_assertions)]
 mod bridge;
 pub mod cache;
+pub mod corrections;
 pub mod db;
+pub mod details;
 mod engine;
 pub mod filters;
 pub mod frames;
@@ -21,6 +23,7 @@ mod open;
 pub mod parse;
 pub mod probe;
 pub mod relink;
+pub mod search;
 pub mod tmdb;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -91,12 +94,18 @@ pub fn run() {
             cache::cache_info,
             cache::cache_set_cap,
             cache::cache_clear,
+            corrections::video_mark,
+            corrections::video_unmark,
+            corrections::video_stand_alone,
+            corrections::series_describe,
+            details::video_details,
             online_work::online_status,
             online_work::online_set_key,
             online_work::online_set_place,
             online_work::online_set_language,
             online_work::online_lookup_now,
             online_work::online_search,
+            online_work::online_poster,
             online_work::online_set_match,
             musicbrainz::online_set_album_covers,
             open::open_launched,

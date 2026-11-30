@@ -3,11 +3,13 @@
 //! `image.tmdb.org/t/p/<size><path>`; OMDb's `?i=<imdb id>&apikey=` for the IMDb rating.
 //!
 //! This file only asks and reads answers. Which title a file is, and what is kept of the answer, is `lookup.rs`.
-//! TMDB's terms ask for the line "This product uses the TMDB API but is not endorsed or certified by TMDB." and
-//! their logo in About (shell/AboutView.tsx).
+//! TMDB's terms ask for their logo and a line that says TMDB has not endorsed, certified or otherwise approved the
+//! app: both are in About (shell/AboutView.tsx).
 
 use crate::online::{Failure, Http};
 use serde_json::Value;
+use std::cell::Cell;
+use std::time::{Duration, Instant};
 
 pub const POSTER: &str = "w342";
 pub const BACKDROP: &str = "w1280";
@@ -30,6 +32,16 @@ pub struct Candidate {
     pub overview: String,
     pub poster_path: Option<String>,
     pub popularity: f64,
+}
+
+/// A page of a search's answers.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Page {
+    pub results: Vec<Candidate>,
+    pub page: u32,
+    pub pages: u32,
+    pub total: u32,
 }
 
 /// A film or a series as TMDB describes it.
@@ -113,10 +125,18 @@ pub fn same_name(a: &str, b: &str) -> bool {
     !a.trim().is_empty() && key(a) == key(b)
 }
 
+/// Whether a title is what a file's name says. A film's sequel number is part of its name; a series' season is not.
+pub fn same_title(kind: Kind, a: &str, b: &str) -> bool {
+    match kind {
+        Kind::Movie => !a.trim().is_empty() && crate::parse::name_key(a) == crate::parse::name_key(b),
+        Kind::Show => same_name(a, b),
+    }
+}
+
 /// The search's answer that a file's name means, or nothing when that isn't plain: its name must be the title (or
 /// the original title), and when the file gives a year, the year must be within one of it. Of several, the best known.
-pub fn pick<'a>(found: &'a [Candidate], title: &str, year: Option<u16>) -> Option<&'a Candidate> {
-    let named: Vec<&Candidate> = found.iter().filter(|c| same_name(&c.title, title) || same_name(&c.original_title, title)).collect();
+pub fn pick<'a>(kind: Kind, found: &'a [Candidate], title: &str, year: Option<u16>) -> Option<&'a Candidate> {
+    let named: Vec<&Candidate> = found.iter().filter(|c| same_title(kind, &c.title, title) || same_title(kind, &c.original_title, title)).collect();
     let dated: Vec<&Candidate> = match year {
         Some(y) => named.into_iter().filter(|c| c.year.is_some_and(|cy| cy.abs_diff(y) <= 1)).collect(),
         None => named,
@@ -162,17 +182,25 @@ impl<'a> Tmdb<'a> {
     }
 
     pub fn search(&self, kind: Kind, title: &str, year: Option<u16>) -> Result<Vec<Candidate>, Failure> {
+        self.search_page(kind, title, year, 1, false).map(|p| p.results)
+    }
+
+    /// One page of a search's answers (TMDB gives twenty at a time). `adult`: also titles TMDB marks as adult, which
+    /// only a search the person types asks for (their choice, 2026-11-30): a lookup by itself never does.
+    pub fn search_page(&self, kind: Kind, title: &str, year: Option<u16>, page: u32, adult: bool) -> Result<Page, Failure> {
         let (path, year_key) = match kind {
             Kind::Movie => ("/search/movie", "year"),
             Kind::Show => ("/search/tv", "first_air_date_year"),
         };
-        let year = year.map(|y| y.to_string());
-        let mut query = vec![("query", title), ("language", self.language.as_str()), ("include_adult", "false")];
+        let (year, page_text) = (year.map(|y| y.to_string()), page.to_string());
+        let mut query = vec![("query", title), ("language", self.language.as_str()), ("include_adult", if adult { "true" } else { "false" }), ("page", page_text.as_str())];
         if let Some(y) = &year {
             query.push((year_key, y));
         }
         let answer = self.get(path, &query)?;
-        Ok(answer.get("results").and_then(Value::as_array).map(|r| r.iter().filter_map(|v| candidate(v, kind)).collect()).unwrap_or_default())
+        let count = |key: &str| answer.get(key).and_then(Value::as_u64).unwrap_or(0) as u32;
+        let results: Vec<Candidate> = answer.get("results").and_then(Value::as_array).map(|r| r.iter().filter_map(|v| candidate(v, kind)).collect()).unwrap_or_default();
+        Ok(Page { page, pages: count("total_pages").max(1), total: count("total_results").max(results.len() as u32), results })
     }
 
     /// The film or series an IMDb id ("tt0133093") belongs to.
@@ -217,16 +245,48 @@ impl<'a> Tmdb<'a> {
     }
 }
 
-/// The IMDb rating of a title, from OMDb; nothing when OMDb has none for it.
-pub fn imdb_rating(http: &Http, key: &str, imdb_id: &str) -> Result<Option<f64>, Failure> {
-    let base = crate::online::base("OMDB", "https://www.omdbapi.com");
-    let answer = http.json(&format!("{base}/"), &[("i", imdb_id), ("apikey", key)], None)?;
-    if answer.get("Response").and_then(Value::as_str) == Some("False") {
-        // "Invalid API key!" comes as an answer, not as a status
-        let why = answer.get("Error").and_then(Value::as_str).unwrap_or_default().to_lowercase();
-        return if why.contains("key") { Err(Failure::Unauthorized) } else { Ok(None) };
+/// After OMDb said that a day's lookups are used up, how long it is left alone.
+const OMDB_REST: Duration = Duration::from_secs(3600);
+
+/// OMDb, asked with one key.
+pub struct Omdb {
+    pub base: String,
+    pub key: String,
+    /// When it said that the day's lookups are used up.
+    spent: Cell<Option<Instant>>,
+}
+
+impl Omdb {
+    pub fn new(key: String) -> Omdb {
+        Omdb::at(crate::online::base("OMDB", "https://www.omdbapi.com"), key)
     }
-    Ok(answer.get("imdbRating").and_then(Value::as_str).and_then(|r| r.parse::<f64>().ok()).filter(|r| *r > 0.0))
+
+    pub fn at(base: String, key: String) -> Omdb {
+        Omdb { base, key, spent: Cell::new(None) }
+    }
+
+    /// The IMDb rating of a title; nothing when OMDb has none for it.
+    pub fn rating(&self, http: &Http, imdb_id: &str) -> Result<Option<f64>, Failure> {
+        if self.spent.get().is_some_and(|at| at.elapsed() < OMDB_REST) {
+            return Err(Failure::Limit);
+        }
+        let answer = http.json(&format!("{}/", self.base), &[("i", imdb_id), ("apikey", &self.key)], None).and_then(|answer| {
+            if answer.get("Response").and_then(Value::as_str) != Some("False") {
+                return Ok(answer.get("imdbRating").and_then(Value::as_str).and_then(|r| r.parse::<f64>().ok()).filter(|r| *r > 0.0));
+            }
+            // "Invalid API key!" can come as an answer, not as a status
+            let why = answer.get("Error").and_then(Value::as_str).unwrap_or_default().to_lowercase();
+            match why {
+                w if w.contains("limit") => Err(Failure::Limit),
+                w if w.contains("key") => Err(Failure::Unauthorized),
+                _ => Ok(None),
+            }
+        });
+        if answer == Err(Failure::Limit) {
+            self.spent.set(Some(Instant::now()));
+        }
+        answer
+    }
 }
 
 #[cfg(test)]
@@ -252,7 +312,7 @@ mod tests {
         assert_eq!(found.len(), 4);
         assert_eq!((found[0].id, found[0].title.as_str(), found[0].year, found[0].poster_path.as_deref()), (603, "The Matrix", Some(1999), Some("/m.jpg")));
         let asked = fake.asked().pop().unwrap();
-        for part in ["query=The+Matrix", "year=1999", "language=en-US", "api_key=abc123"] {
+        for part in ["query=The+Matrix", "year=1999", "language=en-US", "include_adult=false", "api_key=abc123"] {
             assert!(asked.contains(part) || asked.contains(&part.replace('+', "%20")), "{part} in {asked}");
         }
         // A v4 token goes in a header, and not in the address
@@ -266,15 +326,22 @@ mod tests {
     fn only_a_plain_match_is_taken() {
         let found: Vec<Candidate> = serde_json::from_str::<Value>(SEARCH).unwrap()["results"].as_array().unwrap().iter().filter_map(|v| candidate(v, Kind::Movie)).collect();
         // The name and the year: the 1999 film, not the better known remake
-        assert_eq!(pick(&found, "the matrix", Some(1999)).map(|c| c.id), Some(603));
+        assert_eq!(pick(Kind::Movie, &found, "the matrix", Some(1999)).map(|c| c.id), Some(603));
         // A year off by one still counts (release dates differ by country)
-        assert_eq!(pick(&found, "The Matrix", Some(2000)).map(|c| c.id), Some(603));
+        assert_eq!(pick(Kind::Movie, &found, "The Matrix", Some(2000)).map(|c| c.id), Some(603));
         // No year in the file's name: the best known of that name
-        assert_eq!(pick(&found, "The.Matrix", None).map(|c| c.id), Some(10));
+        assert_eq!(pick(Kind::Movie, &found, "The.Matrix", None).map(|c| c.id), Some(10));
         // A name that is only part of a title is no match; nor is the right name with a year nothing has
-        assert_eq!(pick(&found, "Matrix Reloaded", None), None);
-        assert_eq!(pick(&found, "The Matrix", Some(1980)), None);
-        assert_eq!(pick(&found, "", None), None);
+        assert_eq!(pick(Kind::Movie, &found, "Matrix Reloaded", None), None);
+        assert_eq!(pick(Kind::Movie, &found, "The Matrix", Some(1980)), None);
+        assert_eq!(pick(Kind::Movie, &found, "", None), None);
+        // A sequel is not the film it follows, however much better known that is
+        let rocky = |id: u64, title: &str, year: u16, popularity: f64| Candidate { id, title: title.into(), year: Some(year), popularity, ..Default::default() };
+        let found = [rocky(1, "Rocky", 1976, 90.0), rocky(2, "Rocky II", 1979, 40.0)];
+        assert_eq!(pick(Kind::Movie, &found, "Rocky 2", None).map(|c| c.id), Some(2));
+        assert_eq!(pick(Kind::Movie, &found, "Rocky", None).map(|c| c.id), Some(1));
+        // A series' season is not part of its name
+        assert_eq!(pick(Kind::Show, &[rocky(3, "Overlord", 2015, 9.0)], "Overlord II", None).map(|c| c.id), Some(3));
     }
 
     #[test]
@@ -318,12 +385,17 @@ mod tests {
             ("/?i=tt0000002&apikey=k", 200, br#"{"Title":"New","imdbRating":"N/A","Response":"True"}"#.to_vec()),
             ("/?i=tt0133093&apikey=bad", 200, br#"{"Response":"False","Error":"Invalid API key!"}"#.to_vec()),
         ]);
-        std::env::set_var("PASTEL_OMDB_URL", &fake.url);
         let http = Http::new();
-        assert_eq!(imdb_rating(&http, "k", "tt0133093"), Ok(Some(8.7)));
-        assert_eq!(imdb_rating(&http, "k", "tt0000001"), Ok(None));
-        assert_eq!(imdb_rating(&http, "k", "tt0000002"), Ok(None));
-        assert_eq!(imdb_rating(&http, "bad", "tt0133093"), Err(Failure::Unauthorized));
-        std::env::remove_var("PASTEL_OMDB_URL");
+        let omdb = Omdb::at(fake.url.clone(), "k".into());
+        assert_eq!(omdb.rating(&http, "tt0133093"), Ok(Some(8.7)));
+        assert_eq!(omdb.rating(&http, "tt0000001"), Ok(None));
+        assert_eq!(omdb.rating(&http, "tt0000002"), Ok(None));
+        assert_eq!(Omdb::at(fake.url.clone(), "bad".into()).rating(&http, "tt0133093"), Err(Failure::Unauthorized));
+        // The day's lookups are used up: OMDb is left alone for a while
+        fake.set("/?i=tt0000002&apikey=k", 401, br#"{"Response":"False","Error":"Request limit reached!"}"#.to_vec());
+        assert_eq!(omdb.rating(&http, "tt0000002"), Err(Failure::Limit));
+        let asked = fake.asked().len();
+        assert_eq!(omdb.rating(&http, "tt0133093"), Err(Failure::Limit));
+        assert_eq!(fake.asked().len(), asked);
     }
 }

@@ -27,8 +27,7 @@ pub(crate) mod mpv {
     pub enum Output<'a> {
         /// The app's window: the player.
         Window(isize),
-        /// Nowhere, and no sound either: the tests.
-        #[cfg_attr(not(test), allow(dead_code))]
+        /// Nowhere, and no sound either: reading what is in a file (`details.rs`), and the tests.
         Nothing,
         /// One JPEG per frame shown, in this folder, with no sound: taking a frame out of a video (`frames.rs`).
         Images(&'a std::path::Path),
@@ -326,6 +325,13 @@ fn dll_candidates(app: &AppHandle) -> Vec<PathBuf> {
 pub(crate) fn frame_engine(app: &AppHandle, dir: &std::path::Path) -> Result<mpv::Mpv, String> {
     let dll = dll_candidates(app).into_iter().find(|p| p.is_file()).ok_or("libmpv-2.dll was not found")?;
     mpv::Mpv::new(&dll, mpv::Output::Images(dir))
+}
+
+/// An engine that shows and plays nothing, to read what is in a file.
+#[cfg(windows)]
+pub(crate) fn reading_engine(app: &AppHandle) -> Result<mpv::Mpv, String> {
+    let dll = dll_candidates(app).into_iter().find(|p| p.is_file()).ok_or("libmpv-2.dll was not found")?;
+    mpv::Mpv::new(&dll, mpv::Output::Nothing)
 }
 
 #[cfg(windows)]

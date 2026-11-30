@@ -65,6 +65,7 @@ function KeyField({ service, saved }: { service: Service; saved: boolean }) {
 function progress(s: OnlineStatus): string {
   if (s.trouble === 'key') return strings.online.troubleKey;
   if (s.trouble === 'offline') return strings.online.troubleOffline;
+  if (s.trouble === 'service') return strings.online.troubleService;
   return [strings.online.matched(s.matched), s.unmatched > 0 ? strings.online.unmatched(s.unmatched) : '', s.waiting > 0 ? strings.online.waiting(s.waiting) : ''].filter(Boolean).join(' · ');
 }
 

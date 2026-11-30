@@ -452,7 +452,10 @@ pub fn read_file(f: &OnDisk, root: Option<&Path>, cache: &Path, counts: &FolderC
 /// file takes that file's row (moved or renamed: its id, and everything that points at it, are kept).
 pub fn write_record(conn: &Connection, rec: &Record, place_id: Option<i64>, cache: &Path) -> rusqlite::Result<bool> {
     let now = db::now();
-    let existing: Option<i64> = conn.query_row("SELECT id FROM files WHERE path = ?1", [&rec.path], |r| r.get(0)).optional()?;
+    let known: Option<(i64, Option<String>)> = conn.query_row("SELECT id, fp FROM files WHERE path = ?1", [&rec.path], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+    let existing = known.as_ref().map(|k| k.0);
+    // The same path with other bytes in it (a better copy took its place): frames of the old one mean nothing now.
+    let other_bytes = known.as_ref().is_some_and(|(_, fp)| *fp != rec.fp);
     let relinked: Option<i64> = if existing.is_none() {
         conn.query_row("SELECT id FROM files WHERE missing = 1 AND fp = ?1 AND size = ?2 LIMIT 1", params![rec.fp, rec.size as i64], |r| r.get(0)).optional()?
     } else {
@@ -500,9 +503,25 @@ pub fn write_record(conn: &Connection, rec: &Record, place_id: Option<i64>, cach
         }
         let has = |p: &Option<Picture>| p.as_ref().filter(|p| pictures.contains(&p.hash)).map(|p| p.hash.clone());
         let pr = &v.parsed;
+        // Art beside the file comes first. Without any, what was fetched or made before stays: own art that is gone
+        // is let go, and so is a frame of bytes that are not there any more.
+        let own_art: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM videos v JOIN images i ON i.hash IN (v.poster, v.backdrop) WHERE v.file_id = ?1 AND i.origin = 'own')",
+                [id],
+                |r| r.get(0),
+            )
+            .unwrap_or(false);
+        let gone = if other_bytes { "'own', 'frame'" } else { "'own'" };
+        for column in ["poster", "backdrop", "still"] {
+            conn.execute(&format!("UPDATE videos SET {column} = NULL WHERE file_id = ?1 AND {column} IN (SELECT hash FROM images WHERE origin IN ({gone}))"), [id])?;
+        }
         conn.execute(
-            "INSERT OR REPLACE INTO videos(file_id, duration_ms, width, height, kind, title, year, season, episode, episode_title, show_folder, poster, backdrop)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+            "INSERT INTO videos(file_id, duration_ms, width, height, kind, title, year, season, episode, episode_title, show_folder, poster, backdrop)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+             ON CONFLICT(file_id) DO UPDATE SET duration_ms = excluded.duration_ms, width = excluded.width, height = excluded.height, kind = excluded.kind,
+               title = excluded.title, year = excluded.year, season = excluded.season, episode = excluded.episode, episode_title = excluded.episode_title,
+               show_folder = excluded.show_folder, poster = COALESCE(excluded.poster, videos.poster), backdrop = COALESCE(excluded.backdrop, videos.backdrop)",
             params![
                 id,
                 v.probe.duration.map(|d| (d * 1000.0) as i64),
@@ -519,6 +538,13 @@ pub fn write_record(conn: &Connection, rec: &Record, place_id: Option<i64>, cach
                 has(&v.backdrop),
             ],
         )?;
+        if other_bytes || own_art {
+            conn.execute("UPDATE videos SET frames_tried = 0 WHERE file_id = ?1", [id])?;
+        }
+        // Own art was taken away: a matched film's pictures are fetched again.
+        if own_art && (v.poster.is_none() || v.backdrop.is_none()) {
+            crate::lookup::ask_again(conn, "movie", &id.to_string());
+        }
         if let Some((key, d)) = &v.show {
             conn.execute(
                 "INSERT OR REPLACE INTO shows(key, source, external_id, title, year, overview, genres, rating, fetched_at) VALUES (?1, 'nfo', ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
@@ -1283,6 +1309,49 @@ mod tests {
         assert_eq!(import_all(&mut conn, &place, &cache), (0, 1));
         let rows: i64 = conn.query_row("SELECT count(*) FROM files", [], |r| r.get(0)).unwrap();
         assert_eq!(rows, 2);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn reading_a_file_again_keeps_the_pictures_that_were_fetched_or_made_for_it() {
+        let root = tree("pictures", &[("Heat (1995)/Heat.1995.mkv", b"heat-bytes")]);
+        let cache = root.join(".cache");
+        std::fs::create_dir_all(&cache).unwrap();
+        let mut conn = db::memory();
+        let filters = Filters::everything();
+        let id = adopt_folder(&conn, &root, &filters).unwrap();
+        let place = Place { id, root: root.clone(), filters };
+        import_all(&mut conn, &place, &cache);
+        conn.execute_batch(
+            "INSERT INTO images(hash, kind, path, w, h, bytes, last_used_at, origin) VALUES
+               ('tposter', 'poster', '', 1, 1, 1, 1, 'tmdb'), ('fback', 'backdrop', '', 1, 1, 1, 1, 'frame'), ('tstill', 'still', '', 1, 1, 1, 1, 'tmdb'), ('mine', 'poster', '', 1, 1, 1, 1, 'own');
+             UPDATE videos SET poster = 'tposter', backdrop = 'fback', still = 'tstill', frames_tried = 1;",
+        )
+        .unwrap();
+        let film = root.join("Heat (1995)/Heat.1995.mkv");
+        let again = |conn: &Connection| {
+            let rec = read_file(&stat(&film).unwrap(), Some(&root), &cache, &FolderCounts::default()).unwrap();
+            write_record(conn, &rec, Some(id), &cache).unwrap();
+        };
+        type Pictures = (Option<String>, Option<String>, Option<String>, bool);
+        let now = |conn: &Connection| -> Pictures { conn.query_row("SELECT poster, backdrop, still, frames_tried FROM videos", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap() };
+        let some = |s: &str| Some(s.to_string());
+
+        // The same bytes (only its date changed, or it moved): everything stays.
+        again(&conn);
+        assert_eq!(now(&conn), (some("tposter"), some("fback"), some("tstill"), true));
+        // Other bytes: what was fetched for the title stays, a frame of the old file goes and may be made again.
+        std::fs::write(&film, b"a better copy of heat").unwrap();
+        again(&conn);
+        assert_eq!(now(&conn), (some("tposter"), None, some("tstill"), false));
+        // Own art that is gone is let go, and the film's pictures are asked for again.
+        conn.execute_batch("UPDATE videos SET poster = 'mine'").unwrap();
+        let file: i64 = conn.query_row("SELECT file_id FROM videos", [], |r| r.get(0)).unwrap();
+        conn.execute("INSERT INTO lookups(kind, key, state, external_id, tried_at) VALUES ('movie', ?1, 'matched', 'tmdb:949', 5)", [file.to_string()]).unwrap();
+        again(&conn);
+        assert_eq!(now(&conn).0, None);
+        let due: i64 = conn.query_row("SELECT tried_at FROM lookups", [], |r| r.get(0)).unwrap();
+        assert_eq!(due, 0);
         std::fs::remove_dir_all(&root).ok();
     }
 

@@ -81,7 +81,8 @@ fn keep_cover(conn: &Connection, cache: &Path, bytes: &[u8]) -> Option<String> {
     let file = cache.join(format!("{hash}.jpg"));
     std::fs::write(&file, &jpeg).ok()?;
     conn.execute(
-        "INSERT OR IGNORE INTO images(hash, kind, path, w, h, bytes, last_used_at, origin) VALUES (?1, 'cover', ?2, ?3, ?4, ?5, ?6, 'caa')",
+        "INSERT INTO images(hash, kind, path, w, h, bytes, last_used_at, origin) VALUES (?1, 'cover', ?2, ?3, ?4, ?5, ?6, 'caa')
+         ON CONFLICT(hash) DO UPDATE SET last_used_at = excluded.last_used_at",
         params![hash, file.to_string_lossy(), rgb.width(), rgb.height(), jpeg.len() as i64, db::now()],
     )
     .ok()?;

@@ -4,7 +4,7 @@
 //! (a folder was removed) are swept away; over the limit, episode pictures go first, the least recently made first,
 //! and come back when their series is opened; Clear cache drops every frame and every fetched picture.
 
-use crate::db::Db;
+use crate::db::{self, Db};
 use crate::library;
 use rusqlite::{params, Connection};
 use serde::Serialize;
@@ -50,13 +50,16 @@ const IN_USE: &str = "SELECT poster FROM videos WHERE poster IS NOT NULL
      UNION SELECT backdrop FROM shows WHERE backdrop IS NOT NULL
      UNION SELECT cover FROM album_art WHERE cover IS NOT NULL";
 
+/// A picture is kept before the row that points at it is written, on another connection: a new one is left alone.
+const NEW_SECONDS: i64 = 600;
+
 /// Removes the pictures nothing points at any more; how many.
 pub fn sweep(conn: &Connection, cache: &Path) -> usize {
-    let gone = hashes(conn, &format!("SELECT hash FROM images WHERE hash NOT IN ({IN_USE})"));
+    let before = db::now() - NEW_SECONDS;
+    let gone = hashes(conn, &format!("DELETE FROM images WHERE last_used_at < {before} AND hash NOT IN ({IN_USE}) RETURNING hash"));
     if gone.is_empty() {
         return 0;
     }
-    let _ = conn.execute(&format!("DELETE FROM images WHERE hash NOT IN ({IN_USE})"), []);
     remove_files(cache, &gone);
     gone.len()
 }
@@ -101,6 +104,8 @@ pub fn clear(conn: &Connection, cache: &Path) -> usize {
          UPDATE videos SET frames_tried = 1;
          DELETE FROM images WHERE origin <> 'own';"
     ));
+    // What TMDB gave is fetched again, by the id each title was matched with.
+    let _ = crate::lookup::ask_all_again(conn);
     remove_files(cache, &gone);
     gone.len()
 }
@@ -158,6 +163,7 @@ pub fn cache_clear(app: AppHandle) -> Result<CacheInfo, String> {
         clear(&conn, &images_dir(&app));
         info(&conn)
     };
+    crate::online_work::start_over(&app);
     changed(&app);
     Ok(now)
 }
@@ -195,10 +201,11 @@ mod tests {
         let (conn, cache) = library("sweep");
         picture(&conn, &cache, "used", "poster", "own", 10, 1);
         picture(&conn, &cache, "orphan", "poster", "own", 10, 1);
+        picture(&conn, &cache, "just made", "poster", "tmdb", 10, db::now());
         conn.execute("UPDATE videos SET poster = 'used' WHERE file_id = 1", []).unwrap();
         assert_eq!(sweep(&conn, &cache), 1);
-        assert!(there(&cache, "used") && !there(&cache, "orphan"));
-        assert_eq!(info(&conn), CacheInfo { bytes: 10, pictures: 1, cap_mb: DEFAULT_CAP_MB });
+        assert!(there(&cache, "used") && there(&cache, "just made") && !there(&cache, "orphan"));
+        assert_eq!(info(&conn), CacheInfo { bytes: 20, pictures: 2, cap_mb: DEFAULT_CAP_MB });
         std::fs::remove_dir_all(cache).ok();
     }
 
@@ -225,7 +232,8 @@ mod tests {
         picture(&conn, &cache, "show", "backdrop", "frame", 10, 1);
         conn.execute_batch(
             "UPDATE videos SET poster = 'mine', backdrop = 'frame' WHERE file_id = 1;
-             INSERT INTO shows(key, source, backdrop, fetched_at) VALUES ('dark', 'frame', 'show', 1);",
+             INSERT INTO shows(key, source, backdrop, fetched_at) VALUES ('dark', 'frame', 'show', 1);
+             INSERT INTO lookups(kind, key, state, external_id, tried_at) VALUES ('movie', '1', 'matched', 'tmdb:603', 9), ('movie', '2', 'none', NULL, 9);",
         )
         .unwrap();
         assert_eq!(clear(&conn, &cache), 2);
@@ -234,6 +242,8 @@ mod tests {
         assert_eq!((poster.as_deref(), backdrop), (Some("mine"), None));
         let show: Option<String> = conn.query_row("SELECT backdrop FROM shows WHERE key = 'dark'", [], |r| r.get(0)).unwrap();
         assert_eq!(show, None);
+        let tried: Vec<i64> = conn.prepare("SELECT tried_at FROM lookups ORDER BY key").unwrap().query_map([], |r| r.get(0)).unwrap().flatten().collect();
+        assert_eq!(tried, [0, 9], "a matched title's pictures are fetched again");
         std::fs::remove_dir_all(cache).ok();
     }
 
