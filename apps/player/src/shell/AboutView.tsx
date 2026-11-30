@@ -38,6 +38,8 @@ export function AboutView() {
         <p className="mp-about-url">{strings.about.source}</p>
       </Field>
       <Field label={strings.about.tmdbLabel} group>
+        {/* TMDB's own file, as it came (public/tmdb.svg): their terms don't let it be recoloured or reshaped. */}
+        <img className="mp-about-tmdb" src="tmdb.svg" alt={strings.about.tmdbLogo} width="123" height="16" />
         <p>{strings.about.tmdb}</p>
       </Field>
       <Field label={strings.about.thirdPartyLabel} group>

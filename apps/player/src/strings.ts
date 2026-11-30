@@ -95,7 +95,8 @@ export const strings = {
       'Media plays through libmpv and FFmpeg, under the GNU Lesser General Public License 2.1 or later. They ship as libmpv-2.dll beside the app, which you may replace with your own build. The notices say where their source code is.',
     /** TMDB's terms ask for this line where the app credits its sources. */
     tmdbLabel: 'Film and series information',
-    tmdb: 'This product uses the TMDB API but is not endorsed or certified by TMDB. It is only asked when you save your own key in Settings, under Online.',
+    tmdbLogo: 'TMDB',
+    tmdb: 'This product uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB. It is only asked when you save your own key in Settings, under Online.',
     showNotices: 'Third-party notices',
     showLgpl: 'LGPL 2.1 text',
     textMissing: 'This text could not be loaded. It is also in the app’s source repository, under apps/player/public/licenses.',

@@ -225,6 +225,13 @@ body {
   color: var(--ps-text-1);
 }
 
+/* Smaller than the app's own name: TMDB's terms ask for that. */
+.mp-about-tmdb {
+  width: auto;
+  height: var(--ps-space-16);
+  align-self: flex-start;
+}
+
 .mp-about-url {
   user-select: text;
 }

@@ -14,6 +14,12 @@ describe('AboutView', () => {
     expect(screen.getByText(strings.about.libmpv)).toBeTruthy();
   });
 
+  it("shows TMDB's logo and the line their terms ask for", () => {
+    render(<AboutView />);
+    expect(screen.getByRole('img', { name: strings.about.tmdbLogo }).getAttribute('src')).toBe('tmdb.svg');
+    expect(screen.getByText(/not endorsed, certified, or otherwise approved by TMDB/)).toBeTruthy();
+  });
+
   it('opens and closes the shipped notices', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response('libmpv and FFmpeg'));
     vi.stubGlobal('fetch', fetchMock);

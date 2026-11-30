@@ -3,8 +3,8 @@
 //! `image.tmdb.org/t/p/<size><path>`; OMDb's `?i=<imdb id>&apikey=` for the IMDb rating.
 //!
 //! This file only asks and reads answers. Which title a file is, and what is kept of the answer, is `lookup.rs`.
-//! TMDB's terms ask for the line "This product uses the TMDB API but is not endorsed or certified by TMDB." and
-//! their logo in About (shell/AboutView.tsx).
+//! TMDB's terms ask for their logo and a line that says TMDB has not endorsed, certified or otherwise approved the
+//! app: both are in About (shell/AboutView.tsx).
 
 use crate::online::{Failure, Http};
 use serde_json::Value;
