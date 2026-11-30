@@ -319,9 +319,9 @@ pub fn show_folder_in(rel: &str, library_folder: Option<&str>) -> Option<String>
     (!is_generic(&show)).then_some(show)
 }
 
-/// What episodes of one show have in common however their files are named: lower case, letters and digits only,
-/// without a trailing year or season ("Mr.Robot", "Mr. Robot (2015)" and "Mr Robot Season 2" are one show).
-pub fn series_key(title: &str) -> String {
+/// Lower case, letters and digits only, words apart by spaces: "Pokémon" and "Pokemon", "Law & Order" and "Law and
+/// Order" are one name.
+fn folded(title: &str) -> String {
     let unaccented = |c: char| match c {
         'á' | 'à' | 'ä' | 'â' | 'ã' | 'å' => 'a',
         'é' | 'è' | 'ë' | 'ê' => 'e',
@@ -332,8 +332,32 @@ pub fn series_key(title: &str) -> String {
         'ç' => 'c',
         c => c,
     };
-    // "Pokémon" and "Pokemon", "Law & Order" and "Law and Order" are one show
-    let t: String = title.to_lowercase().replace('&', " and ").chars().map(unaccented).map(|c| if c.is_alphanumeric() { c } else { ' ' }).collect();
+    title.to_lowercase().replace('&', " and ").chars().map(unaccented).map(|c| if c.is_alphanumeric() { c } else { ' ' }).collect()
+}
+
+/// A film's name, to tell it from another film's: years, sequel numbers and parts are kept ("Rocky II" is not
+/// "Rocky"), a Roman numeral is its number, and spaces don't count ("Rosemary's Baby" and "Rosemarys Baby").
+pub fn name_key(title: &str) -> String {
+    let number = |w: &str| match w {
+        "ii" => Some("2"),
+        "iii" => Some("3"),
+        "iv" => Some("4"),
+        "v" => Some("5"),
+        "vi" => Some("6"),
+        "vii" => Some("7"),
+        "viii" => Some("8"),
+        "ix" => Some("9"),
+        "x" => Some("10"),
+        _ => None,
+    };
+    let t = folded(title);
+    t.split_whitespace().enumerate().map(|(i, w)| if i == 0 { w } else { number(w).unwrap_or(w) }).collect()
+}
+
+/// What episodes of one show have in common however their files are named: lower case, letters and digits only,
+/// without a trailing year or season ("Mr.Robot", "Mr. Robot (2015)" and "Mr Robot Season 2" are one show).
+pub fn series_key(title: &str) -> String {
+    let t = folded(title);
     let is_year = |w: &str| w.len() == 4 && (w.starts_with("19") || w.starts_with("20")) && w.chars().all(|c| c.is_ascii_digit());
     let words: Vec<&str> = t.split_whitespace().collect();
     // A year is not part of the name, wherever it stands, unless it is all there is ("1923")
@@ -624,5 +648,24 @@ mod tests {
         assert_eq!(special_of("Nova"), None);
         // Not specials: the letters inside a word
         assert_eq!(parse("Casanova 2005.mkv").kind, Kind::Movie);
+    }
+
+    #[test]
+    fn a_films_name_keeps_what_tells_it_from_another() {
+        for (a, b) in [
+            ("Rocky II", "Rocky 2"),
+            ("Amityville II: The Possession", "Amityville.II.The.Possession"),
+            ("Rosemary's Baby", "Rosemarys Baby"),
+            ("Spider-Man", "Spiderman"),
+            ("Pokémon & Co", "pokemon and co"),
+            ("The Godfather Part II", "The Godfather: Part 2"),
+        ] {
+            assert_eq!(name_key(a), name_key(b), "{a} / {b}");
+        }
+        for (a, b) in [("Rocky", "Rocky II"), ("Blade Runner", "Blade Runner 2049"), ("The Godfather", "The Godfather Part II"), ("Vampire Hunter D", "Vampire Hunter D: Bloodlust")] {
+            assert_ne!(name_key(a), name_key(b), "{a} / {b}");
+        }
+        // A name that is a numeral stays itself
+        assert_eq!(name_key("X"), "x");
     }
 }

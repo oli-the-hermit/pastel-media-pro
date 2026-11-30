@@ -34,6 +34,16 @@ pub struct Candidate {
     pub popularity: f64,
 }
 
+/// A page of a search's answers.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Page {
+    pub results: Vec<Candidate>,
+    pub page: u32,
+    pub pages: u32,
+    pub total: u32,
+}
+
 /// A film or a series as TMDB describes it.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Title {
@@ -115,10 +125,18 @@ pub fn same_name(a: &str, b: &str) -> bool {
     !a.trim().is_empty() && key(a) == key(b)
 }
 
+/// Whether a title is what a file's name says. A film's sequel number is part of its name; a series' season is not.
+pub fn same_title(kind: Kind, a: &str, b: &str) -> bool {
+    match kind {
+        Kind::Movie => !a.trim().is_empty() && crate::parse::name_key(a) == crate::parse::name_key(b),
+        Kind::Show => same_name(a, b),
+    }
+}
+
 /// The search's answer that a file's name means, or nothing when that isn't plain: its name must be the title (or
 /// the original title), and when the file gives a year, the year must be within one of it. Of several, the best known.
-pub fn pick<'a>(found: &'a [Candidate], title: &str, year: Option<u16>) -> Option<&'a Candidate> {
-    let named: Vec<&Candidate> = found.iter().filter(|c| same_name(&c.title, title) || same_name(&c.original_title, title)).collect();
+pub fn pick<'a>(kind: Kind, found: &'a [Candidate], title: &str, year: Option<u16>) -> Option<&'a Candidate> {
+    let named: Vec<&Candidate> = found.iter().filter(|c| same_title(kind, &c.title, title) || same_title(kind, &c.original_title, title)).collect();
     let dated: Vec<&Candidate> = match year {
         Some(y) => named.into_iter().filter(|c| c.year.is_some_and(|cy| cy.abs_diff(y) <= 1)).collect(),
         None => named,
@@ -164,17 +182,24 @@ impl<'a> Tmdb<'a> {
     }
 
     pub fn search(&self, kind: Kind, title: &str, year: Option<u16>) -> Result<Vec<Candidate>, Failure> {
+        self.search_page(kind, title, year, 1).map(|p| p.results)
+    }
+
+    /// One page of a search's answers (TMDB gives twenty at a time).
+    pub fn search_page(&self, kind: Kind, title: &str, year: Option<u16>, page: u32) -> Result<Page, Failure> {
         let (path, year_key) = match kind {
             Kind::Movie => ("/search/movie", "year"),
             Kind::Show => ("/search/tv", "first_air_date_year"),
         };
-        let year = year.map(|y| y.to_string());
-        let mut query = vec![("query", title), ("language", self.language.as_str()), ("include_adult", "false")];
+        let (year, page_text) = (year.map(|y| y.to_string()), page.to_string());
+        let mut query = vec![("query", title), ("language", self.language.as_str()), ("include_adult", "false"), ("page", page_text.as_str())];
         if let Some(y) = &year {
             query.push((year_key, y));
         }
         let answer = self.get(path, &query)?;
-        Ok(answer.get("results").and_then(Value::as_array).map(|r| r.iter().filter_map(|v| candidate(v, kind)).collect()).unwrap_or_default())
+        let count = |key: &str| answer.get(key).and_then(Value::as_u64).unwrap_or(0) as u32;
+        let results: Vec<Candidate> = answer.get("results").and_then(Value::as_array).map(|r| r.iter().filter_map(|v| candidate(v, kind)).collect()).unwrap_or_default();
+        Ok(Page { page, pages: count("total_pages").max(1), total: count("total_results").max(results.len() as u32), results })
     }
 
     /// The film or series an IMDb id ("tt0133093") belongs to.
@@ -300,15 +325,22 @@ mod tests {
     fn only_a_plain_match_is_taken() {
         let found: Vec<Candidate> = serde_json::from_str::<Value>(SEARCH).unwrap()["results"].as_array().unwrap().iter().filter_map(|v| candidate(v, Kind::Movie)).collect();
         // The name and the year: the 1999 film, not the better known remake
-        assert_eq!(pick(&found, "the matrix", Some(1999)).map(|c| c.id), Some(603));
+        assert_eq!(pick(Kind::Movie, &found, "the matrix", Some(1999)).map(|c| c.id), Some(603));
         // A year off by one still counts (release dates differ by country)
-        assert_eq!(pick(&found, "The Matrix", Some(2000)).map(|c| c.id), Some(603));
+        assert_eq!(pick(Kind::Movie, &found, "The Matrix", Some(2000)).map(|c| c.id), Some(603));
         // No year in the file's name: the best known of that name
-        assert_eq!(pick(&found, "The.Matrix", None).map(|c| c.id), Some(10));
+        assert_eq!(pick(Kind::Movie, &found, "The.Matrix", None).map(|c| c.id), Some(10));
         // A name that is only part of a title is no match; nor is the right name with a year nothing has
-        assert_eq!(pick(&found, "Matrix Reloaded", None), None);
-        assert_eq!(pick(&found, "The Matrix", Some(1980)), None);
-        assert_eq!(pick(&found, "", None), None);
+        assert_eq!(pick(Kind::Movie, &found, "Matrix Reloaded", None), None);
+        assert_eq!(pick(Kind::Movie, &found, "The Matrix", Some(1980)), None);
+        assert_eq!(pick(Kind::Movie, &found, "", None), None);
+        // A sequel is not the film it follows, however much better known that is
+        let rocky = |id: u64, title: &str, year: u16, popularity: f64| Candidate { id, title: title.into(), year: Some(year), popularity, ..Default::default() };
+        let found = [rocky(1, "Rocky", 1976, 90.0), rocky(2, "Rocky II", 1979, 40.0)];
+        assert_eq!(pick(Kind::Movie, &found, "Rocky 2", None).map(|c| c.id), Some(2));
+        assert_eq!(pick(Kind::Movie, &found, "Rocky", None).map(|c| c.id), Some(1));
+        // A series' season is not part of its name
+        assert_eq!(pick(Kind::Show, &[rocky(3, "Overlord", 2015, 9.0)], "Overlord II", None).map(|c| c.id), Some(3));
     }
 
     #[test]

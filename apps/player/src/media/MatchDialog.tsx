@@ -1,8 +1,8 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Button, EmptyState, Field, IconFileVideo, IconMonitor, ListRow, Modal, TextInput } from '@pastel-studio/react';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
-import { searchTitles, setMatch, type Candidate, type TitleKind } from './online';
+import { posterOf, searchTitles, setMatch, type Candidate, type Found, type TitleKind } from './online';
 
 /** What "Not the right title?" is asked about: a film (by its file's path) or a series (by its key). */
 export interface MatchTarget {
@@ -13,38 +13,74 @@ export interface MatchTarget {
   year?: number | null;
 }
 
+/** What was searched for: the pages that follow ask for the same. */
+interface Asked {
+  query: string;
+  year: number | null;
+}
+
+const yearOf = (text: string): number | null => (/^(18|19|20)\d{2}$/.test(text.trim()) ? Number(text.trim()) : null);
+
+/** A result's poster, or the kind of title while there is none. */
+function ResultPoster({ path, kind }: { path: string | null; kind: TitleKind }) {
+  const [image, setImage] = useState<string>();
+  useEffect(() => {
+    let alive = true;
+    void posterOf(path).then((p) => alive && setImage(p));
+    return () => {
+      alive = false;
+    };
+  }, [path]);
+  return <span className="mp-match-poster">{image ? <img src={image} alt="" /> : kind === 'movie' ? <IconFileVideo size={18} /> : <IconMonitor size={18} />}</span>;
+}
+
 /**
- * "Not the right title?": search TMDB for what the person types and pick the title this really is, or say it has
- * no match. Their answer is kept: no later lookup undoes it.
+ * "Not the right title?": search TMDB for what the person types (a name, with its year or without, or an IMDb or
+ * TMDB address) and pick the title this really is, or say it has no match. Their answer is kept: no later lookup
+ * undoes it.
  */
 export function MatchDialog({ target, onClose }: { target: MatchTarget | null; onClose: () => void }) {
   const notify = useNotify();
   const [query, setQuery] = useState('');
-  const [found, setFound] = useState<Candidate[] | null>(null);
+  const [year, setYear] = useState('');
+  const [found, setFound] = useState<Found | null>(null);
   const [busy, setBusy] = useState(false);
+  const asked = useRef<Asked>({ query: '', year: null });
+  /** Counts the searches: an answer that comes after a newer search was started is let go. */
+  const turn = useRef(0);
   const failed = (e: unknown) => notify(strings.match.failed(String(e)), 'error');
 
-  const search = (text: string, year?: number | null) => {
-    if (!target || !text.trim()) return;
+  const search = (next: Asked, page = 1) => {
+    if (!target || !next.query.trim()) return;
+    asked.current = next;
+    const mine = ++turn.current;
     setBusy(true);
-    void searchTitles(target.kind, text, year)
-      .then(setFound, failed)
-      .finally(() => setBusy(false));
+    void searchTitles(target.kind, next.query, next.year, page)
+      .then((answer) => {
+        if (mine !== turn.current) return;
+        setFound((before) => {
+          if (page === 1 || !before) return answer;
+          const known = new Set(before.results.map((c) => c.id));
+          return { ...answer, anyYear: before.anyYear, results: [...before.results, ...answer.results.filter((c) => !known.has(c.id))] };
+        });
+      }, failed)
+      .finally(() => mine === turn.current && setBusy(false));
   };
   // Opened: what the library calls it is searched for at once.
   const opened = target ? `${target.kind}:${target.key}` : '';
   useEffect(() => {
     if (!target) return;
     setQuery(target.name);
+    setYear(target.year ? String(target.year) : '');
     setFound(null);
-    search(target.name, target.year);
+    search({ query: target.name, year: target.year ?? null });
     // Only when another title is asked about
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [opened]);
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    search(query);
+    search({ query, year: yearOf(year) });
   };
   const choose = (id: number | null) => {
     if (!target) return;
@@ -56,6 +92,8 @@ export function MatchDialog({ target, onClose }: { target: MatchTarget | null; o
       }, failed)
       .finally(() => setBusy(false));
   };
+  const nothing = found?.otherKind && target ? strings.match.otherKind(target.kind) : strings.match.nothing;
+  const about = (c: Candidate) => [c.originalTitle && c.originalTitle !== c.title ? c.originalTitle : '', c.overview].filter(Boolean).join(' · ') || undefined;
 
   return (
     <Modal isOpen={target !== null} title={strings.match.title} onClose={onClose} dismissible wide>
@@ -63,30 +101,48 @@ export function MatchDialog({ target, onClose }: { target: MatchTarget | null; o
         <div className="mp-form">
           <form className="mp-match-search" onSubmit={submit}>
             <Field label={strings.match.searchLabel(target.kind)}>
-              <TextInput value={query} onChange={(e) => setQuery(e.target.value)} maxLength={200} />
+              <TextInput value={query} onChange={(e) => setQuery(e.target.value)} maxLength={300} />
+            </Field>
+            <Field label={strings.match.yearLabel} className="mp-match-year">
+              <TextInput value={year} onChange={(e) => setYear(e.target.value)} placeholder={strings.match.yearHint} inputMode="numeric" maxLength={4} />
             </Field>
             <Button type="submit" variant="primary" disabled={busy || !query.trim()}>
               {strings.match.search}
             </Button>
           </form>
+          <p className="mp-match-count">{strings.match.searchHint}</p>
           {found === null ? (
             <EmptyState size="sm">{busy ? strings.match.searching : ''}</EmptyState>
-          ) : found.length === 0 ? (
-            <EmptyState size="sm">{strings.match.nothing}</EmptyState>
+          ) : found.results.length === 0 ? (
+            <EmptyState size="sm">{nothing}</EmptyState>
           ) : (
-            <div role="list" className="mp-match-list" aria-label={strings.match.results}>
-              {found.map((c) => (
-                <div role="listitem" key={c.id}>
-                  <ListRow
-                    icon={target.kind === 'movie' ? <IconFileVideo size={18} /> : <IconMonitor size={18} />}
-                    title={[c.title, c.year ? `(${c.year})` : ''].filter(Boolean).join(' ')}
-                    description={[c.originalTitle && c.originalTitle !== c.title ? c.originalTitle : '', c.overview].filter(Boolean).join(' · ') || undefined}
-                    disabled={busy}
-                    onClick={() => choose(c.id)}
-                  />
+            <>
+              <p className="mp-match-count" role="status">
+                {[found.anyYear && asked.current.year ? strings.match.anyYear(asked.current.year) : '', strings.match.found(found.results.length, found.total)].filter(Boolean).join(' ')}
+              </p>
+              <div className="mp-match-list">
+                <div role="list" aria-label={strings.match.results}>
+                  {found.results.map((c) => (
+                    <div role="listitem" key={c.id}>
+                      <ListRow
+                        icon={<ResultPoster path={c.posterPath} kind={target.kind} />}
+                        title={[c.title, c.year ? `(${c.year})` : ''].filter(Boolean).join(' ')}
+                        description={about(c)}
+                        disabled={busy}
+                        onClick={() => choose(c.id)}
+                      />
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
+                {found.page < found.pages ? (
+                  <div className="mp-match-more">
+                    <Button disabled={busy} onClick={() => search(asked.current, found.page + 1)}>
+                      {strings.match.more}
+                    </Button>
+                  </div>
+                ) : undefined}
+              </div>
+            </>
           )}
           <div className="mp-match-foot">
             <Button disabled={busy} onClick={() => choose(null)}>

@@ -197,10 +197,13 @@ fn resolve(ctx: &Ctx, kind: Kind, ids: &[String], named: Option<(&str, Option<u1
         }
     }
     let Some((name, year)) = named else { return Ok(None) };
-    match tmdb::pick(&ctx.tmdb.search(kind, name, year)?, name, year) {
-        Some(c) => title(c.id),
-        None => Ok(None),
+    // With its year first; a file's year is often one off TMDB's, which a search by year never shows.
+    for searched in if year.is_some() { vec![year, None] } else { vec![None] } {
+        if let Some(c) = tmdb::pick(kind, &ctx.tmdb.search(kind, name, searched)?, name, year) {
+            return title(c.id);
+        }
     }
+    Ok(None)
 }
 
 /// How a title is asked for: the ids it is known by, best first, and whether its name may be searched. `None` when

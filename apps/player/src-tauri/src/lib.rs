@@ -21,6 +21,7 @@ mod open;
 pub mod parse;
 pub mod probe;
 pub mod relink;
+pub mod search;
 pub mod tmdb;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -97,6 +98,7 @@ pub fn run() {
             online_work::online_set_language,
             online_work::online_lookup_now,
             online_work::online_search,
+            online_work::online_poster,
             online_work::online_set_match,
             musicbrainz::online_set_album_covers,
             open::open_launched,

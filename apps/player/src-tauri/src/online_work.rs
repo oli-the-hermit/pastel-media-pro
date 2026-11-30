@@ -8,7 +8,8 @@ use crate::db::Db;
 use crate::library::{self, Library};
 use crate::lookup::{self, Ctx, EpisodeFile, Kept, Target};
 use crate::online::{self, Failure, Http};
-use crate::tmdb::{Candidate, Kind, Omdb, Tmdb};
+use crate::search::{self, Found};
+use crate::tmdb::{Kind, Omdb, Tmdb};
 use rusqlite::{params, Connection};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -477,16 +478,34 @@ fn kind_of(kind: &str) -> Result<Kind, String> {
     }
 }
 
-/// "Not the right title?": TMDB's answers for what the person typed.
+/// "Not the right title?": TMDB's answers for what the person typed or pasted (`search.rs`), a page at a time.
 #[tauri::command]
-pub async fn online_search(app: AppHandle, kind: String, query: String, year: Option<u16>) -> Result<Vec<Candidate>, String> {
+pub async fn online_search(app: AppHandle, kind: String, query: String, year: Option<u16>, page: Option<u32>) -> Result<Found, String> {
     library::ensure_ready(&app)?;
+    let which = kind_of(&kind)?;
     let key = online::key("tmdb").ok_or("no-key")?;
     let language = online::language(&*app.state::<Db>().conn()?);
-    let http = Http::new();
-    let mut found = Tmdb::new(&http, key, language).search(kind_of(&kind)?, query.trim(), year).map_err(|e| e.to_string())?;
-    found.truncate(12);
-    Ok(found)
+    tauri::async_runtime::spawn_blocking(move || {
+        let http = Http::new();
+        search::search(&Tmdb::new(&http, key, language), which, query.trim(), year, page.unwrap_or(1)).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// A search answer's poster, small, as a data URL. It is not kept: most of what a search finds is never picked.
+#[tauri::command]
+pub async fn online_poster(path: String) -> Result<Option<String>, String> {
+    use base64::Engine;
+    let plain = path.strip_prefix('/').is_some_and(|p| p.ends_with(".jpg") && p.len() < 80 && p.trim_end_matches(".jpg").chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
+    let Some(key) = online::key("tmdb").filter(|_| plain) else { return Ok(None) };
+    tauri::async_runtime::spawn_blocking(move || {
+        let http = Http::new();
+        let jpeg = Tmdb::new(&http, key, "en-US".into()).picture(&path, "w154").ok();
+        Ok(jpeg.map(|j| format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(j))))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// The person's own answer for a film (`key` = its file's path) or a series (`key` = the series' key): a TMDB id
