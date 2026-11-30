@@ -212,6 +212,7 @@ pub fn purge(conn: &Connection, now: i64) -> usize {
     let before = now - KEEP_DAYS * DAY;
     let mut gone = 0;
     for sql in [
+        "DELETE FROM credits WHERE EXISTS (SELECT 1 FROM tmdb_docs d WHERE d.kind = credits.kind AND d.id = credits.title AND d.sub = '' AND d.fetched_at < ?1)",
         "DELETE FROM tmdb_docs WHERE fetched_at < ?1",
         "UPDATE videos SET poster = NULL WHERE poster IN (SELECT hash FROM images WHERE origin = 'tmdb') AND file_id IN (SELECT file_id FROM metadata WHERE source = 'tmdb' AND fetched_at < ?1)",
         "UPDATE videos SET backdrop = NULL WHERE backdrop IN (SELECT hash FROM images WHERE origin = 'tmdb') AND file_id IN (SELECT file_id FROM metadata WHERE source = 'tmdb' AND fetched_at < ?1)",
@@ -223,6 +224,7 @@ pub fn purge(conn: &Connection, now: i64) -> usize {
     ] {
         gone += conn.execute(sql, [before]).unwrap_or(0);
     }
+    let _ = conn.execute("DELETE FROM people WHERE id NOT IN (SELECT person FROM credits)", []);
     gone
 }
 
@@ -410,6 +412,7 @@ fn keep_movie(ctx: &Ctx, file_id: i64, t: &Title, score: Option<Score>, asked_at
     let external = format!("tmdb:{}", t.id);
     let genres = (!t.genres.is_empty()).then(|| t.genres.join(", "));
     keep_doc(ctx, Kind::Movie, t.id, "", t);
+    let _ = crate::people::keep(ctx.conn, "movie", t);
     ctx.conn
         .execute(
             "INSERT OR REPLACE INTO metadata(file_id, source, external_id, title, original_title, year, overview, runtime_min, genres, rating, language, fetched_at)
@@ -513,6 +516,7 @@ fn keep_show(ctx: &Ctx, key: &str, t: &Title, places: &Places, episodes: &[File]
     let external = format!("tmdb:{}", t.id);
     let mut extras = Extras::new(ctx);
     keep_doc(ctx, Kind::Show, t.id, "", t);
+    let _ = crate::people::keep(ctx.conn, "tv", t);
     for (season, listed) in &places.seasons {
         keep_doc(ctx, Kind::Show, t.id, &format!("s{season}"), listed);
     }

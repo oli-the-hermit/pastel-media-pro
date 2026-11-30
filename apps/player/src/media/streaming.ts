@@ -145,12 +145,26 @@ export function sortSeries(series: LibSeries[], sort: VideoSort, history: Histor
   return out;
 }
 
-/** What a search finds: films and clips by title, year or genre; series by title. An empty search finds everything. */
+/** What a search finds: films, clips and series by title, year or genre, and series by an episode's name. An empty search finds everything. */
 export function searchStreaming(shelves: Shelves, query: string): Shelves {
   const match = matcher(query);
   if (!match) return shelves;
   const video = (v: LibVideo) => match(`${videoName(v)} ${v.year ?? ''} ${(v.genres ?? []).join(' ')}`);
-  return { films: shelves.films.filter(video), clips: shelves.clips.filter(video), series: shelves.series.filter((s) => match(s.title)) };
+  return { films: shelves.films.filter(video), clips: shelves.clips.filter(video), series: shelves.series.filter((s) => match(`${s.title} ${s.year ?? ''} ${(s.genres ?? []).join(' ')}`) || s.episodes.some((e) => !!e.episodeTitle && match(e.episodeTitle))) };
+}
+
+/** What a search found, and the titles of the people it found, after them. */
+export function withPeople(found: Shelves, all: Shelves, people: { films: string[]; series: string[] }[]): Shelves {
+  if (people.length === 0) return found;
+  const films = new Set(people.flatMap((p) => p.films));
+  const series = new Set(people.flatMap((p) => p.series));
+  const theirs = (v: LibVideo) => films.has(v.id) || !!v.versions?.some((x) => films.has(x.id));
+  const also = <T>(mine: T[], more: T[]) => [...mine, ...more.filter((x) => !mine.includes(x))];
+  return {
+    films: also(found.films, all.films.filter(theirs)),
+    clips: also(found.clips, all.clips.filter(theirs)),
+    series: also(found.series, all.series.filter((s) => !!s.key && series.has(s.key))),
+  };
 }
 
 export interface StreamingSuggestion {

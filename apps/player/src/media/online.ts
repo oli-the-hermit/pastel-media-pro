@@ -166,13 +166,63 @@ export interface TitleInfo {
 
 /** Someone of a cast or crew, and the library's titles they are in: videos' ids, and series' keys. */
 export interface PersonInfo {
+  id: number;
   name: string;
   face: string | null;
+  /** What they did in these: "cast", "Director"… */
+  parts: string[];
   films: string[];
   series: string[];
 }
 
+/** A title someone is known for. */
+export interface Known {
+  kind: 'movie' | 'tv';
+  id: number;
+  title: string;
+  year: number | null;
+  part: string | null;
+  posterPath: string | null;
+  /** The library's: a video's id or a series' key. */
+  owned: string | null;
+}
+
+/** A few words about someone. */
+export interface About {
+  name: string;
+  biography: string | null;
+  /** "1930-05-31". */
+  born: string | null;
+  died: string | null;
+  birthplace: string | null;
+  department: string | null;
+  photo: string | null;
+  known: Known[];
+}
+
 export const personInfo = (id: number) => invoke<PersonInfo | null>('person_get', { id });
+export const personAbout = (id: number) => invoke<About | null>('person_about', { id });
+
+const NOBODY: PersonInfo[] = [];
+
+/** The library's people whose name has what was typed, a moment after the typing stops. */
+export function usePeople(query: string): PersonInfo[] {
+  const [found, setFound] = useState<{ query: string; people: PersonInfo[] }>({ query: '', people: NOBODY });
+  const asked = query.trim();
+  useEffect(() => {
+    if (asked.length < 2 || !isDesktop()) return;
+    let alive = true;
+    const id = window.setTimeout(() => {
+      void invoke<PersonInfo[]>('people_find', { query: asked }).then((people) => alive && setFound({ query: asked, people }), () => {});
+    }, 150);
+    return () => {
+      alive = false;
+      window.clearTimeout(id);
+    };
+  }, [asked]);
+  // Those of the words before stay until the new ones are there; an empty search finds nobody.
+  return asked.length < 2 ? NOBODY : found.people;
+}
 
 /** Counts the pictures that came for what is open (a logo, faces): what shows them reads again. */
 let arts = 0;

@@ -1,19 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Combobox, EmptyState, FilterChips, IconButton, IconFileVideo, IconMonitor, IconWarning, SegmentedControl, type ComboboxOption } from '@pastel-studio/react';
+import { Combobox, EmptyState, FilterChips, IconButton, IconFileVideo, IconMonitor, IconUser, IconWarning, MediaRow, SegmentedControl, type ComboboxOption } from '@pastel-studio/react';
 import { strings } from '../strings';
 import { useHistory } from './history';
 import { AddButtons } from './LibraryFolders';
 import { EMPTY_LIBRARY, type LibVideo, type Library } from './library';
 import { LookDialog } from './LookDialog';
-import { refreshOnline, useOnline, type Credit } from './online';
+import { refreshOnline, useOnline, usePeople } from './online';
+import { PersonPage, type PersonRef } from './PersonPage';
 import { useRemembered } from './remember';
 import { SortMenu } from './SortMenu';
 import {
   SERIES_SORTS, STREAMING_SECTIONS, VIDEO_SORTS, WATCH_FILTERS, keep, searchStreaming, seriesState, shelve, sortSeries, sortVideos, suggestStreaming,
-  videoState, type StreamingSection, type VideoSort, type Watch,
+  videoState, withPeople, type StreamingSection, type VideoSort, type Watch,
 } from './streaming';
 import { StreamingHome, type OpenTitle } from './StreamingHome';
-import { PersonPage, SeriesGrid, SeriesTitle, VideoGrid, VideoTitle } from './VideoPages';
+import { CastCard, SeriesGrid, SeriesTitle, VideoGrid, VideoTitle } from './VideoPages';
 
 type Shelf = Exclude<StreamingSection, 'home'>;
 
@@ -53,8 +54,8 @@ function LookButton() {
 
 /** A title open on its own page, over the lists. */
 type Opened = { kind: 'video' | 'series'; id: string };
-/** Someone's page, over the title it was opened from. */
-type OpenedPerson = { person: Credit; from: Opened };
+/** Someone's page, over what it was opened from (a title, or a search). */
+type OpenedPerson = { person: PersonRef };
 
 /**
  * Streaming (D15): films, series and clips. Its sections are Home (a banner and rows of suggestions) and the three
@@ -77,7 +78,9 @@ export function StreamingPage({ library }: { library: Library | null }) {
     if (library) void refreshOnline();
   }, [library]);
   const shelves = useMemo(() => shelve(library ?? EMPTY_LIBRARY, history), [library, history]);
-  const found = useMemo(() => searchStreaming(shelves, query), [shelves, query]);
+  // Titles are found by their people too: by a director, or someone of the cast.
+  const people = usePeople(query);
+  const found = useMemo(() => withPeople(searchStreaming(shelves, query), shelves, people), [shelves, query, people]);
 
   const orders = section === 'series' ? SERIES_SORTS : VIDEO_SORTS;
   const sort = section !== 'home' && orders.includes(sorts[section]) ? sorts[section] : 'az';
@@ -86,15 +89,23 @@ export function StreamingPage({ library }: { library: Library | null }) {
   const series = useMemo(() => sortSeries(keep(found.series, watch, (s) => seriesState(s, history)), sort, history), [found, watch, sort, history]);
 
   const suggestions = useMemo<ComboboxOption[]>(
-    () =>
-      suggestStreaming(shelves, query).map((s) => ({
+    () => [
+      ...suggestStreaming(shelves, query).map((s) => ({
         id: `${s.kind}:${s.id}`,
         label: s.label || strings.videos.unknownSeries,
         detail: s.detail || undefined,
         group: strings.streaming.kinds[s.kind],
         icon: s.kind === 'series' ? <IconMonitor size={16} /> : <IconFileVideo size={16} />,
       })),
-    [shelves, query],
+      ...people.slice(0, 4).map((p) => ({
+        id: `person:${p.id}`,
+        label: p.name,
+        detail: strings.videos.titles(p.films.length + p.series.length),
+        group: strings.streaming.people,
+        icon: <IconUser size={16} />,
+      })),
+    ],
+    [shelves, query, people],
   );
 
   // Closing a title's page puts the focus back on the tile that opened it, so a keyboard user keeps their place.
@@ -117,13 +128,18 @@ export function StreamingPage({ library }: { library: Library | null }) {
     const at = option.id.indexOf(':');
     setQuery('');
     const id = option.id.slice(at + 1);
+    const someone = option.id.startsWith('person:') ? people.find((p) => String(p.id) === id) : undefined;
+    if (someone) {
+      setPerson({ person: someone });
+      return;
+    }
     setOpened(option.id.slice(0, at) === 'series' ? { kind: 'series', id: keyOf(id) } : { kind: 'video', id });
   };
 
   if (!library) return <EmptyState>{strings.library.reading}</EmptyState>;
 
   const close = () => setOpened(null);
-  const openPerson = (p: Credit) => opened && setPerson({ person: p, from: opened });
+  const openPerson = (p: PersonRef) => setPerson({ person: { id: p.id, name: p.name, face: p.face } });
   if (person) {
     const go = (to: Opened) => {
       setPerson(null);
@@ -190,15 +206,22 @@ export function StreamingPage({ library }: { library: Library | null }) {
       { key: 'series', count: series.length, grid: seriesGrid },
       { key: 'clip', count: clips.length, grid: clipsGrid },
     ] as const;
+    const faces = people.length > 0 && (
+      <MediaRow key="people" title={strings.streaming.people}>
+        {people.map((p) => (
+          <CastCard key={p.id} person={{ ...p, role: strings.videos.titles(p.films.length + p.series.length) }} onOpen={openPerson} />
+        ))}
+      </MediaRow>
+    );
     content = parts.some((p) => p.count > 0)
-      ? parts
+      ? [faces, ...parts
           .filter((p) => p.count > 0)
           .map((p) => (
             <section key={p.key} className="mp-section" aria-label={strings.streaming.kinds[p.key]}>
               <h2 className="mp-heading-sm">{strings.streaming.kinds[p.key]}</h2>
               {p.grid}
             </section>
-          ))
+          ))]
       : nothing;
   } else {
     const [all, count, grid] =

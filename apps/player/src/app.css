@@ -373,29 +373,23 @@ body {
   color: var(--ps-warning);
 }
 
-/* Who made a title and who plays in it, under its actions. */
+/* Who made a title, beside its text: each by name, to open. */
 .mp-credits {
   display: flex;
   flex-direction: column;
-  gap: var(--ps-space-8);
-  margin-top: var(--ps-space-10);
+  gap: var(--ps-space-14);
 }
 
 .mp-credits dl {
   display: flex;
-  flex-direction: column;
-  gap: var(--ps-space-4);
+  flex-wrap: wrap;
+  gap: var(--ps-space-14) var(--ps-space-32);
   margin: 0;
 }
 
-.mp-credits dl > div {
-  display: grid;
-  grid-template-columns: calc(var(--ps-space-48) * 2) 1fr;
-  gap: var(--ps-space-10);
-}
-
 .mp-credits dt {
-  color: var(--ps-text-3);
+  color: var(--ps-text-2);
+  font-size: var(--ps-font-size-xs);
 }
 
 .mp-credits dd {
@@ -403,16 +397,29 @@ body {
   color: var(--ps-text-1);
 }
 
+/* A name that opens a person lines up with its label, not with its own padding. */
+.mp-credits dd.is-link {
+  margin-inline-start: calc(var(--ps-space-6) * -1);
+}
+
 .mp-tagline {
   margin: 0;
   font-style: italic;
 }
 
-/* Someone's page: their face beside their name. */
+/* Someone's page: their face beside their name and a few words. */
 .mp-person {
   display: flex;
-  align-items: center;
-  gap: var(--ps-space-24);
+  align-items: flex-start;
+  gap: var(--ps-space-32);
+}
+
+.mp-person-about {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--ps-space-10);
+  max-width: calc(var(--ps-space-48) * 16);
 }
 
 .mp-person h2,
@@ -420,13 +427,30 @@ body {
   margin: 0;
 }
 
-.mp-person p {
+.mp-person h2 {
+  font-size: var(--ps-font-size-3xl);
+}
+
+.mp-person-facts {
   color: var(--ps-text-2);
+}
+
+.mp-person-bio {
+  color: var(--ps-text-2);
+  line-height: var(--ps-leading-normal);
+  white-space: pre-line;
+}
+
+.mp-person-bio.is-short {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
 }
 
 .mp-person-face {
   flex: none;
-  width: calc(var(--ps-space-48) * 3);
+  width: calc(var(--ps-space-48) * 4);
   aspect-ratio: 1;
   overflow: hidden;
   border-radius: var(--ps-radius-round);
@@ -439,6 +463,12 @@ body {
   height: 100%;
   object-fit: cover;
   object-position: center 20%;
+}
+
+/* A title that is not in the library: shown, not opened. */
+.mp-known-away {
+  cursor: default;
+  opacity: 0.6;
 }
 
 /* An unsure match, said on its own page. */

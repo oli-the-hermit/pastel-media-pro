@@ -30,7 +30,9 @@ export const strings = {
       series: { label: 'Series', empty: 'Your series will live here, season by season.' },
       clips: { label: 'Clips', empty: 'Music videos, recordings and other short videos will live here.' },
     },
-    search: 'Search films, series, clips',
+    /** The people a search finds. */
+    people: 'People',
+    search: 'Search films, series, clips, people',
     /** The headings in the search's suggestions, and over what a search finds on Home. */
     kinds: { film: 'Films', series: 'Series', clip: 'Clips' },
     watchLabel: 'Show',
@@ -332,6 +334,25 @@ export const strings = {
     removed: 'Saved. This title will not be looked up again.',
     failed: (reason: string) => `This could not be done: ${reason}`,
   },
+  /** Someone's page. */
+  person: {
+    known: 'Known for',
+    here: 'In your library',
+    more: 'Read more',
+    less: 'Show less',
+    born: (date: string, age: number | null) => (age == null ? `Born ${date}` : `Born ${date} (${age})`),
+    died: (date: string, age: number | null) => (age == null ? `Died ${date}` : `Died ${date}, aged ${age}`),
+    departments: {
+      Acting: 'Actor',
+      Directing: 'Director',
+      Writing: 'Writer',
+      Production: 'Producer',
+      Sound: 'Music and sound',
+      Camera: 'Cinematography',
+      Editing: 'Editor',
+      Art: 'Art',
+    } as Record<string, string>,
+  },
   /** "Needs a look": titles with no match, and matches that are less than sure. */
   look: {
     title: 'Needs a look',
@@ -448,11 +469,13 @@ export const strings = {
     director: 'Director',
     creator: 'Created by',
     writer: 'Writing',
+    composer: 'Music',
     cast: 'Cast',
     studio: 'Studio',
     /** Someone's page: back to the title it was opened from, and how many of the library's titles they are in. */
     backTitle: 'Back',
-    inLibrary: (n: number) => (n === 1 ? '1 title in your library' : `${n.toLocaleString()} titles in your library`),
+    inLibrary: (n: number) => (n === 0 ? 'Nothing else in your library' : n === 1 ? '1 title in your library' : `${n.toLocaleString()} titles in your library`),
+    titles: (n: number) => (n === 1 ? '1 title' : `${n.toLocaleString()} titles`),
     /** A row of the library's titles that are like the one shown. */
     similar: 'More like this',
     episodes: (n: number) => (n === 1 ? '1 episode' : `${n} episodes`),

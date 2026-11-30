@@ -24,6 +24,7 @@ mod look;
 mod numbering;
 mod open;
 pub mod parse;
+mod people;
 pub mod probe;
 pub mod relink;
 mod score;
@@ -122,7 +123,9 @@ pub fn run() {
             look::look_list,
             look::look_ok,
             look::title_get,
-            look::person_get,
+            people::person_get,
+            people::person_about,
+            people::people_find,
             look::title_refresh,
             online_work::online_status,
             online_work::online_set_key,

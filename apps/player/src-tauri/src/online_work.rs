@@ -136,6 +136,7 @@ pub fn after_library(app: &AppHandle, lib: &Library) {
             return;
         }
         lookup::ask_lost_again(&conn);
+        crate::people::fill(&conn);
         pending(&conn, lib)
     };
     if jobs.is_empty() || online::key("tmdb").is_none() {

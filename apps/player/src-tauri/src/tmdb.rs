@@ -462,6 +462,11 @@ impl<'a> Tmdb<'a> {
         Ok(out)
     }
 
+    /// Someone, with everything they did.
+    pub fn person(&self, id: u64, language: &str) -> Result<Value, Failure> {
+        self.get(&format!("/person/{id}"), &[("language", language), ("append_to_response", "combined_credits")])
+    }
+
     /// A picture's bytes, at one of TMDB's sizes (`POSTER`, `BACKDROP`, `STILL`).
     pub fn picture(&self, path: &str, size: &str) -> Result<Vec<u8>, Failure> {
         self.http.bytes(&format!("{}/{size}{path}", self.images))

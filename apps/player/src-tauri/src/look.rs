@@ -5,10 +5,9 @@ use crate::art::{self, Want};
 use crate::db::Db;
 use crate::lookup;
 use crate::tmdb::Kind;
-use crate::{library, online_work};
+use crate::{library, online_work, people};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
-use std::collections::HashMap;
 use tauri::{AppHandle, Manager};
 
 /// A title that wants a person's look.
@@ -163,21 +162,6 @@ pub struct TitleInfo {
     pub reasons: Vec<String>,
 }
 
-/// The library's films (or series) by their TMDB number.
-fn owned(conn: &Connection, kind: &str) -> HashMap<u64, Vec<String>> {
-    let rows: Vec<(String, String)> = conn
-        .prepare("SELECT key, external_id FROM lookups WHERE kind = ?1 AND state IN ('matched', 'chosen') AND external_id IS NOT NULL")
-        .and_then(|mut st| st.query_map([kind], |r| Ok((r.get(0)?, r.get(1)?))).map(|m| m.flatten().collect()))
-        .unwrap_or_default();
-    let mut out: HashMap<u64, Vec<String>> = HashMap::new();
-    for (key, external) in rows {
-        if let Some(n) = external.strip_prefix("tmdb:").and_then(|n| n.parse().ok()) {
-            out.entry(n).or_default().push(if kind == "movie" { format!("v{key}") } else { key });
-        }
-    }
-    out
-}
-
 /// What is known of a title, and the pictures of it that are still to be fetched.
 pub fn info(conn: &Connection, kind: &str, key: &str) -> rusqlite::Result<Option<(TitleInfo, Vec<Want>)>> {
     let row: Option<(Option<String>, bool, Option<String>)> = conn
@@ -186,7 +170,7 @@ pub fn info(conn: &Connection, kind: &str, key: &str) -> rusqlite::Result<Option
     let Some((external, look, why)) = row else { return Ok(None) };
     let which = if kind == "movie" { Kind::Movie } else { Kind::Show };
     let Some(t) = external.as_deref().and_then(|e| e.strip_prefix("tmdb:")?.parse().ok()).and_then(|n| lookup::doc(conn, which, n)) else { return Ok(None) };
-    let here = owned(conn, kind);
+    let here = people::owned(conn, kind);
     let word = art::kind_word(which);
     let mut wants = vec![];
     let mut picture = |kind: &'static str, id: u64, role: &'static str, path: Option<&str>| {
@@ -255,39 +239,6 @@ pub async fn title_get(app: AppHandle, kind: String, key: String) -> Result<Opti
     }))
 }
 
-/// Someone of a cast or crew, and the library's titles they are in: ids of videos for films, series' keys for series.
-#[derive(Serialize, Debug, Default, Clone, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct PersonInfo {
-    pub name: String,
-    pub face: Option<String>,
-    pub films: Vec<String>,
-    pub series: Vec<String>,
-}
-
-pub fn person(conn: &Connection, id: u64) -> rusqlite::Result<Option<PersonInfo>> {
-    let rows: Vec<(String, i64, String)> = conn
-        .prepare(
-            "SELECT d.kind, d.id, MAX(json_extract(p.value, '$.name')) FROM tmdb_docs d,
-               (SELECT value FROM json_each(json_array('$.cast', '$.crew'))) part, json_each(d.json, part.value) p
-             WHERE d.sub = '' AND json_extract(p.value, '$.id') = ?1 GROUP BY d.kind, d.id",
-        )?
-        .query_map([id as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-        .collect::<rusqlite::Result<_>>()?;
-    let Some(name) = rows.first().map(|r| r.2.clone()) else { return Ok(None) };
-    let (films, series) = (owned(conn, "movie"), owned(conn, "show"));
-    let of = |kind: &str, here: &HashMap<u64, Vec<String>>| rows.iter().filter(|r| r.0 == kind).filter_map(|r| here.get(&(r.1 as u64))).flatten().cloned().collect();
-    Ok(Some(PersonInfo { name, face: art::kept(conn, "person", id, "face"), films: of("movie", &films), series: of("tv", &series) }))
-}
-
-#[tauri::command]
-pub async fn person_get(app: AppHandle, id: u64) -> Result<Option<PersonInfo>, String> {
-    library::ensure_ready(&app)?;
-    let db = app.state::<Db>();
-    let conn = db.conn()?;
-    person(&conn, id).map_err(|e| e.to_string())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -331,9 +282,6 @@ mod tests {
         assert_eq!((of.in_collection.clone(), of.similar.clone()), (vec!["v3".to_string()], vec!["v3".to_string(), "v4".to_string()]), "only what is here");
         assert_eq!(of.cast, [Credit { id: 1, name: "Someone".into(), role: Some("Hero".into()), face: None }]);
         assert_eq!((of.look, of.reasons.len()), (true, 2));
-        let someone = person(&conn, 1).unwrap().unwrap();
-        assert_eq!((someone.name.as_str(), someone.films.len(), someone.series.len()), ("Someone", 3, 0), "every film of theirs that is here, each once");
-        assert_eq!(person(&conn, 99).unwrap(), None);
         assert_eq!(info(&conn, "movie", "2").unwrap(), None);
         // Its logo, its large backdrop and the faces of its cast are asked for once, and shown when they are here
         conn.execute(

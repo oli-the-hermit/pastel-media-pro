@@ -14,7 +14,7 @@ import { usePoster, usePosters, wantFrames, type LibSeries, type LibVersion, typ
 import { MarkDialog, SeriesDialog } from './MarkDialog';
 import { MatchDialog, type MatchTarget } from './MatchDialog';
 import { useMissing } from './missing';
-import { lookOk, personInfo, useOnline, useTitleInfo, type Credit, type PersonInfo, type TitleInfo } from './online';
+import { lookOk, useOnline, useTitleInfo, type Credit, type TitleInfo } from './online';
 import { usePlayback } from './playback';
 import { useRemembered } from './remember';
 import { asVersion, isClip, leftOf, nextEpisode, seriesProgress, seriesState, videoName, videoState } from './streaming';
@@ -28,7 +28,7 @@ type TileRest = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'title'>;
  * name and its facts, the synopsis, Play), then what it holds. The pictures and words come from the art and `.nfo`
  * beside the files; a title with no backdrop of its own gets a frame of its video.
  */
-function TitlePage({ kind, title, facts, icon, poster, backdrop, overview, rating, match, info, onDetails, edit, play, also, note, onBack, backLabel, children }: {
+function TitlePage({ kind, title, facts, icon, poster, backdrop, overview, rating, match, info, onPerson, onDetails, edit, play, also, note, onBack, backLabel, children }: {
   kind: string;
   title: string;
   facts: string[];
@@ -43,6 +43,8 @@ function TitlePage({ kind, title, facts, icon, poster, backdrop, overview, ratin
   match?: MatchTarget & { matched: boolean };
   /** What is known of the title beyond its tile. */
   info?: TitleInfo | null;
+  /** Opens someone's page. */
+  onPerson?: (person: Credit) => void;
   /** Opens the file's name and what is in it. */
   onDetails?: () => void;
   /** What the gear does: says what the file is, or writes about a series. */
@@ -107,6 +109,7 @@ function TitlePage({ kind, title, facts, icon, poster, backdrop, overview, ratin
         backdrop={behind}
         // With a backdrop and no poster, the picture is the backdrop: no empty poster beside the name.
         icon={behind ? undefined : icon}
+        aside={info && (info.tagline || info.crew.length > 0 || info.studios.length > 0) ? <Credits info={info} onPerson={onPerson} /> : undefined}
         tools={tools}
         toolsLabel={strings.videos.tools}
         actions={
@@ -121,7 +124,6 @@ function TitlePage({ kind, title, facts, icon, poster, backdrop, overview, ratin
         }
       >
         {note ? <p className="mp-title-note">{note}</p> : undefined}
-        {info ? <Credits info={info} /> : undefined}
       </TitleHeader>
       {match && info?.look && finds ? (
         <LookNote
@@ -137,33 +139,50 @@ function TitlePage({ kind, title, facts, icon, poster, backdrop, overview, ratin
   );
 }
 
-/** Who made it and who plays in it, by name; its tagline over them. */
-function Credits({ info }: { info: TitleInfo }) {
-  const crew = (jobs: string[]) => [...new Set(info.crew.filter((p) => p.role && jobs.includes(p.role)).map((p) => p.name))].slice(0, 3).join(', ');
-  const lines: [string, string][] = [
+/** Who made it, by name, each to open; its tagline over them. */
+function Credits({ info, onPerson }: { info: TitleInfo; onPerson?: (person: Credit) => void }) {
+  const crew = (jobs: string[]) => info.crew.filter((p, i, all) => !!p.role && jobs.includes(p.role) && all.findIndex((x) => x.id === p.id && !!x.role && jobs.includes(x.role)) === i).slice(0, 3);
+  const lines: [string, Credit[]][] = [
     [strings.videos.director, crew(['Director'])],
     [strings.videos.creator, crew(['Creator'])],
     [strings.videos.writer, crew(['Screenplay', 'Writer', 'Novel'])],
-    [strings.videos.studio, info.studios.slice(0, 2).join(', ')],
+    [strings.videos.composer, crew(['Original Music Composer']).slice(0, 1)],
   ];
+  const studio = info.studios.slice(0, 2).join(', ');
   return (
     <div className="mp-credits">
       {info.tagline ? <p className="mp-tagline">{info.tagline}</p> : undefined}
       <dl>
         {lines
-          .filter(([, value]) => value)
-          .map(([name, value]) => (
+          .filter(([, people]) => people.length > 0)
+          .map(([name, people]) => (
             <div key={name}>
               <dt>{name}</dt>
-              <dd>{value}</dd>
+              {people.map((p) => (
+                <dd key={p.id} className={onPerson ? 'is-link' : undefined}>
+                  {onPerson ? (
+                    <TextButton size="xs" surface={0} onClick={() => onPerson(p)}>
+                      {p.name}
+                    </TextButton>
+                  ) : (
+                    p.name
+                  )}
+                </dd>
+              ))}
             </div>
           ))}
+        {studio ? (
+          <div>
+            <dt>{strings.videos.studio}</dt>
+            <dd>{studio}</dd>
+          </div>
+        ) : undefined}
       </dl>
     </div>
   );
 }
 
-function CastCard({ person, onOpen, ...rest }: { person: Credit; onOpen: (person: Credit) => void }) {
+export function CastCard({ person, onOpen, ...rest }: { person: Credit; onOpen: (person: Credit) => void }) {
   const face = usePoster(person.face, 'full');
   return <PersonCard name={person.name} part={person.role ?? undefined} image={face} onClick={() => onOpen(person)} {...rest} />;
 }
@@ -177,59 +196,6 @@ function Cast({ info, onOpen }: { info: TitleInfo; onOpen?: (person: Credit) => 
         <CastCard key={`${p.id}-${p.role ?? ''}`} person={p} onOpen={onOpen} />
       ))}
     </MediaRow>
-  );
-}
-
-/** Someone's page: the titles of the library they are in. */
-export function PersonPage({ person, films, series, history, onOpenFilm, onOpenSeries, onBack, backLabel }: {
-  person: Credit;
-  films: LibVideo[];
-  series: LibSeries[];
-  history: History;
-  onOpenFilm: (video: LibVideo) => void;
-  onOpenSeries: (series: LibSeries) => void;
-  onBack: () => void;
-  backLabel: string;
-}) {
-  const [info, setInfo] = useState<PersonInfo | null>(null);
-  useEffect(() => {
-    let alive = true;
-    void personInfo(person.id).then((i) => alive && setInfo(i), () => {});
-    return () => {
-      alive = false;
-    };
-  }, [person.id]);
-  const face = usePoster(info?.face ?? person.face, 'full');
-  const ids = info?.films ?? [];
-  const in_ = films.filter((f) => ids.includes(f.id) || !!f.versions?.some((v) => ids.includes(v.id)));
-  const shows = series.filter((s) => s.key && info?.series.includes(s.key));
-  return (
-    <div className="mp-page">
-      <div>
-        <TextButton onClick={onBack} autoFocus>
-          {backLabel}
-        </TextButton>
-      </div>
-      <div className="mp-person">
-        <span className="mp-person-face">{face ? <img src={face} alt="" /> : undefined}</span>
-        <div>
-          <h2>{person.name}</h2>
-          <p>{strings.videos.inLibrary(in_.length + shows.length)}</p>
-        </div>
-      </div>
-      {in_.length > 0 ? (
-        <section className="mp-section" aria-label={strings.streaming.kinds.film}>
-          <h3 className="mp-heading-sm">{strings.streaming.kinds.film}</h3>
-          <VideoGrid videos={in_} history={history} label={strings.streaming.kinds.film} onOpen={onOpenFilm} />
-        </section>
-      ) : undefined}
-      {shows.length > 0 ? (
-        <section className="mp-section" aria-label={strings.streaming.kinds.series}>
-          <h3 className="mp-heading-sm">{strings.streaming.kinds.series}</h3>
-          <SeriesGrid series={shows} history={history} label={strings.streaming.kinds.series} onOpen={onOpenSeries} />
-        </section>
-      ) : undefined}
-    </div>
   );
 }
 
@@ -431,6 +397,7 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, backLab
       }
       note={video.missing ? strings.missing.short : undefined}
       info={info}
+      onPerson={onPerson}
       onDetails={() => setDetails(true)}
       edit={{ label: strings.mark.title, onClick: () => setMarking(true) }}
       onBack={onBack}
@@ -548,6 +515,7 @@ export function SeriesTitle({ series, backLabel, onBack, onPerson }: { series: L
           : null
       }
       info={info}
+      onPerson={onPerson}
       edit={series.key ? { label: strings.mark.editSeries, onClick: () => setEditing(true) } : undefined}
       onBack={onBack}
       backLabel={backLabel}
