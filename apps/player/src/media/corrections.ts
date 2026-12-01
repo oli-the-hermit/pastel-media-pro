@@ -57,6 +57,12 @@ export const markVideos = (files: MarkedFile[], what: Mark) => invoke<string | n
 export const unmarkVideo = (path: string) => invoke<void>('video_unmark', { path });
 /** The file is not a copy of the film it is shown with. */
 export const standAlone = (path: string) => invoke<void>('video_stand_alone', { path });
+/** Files that are not versions of the title they are in get one of their own: together, or each alone. */
+export const splitFiles = (paths: string[], together: boolean, name: string) => invoke<void>('files_split', { paths, together, name: name.trim() || null, year: null });
+/** Another title's files are versions of this one. */
+export const joinFiles = (host: string[], paths: string[]) => invoke<void>('files_join', { host, paths });
+/** What a version is called; nothing for what its file says. */
+export const labelVersion = (path: string, text: string) => invoke<void>('version_label', { path, text: text.trim() || null });
 /** What the person writes about a series; what they leave empty is as it was found. */
 export const describeSeries = (key: string, title: string, year: number | null, overview: string) =>
   invoke<void>('series_describe', { key, title: title.trim() || null, year, overview: overview.trim() || null });

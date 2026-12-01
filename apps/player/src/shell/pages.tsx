@@ -1,5 +1,5 @@
 import React from 'react';
-import { IconCaptions, IconMonitor, IconMusic, IconPlay, IconQueue } from '@pastel-studio/react';
+import { IconBookmark, IconCaptions, IconMonitor, IconMusic, IconPlay } from '@pastel-studio/react';
 import { lastPage, type Settings } from '../settings';
 import { strings } from '../strings';
 
@@ -15,7 +15,7 @@ export const PAGES: Page[] = [
   { key: 'player', icon: <IconPlay size={21} /> },
   { key: 'music', icon: <IconMusic size={21} /> },
   { key: 'streaming', icon: <IconMonitor size={21} /> },
-  { key: 'playlists', icon: <IconQueue size={21} /> },
+  { key: 'playlists', icon: <IconBookmark size={21} /> },
   { key: 'subtitles', icon: <IconCaptions size={21} /> },
 ];
 

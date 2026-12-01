@@ -66,7 +66,7 @@ describe('A film left part-way', () => {
     render(<App />);
     await user.click(within(screen.getByRole('navigation', { name: strings.nav.label })).getByRole('button', { name: strings.pages.streaming.label }));
     await user.click(screen.getByRole('radio', { name: strings.streaming.views.movies.label }));
-    await user.click(screen.getByText('Heat'));
+    await user.click(within(document.querySelector('section.is-active') as HTMLElement).getByText('Heat'));
     return user;
   }
 

@@ -437,25 +437,26 @@ body {
 }
 
 .mp-credits dl {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--ps-space-14) var(--ps-space-32);
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(calc(var(--ps-space-32) * 4), 1fr));
+  gap: var(--ps-space-14) var(--ps-space-24);
   margin: 0;
 }
 
 .mp-credits dt {
   color: var(--ps-text-2);
-  font-size: var(--ps-font-size-xs);
+  font-size: var(--ps-font-size-sm);
 }
 
 .mp-credits dd {
   margin: 0;
+  font-size: var(--ps-font-size-md);
   color: var(--ps-text-1);
 }
 
 /* A name that opens a person lines up with its label, not with its own padding. */
 .mp-credits dd.is-link {
-  margin-inline-start: calc(var(--ps-space-6) * -1);
+  margin-inline-start: calc(var(--ps-space-10) * -1);
 }
 
 .mp-tagline {
@@ -475,7 +476,7 @@ body {
   flex-direction: column;
   align-items: flex-start;
   gap: var(--ps-space-10);
-  max-width: calc(var(--ps-space-48) * 16);
+  max-width: clamp(calc(var(--ps-space-48) * 16), 46vw, calc(var(--ps-space-48) * 26));
 }
 
 .mp-person h2,
@@ -506,7 +507,7 @@ body {
 
 .mp-person-face {
   flex: none;
-  width: calc(var(--ps-space-48) * 4);
+  width: clamp(calc(var(--ps-space-48) * 4), 12vw, calc(var(--ps-space-48) * 7));
   aspect-ratio: 1;
   overflow: hidden;
   border-radius: var(--ps-radius-round);
@@ -600,6 +601,117 @@ body {
 
 .mp-look-actions {
   flex: none;
+}
+
+.mp-version {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ps-space-8);
+  min-width: 0;
+}
+
+/* A title's files: what each is called, and which to move out. */
+.mp-files {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-4);
+}
+
+.mp-file {
+  display: flex;
+  align-items: center;
+  gap: var(--ps-space-12);
+  padding: var(--ps-space-10) var(--ps-space-12);
+  border-radius: var(--ps-radius-md);
+  background: var(--ps-surface-2);
+}
+
+.mp-file-badge {
+  flex: none;
+  width: calc(var(--ps-space-40) + var(--ps-space-4));
+}
+
+.mp-file-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--ps-space-4);
+  min-width: 0;
+}
+
+.mp-file-name {
+  color: var(--ps-text-2);
+  font-size: var(--ps-font-size-sm);
+  overflow-wrap: anywhere;
+}
+
+.mp-file-facts {
+  color: var(--ps-text-2);
+  font-size: var(--ps-font-size-xs);
+}
+
+.mp-files-move {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-14);
+}
+
+.mp-files-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--ps-space-8);
+}
+
+/* The Library: a list's head, and what was started. */
+.mp-list-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--ps-space-16);
+}
+
+.mp-list-head h2,
+.mp-list-head p {
+  margin: 0;
+}
+
+.mp-list-head h2 {
+  font-size: var(--ps-font-size-3xl);
+}
+
+.mp-list-head p {
+  color: var(--ps-text-2);
+}
+
+.mp-list-tools {
+  display: flex;
+  flex: none;
+  gap: var(--ps-space-4);
+}
+
+.mp-continue-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, calc(var(--ps-space-32) * 8));
+  gap: var(--ps-space-24) var(--ps-space-16);
+}
+
+.mp-continue {
+  position: relative;
+  display: grid;
+}
+
+.mp-continue-menu {
+  position: absolute;
+  top: var(--ps-space-8);
+  right: var(--ps-space-8);
+  border-radius: var(--ps-radius-pill);
+  background: var(--ps-media-overlay);
+}
+
+.mp-more {
+  display: flex;
+  justify-content: center;
 }
 
 /* Which of a film's files plays, beside Play. */

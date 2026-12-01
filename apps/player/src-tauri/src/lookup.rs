@@ -590,6 +590,23 @@ pub fn now_a_film(conn: &Connection, file_id: i64) {
     }
 }
 
+/// A file that is not the title it was taken for: TMDB's words and pictures go from it. It is asked again by its name,
+/// or never again.
+pub fn let_go(conn: &Connection, file_id: i64, ask: bool) {
+    unmatch_movie(conn, file_id);
+    if ask {
+        let _ = conn.execute("DELETE FROM lookups WHERE kind = 'movie' AND key = ?1", [file_id.to_string()]);
+    } else {
+        let _ = choose(conn, "movie", &file_id.to_string(), None);
+    }
+}
+
+/// A file that is the title with this number (`tmdb:7`): it is asked for by it.
+pub fn same_as(conn: &Connection, file_id: i64, external: &str) -> rusqlite::Result<()> {
+    choose(conn, "movie", &file_id.to_string(), Some(external))?;
+    conn.execute("UPDATE lookups SET tried_at = 0 WHERE kind = 'movie' AND key = ?1", [file_id.to_string()]).map(|_| ())
+}
+
 /// What a person picked a title for: a film's file, or a series with its episodes.
 pub enum Target<'a> {
     Movie(i64),

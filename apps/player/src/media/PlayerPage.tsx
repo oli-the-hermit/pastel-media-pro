@@ -5,6 +5,7 @@ import { strings } from '../strings';
 import { toTrack, useCover, useCovers, useOpenedCover, type Library } from './library';
 import { useMissing } from './missing';
 import { usePlayback, type PlayFailure } from './playback';
+import { useLikes } from './MusicPage';
 import { useRemembered } from './remember';
 import { lastCover, saveLastCover } from './session';
 import { VideoView } from './VideoView';
@@ -75,6 +76,8 @@ export function PlayerPage({ library, onOpenFiles, onLeaveVideo }: PlayerPagePro
   const track = useNowPlayingTrack(library);
   const [queueOpen, setQueueOpen] = useRemembered<boolean>('pastelmedia_queue_open', true, (v) => typeof v === 'boolean');
   const { queue, index } = playback;
+  const { liked, like } = useLikes();
+  const { current } = playback;
   // The whole queue: the design system's PlayQueue draws only the rows near the screen once there are many.
   const next = useMemo(() => queue.slice(index + 1), [queue, index]);
   const before = useMemo(() => queue.slice(0, Math.max(0, index)).reverse(), [queue, index]);
@@ -103,6 +106,9 @@ export function PlayerPage({ library, onOpenFiles, onLeaveVideo }: PlayerPagePro
           onNext={playback.next}
           hasPrevious={playback.index > 0}
           hasNext={playback.index < playback.queue.length - 1}
+          // Only a song of the library can be kept in it.
+          liked={!!current && liked.has(current.id)}
+          onLikedChange={current?.addedAt ? (on) => like(current.id, on) : undefined}
           queueOpen={queueOpen}
           onQueueToggle={() => setQueueOpen(!queueOpen)}
         />

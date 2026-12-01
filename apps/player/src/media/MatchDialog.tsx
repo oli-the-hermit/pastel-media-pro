@@ -8,6 +8,8 @@ import { posterOf, searchTitles, setMatch, type Candidate, type Found, type Titl
 export interface MatchTarget {
   kind: TitleKind;
   key: string;
+  /** A film's files, when there are several: they are one title. */
+  keys?: string[];
   /** What the library calls it now: the first thing searched for. */
   name: string;
   year?: number | null;
@@ -94,7 +96,10 @@ export function MatchDialog({ target, onClose }: { target: MatchTarget | null; o
   const choose = (id: number | null) => {
     if (!target) return;
     setBusy(true);
-    void setMatch(target.kind, target.key, id)
+    const all = async () => {
+      for (const key of target.keys ?? [target.key]) await setMatch(target.kind, key, id);
+    };
+    void all()
       .then(() => {
         notify(id == null ? strings.match.removed : strings.match.saved, 'success');
         onClose();

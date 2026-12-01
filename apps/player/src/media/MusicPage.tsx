@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes } from 'react';
 import {
   AlbumPage, Button, Combobox, EmptyState, FilterChips, IconMusic, IconPlay, IconShuffle, IconUser, TextButton, TitleGrid, TitleTile, TrackList,
   type ComboboxOption,
 } from '@pastel-studio/react';
+import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
 import { useHistory } from './history';
 import { AddButtons } from './LibraryFolders';
@@ -17,6 +18,7 @@ import { usePlayback } from './playback';
 import { useAddToPlaylist } from './PlaylistActions';
 import { useQueueActions } from './QueueActions';
 import { useRemembered } from './remember';
+import { albumKey, isSaved, savedOf, setSaved, useSaved } from './saved';
 import { SortMenu } from './SortMenu';
 
 const VIEW_OPTIONS = MUSIC_VIEWS.map((value) => ({ value, label: strings.music.views[value] }));
@@ -28,7 +30,7 @@ type Opened = { kind: 'album' | 'artist'; id: string };
 const albumName = (a: AlbumEntry) => a.title || strings.music.noAlbum;
 const artistName = (name: string) => name || strings.music.unknownArtist;
 
-function AlbumTile({ album, current, onOpen }: { album: AlbumEntry; current: boolean; onOpen: () => void }) {
+export function AlbumTile({ album, current, onOpen, ...rest }: { album: AlbumEntry; current: boolean; onOpen: () => void } & Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'title'>) {
   const cover = useCover(album.coverId);
   return (
     <TitleTile
@@ -40,11 +42,20 @@ function AlbumTile({ album, current, onOpen }: { album: AlbumEntry; current: boo
       unavailable={album.tracks.every((t) => t.missing) ? strings.missing.short : undefined}
       data-tile-id={album.id}
       onClick={onOpen}
+      {...rest}
     />
   );
 }
 
-function AlbumsGrid({ albums, onOpen }: { albums: AlbumEntry[]; onOpen: (id: string) => void }) {
+/** The songs a person likes, by id, and the heart that changes it. */
+export function useLikes(): { liked: ReadonlySet<string>; like: (id: string, on: boolean) => void } {
+  const saved = useSaved();
+  const notify = useNotify();
+  const liked = useMemo(() => new Set(savedOf(saved, 'song').map((s) => s.key)), [saved]);
+  return { liked, like: (id, on) => void setSaved('song', id, on).catch((e) => notify(strings.playlists.failed(String(e)), 'error')) };
+}
+
+export function AlbumsGrid({ albums, onOpen }: { albums: AlbumEntry[]; onOpen: (id: string) => void }) {
   const playing = usePlayback().current?.id;
   return (
     <TitleGrid aria-label={strings.music.albums}>
@@ -59,11 +70,12 @@ function AlbumsGrid({ albums, onOpen }: { albums: AlbumEntry[]; onOpen: (id: str
  * Songs as a list: their number in it, title and artist, album, when they were added, length. The whole list is
  * handed over: the design system's TrackList draws only the rows near the screen once there are many.
  */
-function SongsList({ songs, label }: { songs: LibTrack[]; label: string }) {
+export function SongsList({ songs, label }: { songs: LibTrack[]; label: string }) {
   const playback = usePlayback();
   const addTo = useAddToPlaylist();
   const queueThem = useQueueActions();
   const missing = useMissing();
+  const { liked, like } = useLikes();
   const byId = useMemo(() => new Map(songs.map((t) => [t.id, t])), [songs]);
   const tracks = useMemo(
     () =>
@@ -80,6 +92,8 @@ function SongsList({ songs, label }: { songs: LibTrack[]; label: string }) {
         tracks={tracks}
         ariaLabel={label}
         columns={{ album: true, added: songs.some((t) => t.addedAt) }}
+        likedIds={liked}
+        onLikedChange={(t, on) => like(t.id, on)}
         currentId={playback.current?.id}
         playing={playback.engine.playing}
         onPlay={(t) => {
@@ -101,13 +115,17 @@ function SongsList({ songs, label }: { songs: LibTrack[]; label: string }) {
   );
 }
 
-function OpenAlbum({ album, backLabel, onBack }: { album: AlbumEntry; backLabel: string; onBack: () => void }) {
+export function OpenAlbum({ album, backLabel, onBack }: { album: AlbumEntry; backLabel: string; onBack: () => void }) {
   const cover = useCover(album.coverId);
   const playback = usePlayback();
   const addTo = useAddToPlaylist();
   const queueThem = useQueueActions();
   const missing = useMissing();
   const tracks = album.tracks;
+  const { liked, like } = useLikes();
+  const saved = useSaved();
+  const notify = useNotify();
+  const key = albumKey(album);
   const view = useMemo(
     () => toAlbum({ ...asLibAlbum(album), artist: album.various ? strings.music.variousArtists : album.artist }, tracks, cover),
     [album, tracks, cover],
@@ -137,6 +155,10 @@ function OpenAlbum({ album, backLabel, onBack }: { album: AlbumEntry; backLabel:
           if (song) missing.find({ path: song.path, name: song.title });
         }}
         actions={[...queueThem(tracks), ...addTo(tracks.map((t) => t.path))]}
+        saved={isSaved(saved, 'album', key)}
+        onSavedChange={(on) => void setSaved('album', key, on).catch((e) => notify(strings.playlists.failed(String(e)), 'error'))}
+        likedIds={liked}
+        onTrackLikedChange={(t, on) => like(t.id, on)}
         rowActions={(t) => {
           const song = tracks.find((x) => x.id === t.id);
           if (song?.missing) return missing.menu({ path: song.path, name: song.title });

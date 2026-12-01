@@ -6,13 +6,14 @@ import { ImportProvider } from './media/import/ImportFlow';
 import { ImportQueue } from './media/import/ImportQueue';
 import { NoFolders } from './media/LibraryFolders';
 import { isEmptyLibrary, useLibrary, type Library } from './media/library';
-import { MusicPage } from './media/MusicPage';
 import { pickFiles, useOpenedFiles } from './media/opened';
 import { PlaybackProvider, usePlayback } from './media/playback';
 import { PlayerPage, useNowPlayingTrack } from './media/PlayerPage';
 import { MissingDialogs } from './media/missing';
 import { PlaylistDialogs } from './media/PlaylistActions';
-import { PlaylistsPage } from './media/PlaylistsPage';
+import { MusicPage, useLikes } from './media/MusicPage';
+import { WatchlistDialogs } from './media/WatchlistActions';
+import { LibraryPage } from './media/LibraryPage';
 import { StreamingPage } from './media/StreamingPage';
 import { rememberLastPage, useSettings } from './settings';
 import { accountViews } from './shell/accountViews';
@@ -41,7 +42,7 @@ function PageContent({ page, library, onOpenFiles, onLeaveVideo }: PageContentPr
   if ((page === 'music' || page === 'streaming') && library && isEmptyLibrary(library)) return <NoFolders preset={page === 'music' ? 'music' : 'movies'} />;
   if (page === 'streaming') return <StreamingPage library={library} />;
   if (page === 'music') return library ? <MusicPage library={library} /> : <EmptyState>{strings.library.reading}</EmptyState>;
-  if (page === 'playlists') return library ? <PlaylistsPage library={library} /> : <EmptyState>{strings.library.reading}</EmptyState>;
+  if (page === 'playlists') return library ? <LibraryPage library={library} /> : <EmptyState>{strings.library.reading}</EmptyState>;
   return <EmptyState>{strings.pages[page].empty}</EmptyState>;
 }
 
@@ -49,8 +50,12 @@ function PageContent({ page, library, onOpenFiles, onLeaveVideo }: PageContentPr
 function NowPlaying({ library }: { library: Library | null }) {
   const playback = usePlayback();
   const track = useNowPlayingTrack(library);
+  const { liked, like } = useLikes();
+  const { current } = playback;
   return (
     <NowPlayingBar
+      liked={!!current && liked.has(current.id)}
+      onLikedChange={current?.addedAt ? (on) => like(current.id, on) : undefined}
       media={playback.engine}
       track={track}
       onPrevious={playback.previous}
@@ -142,6 +147,7 @@ function Main({ launchedWithFiles }: { launchedWithFiles: boolean }) {
     <NotifyContext.Provider value={showToast}>
       <ImportProvider>
       <PlaylistDialogs>
+      <WatchlistDialogs>
       <MissingDialogs>
       <AppShell
         surface={video && page === 'player' && playback.pictureReady ? 'transparent' : 'solid'}
@@ -184,6 +190,7 @@ function Main({ launchedWithFiles }: { launchedWithFiles: boolean }) {
         ))}
       </AppShell>
       </MissingDialogs>
+      </WatchlistDialogs>
       </PlaylistDialogs>
       </ImportProvider>
     </NotifyContext.Provider>

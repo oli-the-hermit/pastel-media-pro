@@ -10,6 +10,7 @@ pub mod corrections;
 pub mod db;
 pub mod details;
 mod engine;
+mod focus;
 pub mod filters;
 pub mod frames;
 mod formats;
@@ -29,10 +30,13 @@ pub mod parse;
 mod people;
 pub mod probe;
 pub mod relink;
+mod saved;
 mod score;
 pub mod search;
 mod tech;
 pub mod tmdb;
+mod versions;
+mod watchlists;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -97,6 +101,20 @@ pub fn run() {
             history::history_record,
             history::history_list,
             history::history_get,
+            history::history_forget,
+            history::history_clear,
+            history::history_mark,
+            saved::saved_list,
+            saved::saved_set,
+            watchlists::watchlists_list,
+            watchlists::watchlist_create,
+            watchlists::watchlist_update,
+            watchlists::watchlist_delete,
+            watchlists::watchlist_set,
+            versions::files_split,
+            versions::files_join,
+            versions::version_label,
+            focus::image_focus,
             playlists::playlists_list,
             playlists::playlist_create,
             playlists::playlist_update,

@@ -2,9 +2,11 @@ import { useMemo } from 'react';
 import { Button, HeroBanner, IconPlay, MediaRow, type HeroBannerItem } from '@pastel-studio/react';
 import { strings } from '../strings';
 import type { Play } from './history';
+import { useFocuses } from './focus';
 import { usePosters, type LibSeries, type LibVideo } from './library';
 import { usePlayback } from './playback';
-import { buildHome, videoName, videoState, type HomePick, type Shelves, type StreamingSection, type VideoSort } from './streaming';
+import { useSaved } from './saved';
+import { buildHome, hiddenOf, videoName, videoState, type HomePick, type Shelves, type StreamingSection, type VideoSort } from './streaming';
 import { SeriesTile, VideoTile, leftLabel, lengthOf } from './VideoPages';
 
 type History = ReadonlyMap<string, Play>;
@@ -46,8 +48,10 @@ export function StreamingHome({ shelves, history, hero, onHero, onOpen, onSeeAll
   onSeeAll: (section: StreamingSection, sort: VideoSort) => void;
 }) {
   const playback = usePlayback();
-  const home = useMemo(() => buildHome(shelves, history), [shelves, history]);
+  const saved = useSaved();
+  const home = useMemo(() => buildHome(shelves, history, hiddenOf(saved)), [shelves, history, saved]);
   const art = usePosters(home.hero.map(artOf));
+  const focuses = useFocuses(home.hero.map(artOf));
 
   const items: HeroBannerItem[] = home.hero.map((p, i) => ({
     id: p.id,
@@ -56,6 +60,7 @@ export function StreamingHome({ shelves, history, hero, onHero, onOpen, onSeeAll
     facts: factsOf(p, history),
     summary: p.video.overview ?? undefined,
     image: art[i],
+    imageFocus: focuses[i],
     actions: (
       <>
         <Button variant="primary" icon={<IconPlay />} onClick={() => playback.playVideo(p.video, { source: p.series && { series: p.series } })}>

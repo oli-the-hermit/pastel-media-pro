@@ -3,10 +3,9 @@ import { Combobox, EmptyState, FilterChips, IconButton, IconFileVideo, IconMonit
 import { strings } from '../strings';
 import { useHistory } from './history';
 import { AddButtons } from './LibraryFolders';
-import { EMPTY_LIBRARY, usePosters, type LibVideo, type Library } from './library';
+import { EMPTY_LIBRARY, usePosters, type Library } from './library';
 import { LookDialog } from './LookDialog';
 import { refreshOnline, useOnline, usePeople } from './online';
-import { PersonPage, type PersonRef } from './PersonPage';
 import { useRemembered } from './remember';
 import { SortMenu } from './SortMenu';
 import {
@@ -14,7 +13,8 @@ import {
   suggestStreaming, videoState, withPeople, type Category, type StreamingSection, type VideoSort, type Watch,
 } from './streaming';
 import { StreamingHome, type OpenTitle } from './StreamingHome';
-import { CastCard, SeriesGrid, SeriesTitle, VideoGrid, VideoTitle } from './VideoPages';
+import { useTitles } from './useTitles';
+import { CastCard, SeriesGrid, VideoGrid } from './VideoPages';
 
 type Shelf = Exclude<StreamingSection, 'home'>;
 
@@ -52,11 +52,6 @@ function LookButton() {
   );
 }
 
-/** A title open on its own page, over the lists. */
-type Opened = { kind: 'video' | 'series'; id: string };
-/** Someone's page, over what it was opened from (a title, or a search). */
-type OpenedPerson = { person: PersonRef };
-
 /**
  * Streaming (D15): films, series and clips. Its sections are Home (a banner and rows of suggestions) and the three
  * shelves. Controls as on every media page (ux.md §6): the sections, a segmented control, above; the search, a
@@ -70,8 +65,6 @@ export function StreamingPage({ library }: { library: Library | null }) {
   const [watch, setWatch] = useState<Watch>('all');
   const [picked, setPicked] = useState<{ movies: Category; series: Category }>({ movies: 'all', series: 'all' });
   const [sorts, setSorts] = useRemembered<Record<Shelf, VideoSort>>('pastelmedia_streaming_sort', DEFAULT_SORTS, (v) => !!v && typeof v === 'object');
-  const [opened, setOpened] = useState<Opened | null>(null);
-  const [person, setPerson] = useState<OpenedPerson | null>(null);
   const [hero, setHero] = useState(0);
   const history = useHistory(library != null);
   // What wants a look changes with the library.
@@ -79,6 +72,8 @@ export function StreamingPage({ library }: { library: Library | null }) {
     if (library) void refreshOnline();
   }, [library]);
   const shelves = useMemo(() => shelve(library ?? EMPTY_LIBRARY, history), [library, history]);
+  const stack = useTitles({ library, shelves, history, backLabel: BACK[section] });
+  const { opened, open: setOpened, openPerson } = stack;
   // Titles are found by their people too: by a director, or someone of the cast.
   const people = usePeople(query);
   const found = useMemo(() => withPeople(searchStreaming(shelves, query), shelves, people), [shelves, query, people]);
@@ -148,7 +143,7 @@ export function StreamingPage({ library }: { library: Library | null }) {
     const id = option.id.slice(at + 1);
     const someone = option.id.startsWith('person:') ? people.find((p) => String(p.id) === id) : undefined;
     if (someone) {
-      setPerson({ person: someone });
+      openPerson(someone);
       return;
     }
     setOpened(option.id.slice(0, at) === 'series' ? { kind: 'series', id: keyOf(id) } : { kind: 'video', id });
@@ -156,39 +151,7 @@ export function StreamingPage({ library }: { library: Library | null }) {
 
   if (!library) return <EmptyState>{strings.library.reading}</EmptyState>;
 
-  const close = () => setOpened(null);
-  const openPerson = (p: PersonRef) => setPerson({ person: { id: p.id, name: p.name, face: p.face } });
-  if (person) {
-    const go = (to: Opened) => {
-      setPerson(null);
-      setOpened(to);
-    };
-    return (
-      <PersonPage
-        key={person.person.id}
-        person={person.person}
-        films={shelves.films}
-        series={shelves.series}
-        history={history}
-        onOpenFilm={(v) => go({ kind: 'video', id: v.id })}
-        onOpenSeries={(s) => go({ kind: 'series', id: s.key ?? s.id })}
-        onBack={() => setPerson(null)}
-        backLabel={strings.videos.backTitle}
-      />
-    );
-  }
-  if (opened?.kind === 'video') {
-    // The same film, even when another of its files is the best one now.
-    const is = (v: LibVideo) => v.id === opened.id || !!v.versions?.some((x) => x.id === opened.id);
-    const video = shelves.films.find(is) ?? shelves.clips.find(is);
-    // Marked as an episode: its series is what is open now, once the library has it.
-    const marked = (seriesKey: string | null) => seriesKey && setOpened({ kind: 'series', id: seriesKey });
-    if (video) return <VideoTitle key={opened.id} video={video} films={shelves.films} onOpen={(v) => setOpened({ kind: 'video', id: v.id })} onPerson={openPerson} backLabel={BACK[section]} onBack={close} onMarked={marked} />;
-  }
-  if (opened?.kind === 'series') {
-    const show = library.series.find((s) => (s.key ?? s.id) === opened.id);
-    if (show) return <SeriesTitle key={opened.id} series={show} backLabel={BACK[section]} onBack={close} onPerson={openPerson} />;
-  }
+  if (stack.view) return <>{stack.view}</>;
 
   const searching = query.trim() !== '';
   const nothing = <EmptyState>{strings.streaming.nothingFound(query.trim())}</EmptyState>;

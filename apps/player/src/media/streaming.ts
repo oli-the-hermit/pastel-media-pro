@@ -41,7 +41,7 @@ export const isClip = (v: LibVideo) => (v.shelf ? v.shelf === 'clip' : v.duratio
 
 /** A film as one of its versions: the same title, with that file's path, length and picture. */
 export function asVersion(v: LibVideo, of: LibVersion): LibVideo {
-  return { ...v, path: of.path, fileName: of.fileName, duration: of.duration, width: of.width, height: of.height, size: of.size, hdr: of.hdr, missing: of.missing };
+  return { ...v, path: of.path, fileName: of.fileName, duration: of.duration, width: of.width, height: of.height, size: of.size, hdr: of.hdr, channels: of.channels, audio: of.audio, subtitles: of.subtitles, missing: of.missing };
 }
 
 /** A film with several versions is the one watched last, so it goes on there; before that, the best of them. */
@@ -231,28 +231,53 @@ export interface Home {
   genres: { genre: string; films: LibVideo[] }[];
 }
 
-/** What Home shows, from the shelves and what was watched. */
-export function buildHome(all: Shelves, history: History): Home {
-  // Home only offers what can be played: files that can't be found stay on their own shelves, marked.
-  const shelves: Shelves = {
+/** How a title taken off Continue watching is remembered: by its series' key, or by the film's id. */
+export const hideKey = (p: HomePick) => (p.series ? `series:${p.series.key ?? p.series.id}` : `film:${p.video.id}`);
+
+/** The titles taken off Continue watching, and when: each comes back once it is watched again. */
+export function hiddenOf(saved: ReadonlyMap<string, { kind: string; key: string; addedAt: number }>): ReadonlyMap<string, number> {
+  return new Map([...saved.values()].filter((s) => s.kind === 'hide').map((s) => [s.key, s.addedAt]));
+}
+
+/** Only what can be played: files that can't be found stay on their own shelves, marked. */
+function playable(all: Shelves): Shelves {
+  return {
     films: all.films.filter((v) => !v.missing),
     clips: all.clips.filter((v) => !v.missing),
     series: all.series.map((s) => ({ ...s, episodes: s.episodes.filter((e) => !e.missing) })).filter((s) => s.episodes.length > 0),
   };
+}
+
+/** What was started and not finished, the latest first: films and clips, and series with the episode they go on with. */
+export function continueWatching(all: Shelves, history: History, hidden: ReadonlyMap<string, number> = new Map()): HomePick[] {
+  const shelves = playable(all);
+  const at = (p: HomePick) => (p.series ? seriesWatched(p.series, history) : lastWatched(p.video, history));
+  const name = (p: HomePick) => (p.series ? p.series.title : videoName(p.video));
+  const picks = [
+    ...[...shelves.films, ...shelves.clips].filter((v) => videoState(v, history) === 'progress').map((v): HomePick => ({ id: v.id, reason: 'continue', video: v })),
+    ...shelves.series
+      .filter((s) => seriesState(s, history) === 'progress')
+      .flatMap((s): HomePick[] => {
+        const video = nextEpisode(s, history);
+        return video ? [{ id: s.id, reason: 'continue', video, series: s }] : [];
+      }),
+  ];
+  return picks.filter((p) => at(p) > (hidden.get(hideKey(p)) ?? -1)).sort(latestFirst(at, name));
+}
+
+/** What Home shows, from the shelves and what was watched. */
+export function buildHome(all: Shelves, history: History, hidden: ReadonlyMap<string, number> = new Map()): Home {
+  const shelves = playable(all);
   const film = (reason: HomePick['reason']) => (v: LibVideo): HomePick => ({ id: v.id, reason, video: v });
   const show = (reason: HomePick['reason']) => (s: LibSeries): HomePick | null => {
     const video = nextEpisode(s, history);
     return video ? { id: s.id, reason, video, series: s } : null;
   };
   const picked = (p: HomePick | null): p is HomePick => p !== null;
-  const at = (p: HomePick) => (p.series ? seriesWatched(p.series, history) : lastWatched(p.video, history));
   const name = (p: HomePick) => (p.series ? p.series.title : videoName(p.video));
   const added = (p: HomePick) => (p.series ? newestOf(p.series) : (p.video.addedAt ?? 0));
 
-  const continuing = [
-    ...[...shelves.films, ...shelves.clips].filter((v) => videoState(v, history) === 'progress').map(film('continue')),
-    ...shelves.series.filter((s) => seriesState(s, history) === 'progress').map(show('continue')).filter(picked),
-  ].sort(latestFirst(at, name));
+  const continuing = continueWatching(all, history, hidden);
 
   // Without a date there is no "new": a library that has none has no such rows.
   const dated = <T>(items: T[], date: (x: T) => number) => items.filter((x) => date(x) > 0);

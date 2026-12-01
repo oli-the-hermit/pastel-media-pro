@@ -80,7 +80,7 @@ Licence: MIT
 https://github.com/facebook/react
   LICENSE (a80c79b8f80e)
 
-The app (Rust crates, 272)
+The app (Rust crates, 284)
 ==========================
 
 adler2 2.0.1
@@ -281,6 +281,18 @@ https://github.com/crossbeam-rs/crossbeam
   LICENSE-MIT (5a7d13c6710c)
   LICENSE-THIRD-PARTY (d10fa7c720bc)
 
+crossbeam-deque 0.8.8
+Licence: MIT OR Apache-2.0
+https://github.com/crossbeam-rs/crossbeam
+  LICENSE-APACHE (954f335b8baf)
+  LICENSE-MIT (5a7d13c6710c)
+
+crossbeam-epoch 0.9.21
+Licence: MIT OR Apache-2.0
+https://github.com/crossbeam-rs/crossbeam
+  LICENSE-APACHE (954f335b8baf)
+  LICENSE-MIT (5a7d13c6710c)
+
 crossbeam-utils 0.8.23
 Licence: MIT OR Apache-2.0
 https://github.com/crossbeam-rs/crossbeam
@@ -419,6 +431,12 @@ Licence: MIT OR Apache-2.0
 https://github.com/dtolnay/dyn-clone
   LICENSE-APACHE (85ad950cce87)
   LICENSE-MIT (30fefc3a7d6a)
+
+either 1.19.0
+Licence: MIT OR Apache-2.0
+https://github.com/rayon-rs/either
+  LICENSE-APACHE (954f335b8baf)
+  LICENSE-MIT (fdd1c2117bcf)
 
 equivalent 1.0.3
 Licence: Apache-2.0 OR MIT
@@ -789,11 +807,47 @@ Licence: MIT
 https://github.com/mbrubeck/rust-debug-unreachable
   LICENSE-MIT (42d8a095dbff)
 
+num 0.3.1
+Licence: MIT OR Apache-2.0
+https://github.com/rust-num/num
+  LICENSE-APACHE (954f335b8baf)
+  LICENSE-MIT (14435fbcd271)
+
+num-bigint 0.3.3
+Licence: MIT OR Apache-2.0
+https://github.com/rust-num/num-bigint
+  LICENSE-APACHE (954f335b8baf)
+  LICENSE-MIT (14435fbcd271)
+
+num-complex 0.3.1
+Licence: MIT OR Apache-2.0
+https://github.com/rust-num/num-complex
+  LICENSE-APACHE (954f335b8baf)
+  LICENSE-MIT (14435fbcd271)
+
 num-conv 0.2.2
 Licence: MIT OR Apache-2.0
 https://github.com/jhpratt/num-conv
   LICENSE-Apache (4bf96504d6e8)
   LICENSE-MIT (4d83b119f786)
+
+num-integer 0.1.47
+Licence: MIT OR Apache-2.0
+https://github.com/rust-num/num-integer
+  LICENSE-APACHE (954f335b8baf)
+  LICENSE-MIT (14435fbcd271)
+
+num-iter 0.1.46
+Licence: MIT OR Apache-2.0
+https://github.com/rust-num/num-iter
+  LICENSE-APACHE (954f335b8baf)
+  LICENSE-MIT (14435fbcd271)
+
+num-rational 0.3.2
+Licence: MIT OR Apache-2.0
+https://github.com/rust-num/num-rational
+  LICENSE-APACHE (954f335b8baf)
+  LICENSE-MIT (14435fbcd271)
 
 num-traits 0.2.19
 Licence: MIT OR Apache-2.0
@@ -924,6 +978,18 @@ https://github.com/rust-windowing/raw-window-handle
   LICENSE-MIT.md (aa69fda6dd94)
   LICENSE-ZLIB.md (81976b4834c3)
 
+rayon 1.12.0
+Licence: MIT OR Apache-2.0
+https://github.com/rayon-rs/rayon
+  LICENSE-APACHE (954f335b8baf)
+  LICENSE-MIT (9e0027807b0c)
+
+rayon-core 1.13.0
+Licence: MIT OR Apache-2.0
+https://github.com/rayon-rs/rayon
+  LICENSE-APACHE (954f335b8baf)
+  LICENSE-MIT (9e0027807b0c)
+
 ref-cast 1.0.27
 Licence: MIT OR Apache-2.0
 https://github.com/dtolnay/ref-cast
@@ -976,6 +1042,11 @@ Licence: Apache-2.0 OR MIT
 https://github.com/rust-lang/rustc-hash
   LICENSE-APACHE (85ad950cce87)
   LICENSE-MIT (30fefc3a7d6a)
+
+rustface 0.1.7
+Licence: BSD-2-Clause
+https://github.com/atomashpolskiy/rustface
+  LICENSE (86a93047f65a)
 
 rustls 0.23.46
 Licence: Apache-2.0 OR ISC OR MIT
@@ -7072,6 +7143,36 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   defined by the Mozilla Public License, v. 2.0.
 
 
+LICENSE-MIT (fdd1c2117bcf), first used by either 1.19.0
+--------------------------
+
+Copyright (c) 2015
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+
 LICENSE-MIT (4428cd87371a), first used by equivalent 1.0.3
 --------------------------
 
@@ -10087,6 +10188,36 @@ Permission is granted to anyone to use this software for any purpose, including 
 3. This notice may not be removed or altered from any source distribution.
 
 
+LICENSE-MIT (9e0027807b0c), first used by rayon 1.12.0
+--------------------------
+
+Copyright (c) 2010 The Rust Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+
 LICENSE (1a6dd9555214), first used by rfd 0.17.2
 ----------------------
 
@@ -10419,6 +10550,22 @@ SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
 WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION
 OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
 CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+
+LICENSE (86a93047f65a), first used by rustface 0.1.7
+----------------------
+
+Copyright (c) 2016, Visual Information Processing and Learning (VIPL) group,
+Institute of Computing Technology, Chinese Academy of Sciences, Beijing, China
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
 LICENSE-ISC (af6da3f3f6b4), first used by rustls 0.23.46
@@ -11041,36 +11188,6 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
-
-LICENSE-MIT (fdd1c2117bcf), first used by serde_with 3.24.0
---------------------------
-
-Copyright (c) 2015
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
 
 
 LICENSE-APACHE (283ea6cc2997), first used by serialize-to-javascript 0.1.2
