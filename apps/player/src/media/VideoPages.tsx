@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import {
   Button, EpisodeCard, IconBookmark, IconButton, IconCheck, IconCopy, IconFileVideo, IconInfo, IconMonitor, IconPlay, IconPlaylistAdd, IconSearch, IconSettings,
-  IconEdit, IconRefresh, IconViewList, IconViewTiles, IconWarning, iconButtonClass, ListRow, MediaBadge, MediaRow, Menu, PersonCard, Select, TextButton, TitleGrid, TitleHeader, TitleTile, formatBytes, formatDuration, formatTime, formatTimeLeft,
+  IconEdit, IconFileImage, IconRefresh, IconViewList, IconViewTiles, IconWarning, iconButtonClass, ListRow, MediaBadge, MediaRow, Menu, PersonCard, Select, TextButton, TitleGrid, TitleHeader, TitleTile, formatBytes, formatDuration, formatTime, formatTimeLeft,
   type MenuItem, type TitleTileShape,
 } from '@pastel-studio/react';
 import { isDesktop } from '@pastel-studio/desktop';
@@ -15,6 +15,7 @@ import { EditDialog, type EditTarget } from './EditDialog';
 import { usePoster, usePosters, wantFrames, type LibSeries, type LibVersion, type LibVideo } from './library';
 import { MarkDialog } from './MarkDialog';
 import { MatchDialog, type MatchTarget } from './MatchDialog';
+import { PicturesDialog } from './PicturesDialog';
 import { useMissing } from './missing';
 import { lookOk, refreshTitle, useOnline, useTitleInfo, type Credit, type TitleInfo } from './online';
 import { usePlayback } from './playback';
@@ -83,7 +84,7 @@ function TitlePage({ kind, title, named, facts, badges, languages, keep, onVersi
   const lists = useWatchlistItems();
   // A logo only where it can be seen: a white one needs the dark theme.
   const dark = useDark();
-  const logo = named || info?.logoTone === (dark ? 'dark' : 'light') ? undefined : drawn;
+  const logo = (named && !info?.logoOwn) || info?.logoTone === (dark ? 'dark' : 'light') ? undefined : drawn;
   const online = useOnline();
   const notify = useNotify();
   const [matching, setMatching] = useState(false);
@@ -438,6 +439,7 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, backLab
   const [details, setDetails] = useState(false);
   const [marking, setMarking] = useState(false);
   const [editing, setEditing] = useState<EditTarget | null>(null);
+  const [picturing, setPicturing] = useState<EditTarget | null>(null);
   const [filing, setFiling] = useState(false);
   const saved = useSaved();
   const trying = useTrying();
@@ -505,6 +507,7 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, backLab
       onDetails={() => setDetails(true)}
       gear={[
         { key: 'edit', label: strings.edit.details, icon: <IconEdit size={16} />, onSelect: () => setEditing({ kind: 'movie', key: title.path, name: videoName(title) }) },
+        { key: 'pictures', label: strings.pictures.menu, icon: <IconFileImage size={16} />, onSelect: () => setPicturing({ kind: 'movie', key: title.path, name: videoName(title) }) },
         { key: 'mark', label: strings.edit.what, icon: <IconFileVideo size={16} />, onSelect: () => setMarking(true) },
       ]}
       onBack={onBack}
@@ -513,6 +516,7 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, backLab
       <DetailsDialog video={details ? video : null} onClose={() => setDetails(false)} />
       <MarkDialog video={marking ? video : null} onClose={() => setMarking(false)} onDone={onMarked} />
       <EditDialog target={editing} onClose={() => setEditing(null)} />
+      <PicturesDialog target={picturing} onClose={() => setPicturing(null)} />
       <VersionsDialog film={filing ? title : null} onClose={() => setFiling(false)} />
       {info && onOpen ? (
         <>
@@ -570,6 +574,7 @@ export function SeriesTitle({ series, backLabel, onBack, onPerson }: { series: L
   const history = useHistory();
   const missing = useMissing();
   const [editing, setEditing] = useState<EditTarget | null>(null);
+  const [picturing, setPicturing] = useState<EditTarget | null>(null);
   /** An episode whose file's details are shown, or that is being marked as something else. */
   const [asking, setAsking] = useState<{ about: 'details' | 'mark'; episode: LibVideo } | null>(null);
   const info = useTitleInfo('show', series.key, series);
@@ -637,7 +642,14 @@ export function SeriesTitle({ series, backLabel, onBack, onPerson }: { series: L
       }
       info={info}
       onPerson={onPerson}
-      gear={series.key ? [{ key: 'edit', label: strings.edit.details, icon: <IconEdit size={16} />, onSelect: () => setEditing({ kind: 'show', key: series.key ?? '', name: series.title }) }] : undefined}
+      gear={
+        series.key
+          ? [
+              { key: 'edit', label: strings.edit.details, icon: <IconEdit size={16} />, onSelect: () => setEditing({ kind: 'show', key: series.key ?? '', name: series.title }) },
+              { key: 'pictures', label: strings.pictures.menu, icon: <IconFileImage size={16} />, onSelect: () => setPicturing({ kind: 'show', key: series.key ?? '', name: series.title }) },
+            ]
+          : undefined
+      }
       onBack={onBack}
       backLabel={backLabel}
     >
@@ -695,6 +707,7 @@ export function SeriesTitle({ series, backLabel, onBack, onPerson }: { series: L
                       { key: 'watched', label: watched ? strings.mine.markUnwatched : strings.mine.markWatched, icon: <IconCheck size={16} />, onSelect: () => trying(markPlays([e.path], !watched)) },
                       { key: 'details', label: strings.videos.details, icon: <IconInfo size={16} />, onSelect: () => setAsking({ about: 'details', episode: e }) },
                       { key: 'edit', label: strings.edit.details, icon: <IconEdit size={16} />, onSelect: () => setEditing({ kind: 'episode', key: e.path, name: strings.videos.episodeRow(e.episode, e.episodeTitle, e.lastEpisode) }) },
+                      { key: 'pictures', label: strings.pictures.menuOne, icon: <IconFileImage size={16} />, onSelect: () => setPicturing({ kind: 'episode', key: e.path, name: strings.videos.episodeRow(e.episode, e.episodeTitle, e.lastEpisode) }) },
                       { key: 'mark', label: strings.edit.what, icon: <IconSettings size={16} />, onSelect: () => setAsking({ about: 'mark', episode: e }) },
                     ]}
                   />
@@ -707,6 +720,7 @@ export function SeriesTitle({ series, backLabel, onBack, onPerson }: { series: L
       </section>
       {info ? <Cast info={info} onOpen={onPerson} /> : undefined}
       <EditDialog target={editing} onClose={() => setEditing(null)} />
+      <PicturesDialog target={picturing} onClose={() => setPicturing(null)} />
       <DetailsDialog video={asking?.about === 'details' ? asking.episode : null} onClose={() => setAsking(null)} />
       <MarkDialog video={asking?.about === 'mark' ? asking.episode : null} series={series} onClose={() => setAsking(null)} />
     </TitlePage>

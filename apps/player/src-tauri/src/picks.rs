@@ -55,7 +55,8 @@ pub struct Role {
     /// A logo's, light or dark: the surface it reads on is the other.
     pub tone: Option<String>,
     pub automatic_tone: Option<String>,
-    /// TMDB's others, the automatic one's path among them (`chosen`).
+    /// TMDB's pictures of it. `chosen` is the path of the one that is the automatic picture, when that is TMDB's
+    /// (and not art beside the file, or a frame): it is offered once, as the automatic one.
     pub tmdb: Vec<Offered>,
     pub chosen: Option<String>,
     /// Frames of the video can be offered (not for a logo, nor for a file that can't be found).
@@ -135,7 +136,7 @@ pub fn state(conn: &Connection, lib: &Library, what: &What) -> Result<Vec<Role>,
                 let word = art::kind_word(*kind);
                 r.automatic = art::kept(conn, word, t.id, "logo");
                 r.automatic_tone = kept_tone(conn, word, t.id);
-                r.chosen = art::logo_of(t, &language);
+                r.chosen = r.automatic.as_ref().and_then(|_| art::logo_of(t, &language));
                 r.tmdb = offered(&t.logos);
             }
             let picked = edit.and_then(|e| Some((e.value.clone()?, e.tone.clone()))).filter(|(hash, _)| kept(conn, hash));
@@ -150,7 +151,9 @@ pub fn state(conn: &Connection, lib: &Library, what: &What) -> Result<Vec<Role>,
                 None => r.current.clone(),
             };
             if let Some((_, t)) = &doc {
-                (r.tmdb, r.chosen) = if *role == "poster" { (offered(&t.posters), t.poster_path.clone()) } else { (offered(&t.backdrops), t.backdrop_path.clone()) };
+                let (all, usual) = if *role == "poster" { (&t.posters, &t.poster_path) } else { (&t.backdrops, &t.backdrop_path) };
+                r.tmdb = offered(all);
+                r.chosen = usual.clone().filter(|path| r.automatic.as_ref().is_some_and(|hash| fetched_from(conn, hash, path)));
             }
         }
         out.push(r);
@@ -163,6 +166,11 @@ fn lookup_doc(conn: &Connection, kind: &str, key: &str) -> Option<tmdb::Title> {
     let external: Option<String> = conn.query_row("SELECT external_id FROM lookups WHERE kind = ?1 AND key = ?2 AND state IN ('matched', 'chosen')", [kind, key], |r| r.get(0)).optional().ok().flatten().flatten();
     let id = external?.strip_prefix("tmdb:")?.parse().ok()?;
     crate::lookup::doc(conn, if kind == "movie" { Kind::Movie } else { Kind::Show }, id)
+}
+
+/// Whether a picture of the cache is this one of TMDB's (it is kept with the size and path it was fetched by).
+fn fetched_from(conn: &Connection, hash: &str, path: &str) -> bool {
+    conn.query_row("SELECT remote FROM images WHERE hash = ?1 AND origin = 'tmdb'", [hash], |r| r.get::<_, Option<String>>(0)).optional().ok().flatten().flatten().is_some_and(|remote| remote.ends_with(path))
 }
 
 fn kept(conn: &Connection, hash: &str) -> bool {
@@ -525,7 +533,7 @@ mod tests {
         assert_eq!(roles.iter().map(|r| r.role.as_str()).collect::<Vec<_>>(), ["poster", "backdrop", "logo"]);
         assert_eq!((roles[0].current.as_ref(), roles[0].automatic.as_ref(), roles[0].own, roles[0].chosen.as_deref()), (Some(&usual), Some(&usual), false, Some("/m.jpg")));
         assert_eq!(roles[0].tmdb.iter().map(|o| o.path.as_str()).collect::<Vec<_>>(), ["/m.jpg", "/other.jpg"]);
-        assert_eq!((roles[2].tmdb.len(), roles[2].chosen.as_deref(), roles[2].frames), (1, Some("/logo.svg"), false));
+        assert_eq!((roles[2].tmdb.len(), roles[2].chosen.as_deref(), roles[2].frames), (1, None, false), "its logo was not fetched yet: it is offered with the others");
 
         pick(&conn, &cache, Some(&tmdb), &lib, &matrix, "poster", &Source::Tmdb { path: "/other.jpg".into() }).unwrap();
         let picked = poster(&conn, "v1").unwrap();

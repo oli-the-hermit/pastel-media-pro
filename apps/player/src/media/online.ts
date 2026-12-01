@@ -158,6 +158,8 @@ export interface TitleInfo {
   /** Its name as it is drawn, and where that can be seen; a large backdrop, which belongs to TMDB's usual one. */
   logo: string | null;
   logoTone: 'light' | 'dark' | 'mixed' | null;
+  /** The logo is one the person picked themselves (Choose pictures): it shows even over a name of their own. */
+  logoOwn?: boolean;
   backdrop: string | null;
   backdropOf: string | null;
   look: boolean;

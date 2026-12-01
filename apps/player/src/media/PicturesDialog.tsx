@@ -1,0 +1,191 @@
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Button, EmptyState, FormActions, Modal, PicturePicker, SegmentedControl, type PictureOption, type PictureShape } from '@pastel-studio/react';
+import { useNotify } from '../shell/notify';
+import { strings } from '../strings';
+import type { EditTarget } from './EditDialog';
+import { usePosters } from './library';
+import { frameMoments, pictureFrames, pictureOpen, picturePick, picturesGet, previewOf, type Made, type PickSource, type PictureRole, type PictureState, type Preview, type Tone } from './pictures';
+
+const SHAPES: Record<PictureRole, PictureShape> = { poster: 'poster', backdrop: 'wide', logo: 'logo', still: 'wide' };
+/** The tile's value for the picture shown now, and for the automatic one behind a pick. */
+const NOW = 'now';
+const AUTOMATIC = 'automatic';
+
+/** The surface a logo reads on: the other one than its own tone. */
+const surfaceOf = (tone: Tone | null | undefined): PictureOption['on'] => (tone === 'light' ? 'dark' : tone === 'dark' ? 'light' : undefined);
+/** Where a picked picture came from, in a few words. */
+const sourceName = (source: string | null) => (source?.startsWith('tmdb:') ? strings.pictures.tmdb : source?.startsWith('frame:') ? strings.pictures.frame : source === 'own' ? strings.pictures.yours : strings.pictures.automatic);
+const languageName = (lang: string | null) => (lang ? lang.toUpperCase() : strings.pictures.noWords);
+/** What a tile's value says to pick. */
+const sourceOf = (value: string): PickSource | null =>
+  value === AUTOMATIC ? { from: 'automatic' } : value.startsWith('tmdb:') ? { from: 'tmdb', path: value.slice(5) } : value.startsWith('made:') ? { from: 'made', hash: value.slice(5) } : null;
+
+function PicturesForm({ target, onClose }: { target: EditTarget; onClose: () => void }) {
+  const notify = useNotify();
+  const [state, setState] = useState<PictureState[] | 'failed' | null>(null);
+  const [role, setRole] = useState<PictureRole | null>(null);
+  /** The tile chosen for each picture; none means the one shown now. */
+  const [chosen, setChosen] = useState<Partial<Record<PictureRole, string>>>({});
+  /** Frames and images of the person's own, made here to choose from. */
+  const [made, setMade] = useState<Partial<Record<PictureRole, Made[]>>>({});
+  const [batches, setBatches] = useState<Partial<Record<PictureRole, number>>>({});
+  const [previews, setPreviews] = useState<Record<string, Preview | null>>({});
+  const [busy, setBusy] = useState<'frames' | 'open' | 'save' | null>(null);
+  const { kind, key } = target;
+  useEffect(() => {
+    let alive = true;
+    void picturesGet({ kind, key }).then(
+      (s) => {
+        if (!alive) return;
+        setState(s);
+        setRole(s[0]?.role ?? null);
+      },
+      () => alive && setState('failed'),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [kind, key]);
+
+  const roles = state !== null && state !== 'failed' ? state : null;
+  const shown = roles?.find((r) => r.role === role) ?? null;
+  // TMDB's others of the picture that is open, small: asked for as they are shown, a few at a time.
+  const wanted = shown ? shown.tmdb.map((o) => o.path).join('\n') : '';
+  useEffect(() => {
+    if (!role || !wanted) return;
+    let alive = true;
+    for (const path of wanted.split('\n')) void previewOf(role, path).then((p) => alive && setPreviews((known) => ({ ...known, [`${role}:${path}`]: p })));
+    return () => {
+      alive = false;
+    };
+  }, [role, wanted]);
+
+  const hashes = useMemo(() => (shown ? [shown.current, shown.automatic, ...(made[shown.role] ?? []).map((m) => m.hash)] : []), [shown, made]);
+  const urls = usePosters(hashes);
+  const urlOf = (hash: string | null) => (hash ? (urls[hashes.indexOf(hash)] ?? undefined) : null);
+
+  if (state === null) return <EmptyState size="sm">{strings.pictures.reading}</EmptyState>;
+  if (!roles || !shown || !role) return <EmptyState size="sm">{strings.pictures.failed}</EmptyState>;
+
+  const what = { kind, key };
+  const mine = made[role] ?? [];
+  const options: PictureOption[] = [];
+  if (shown.current) {
+    options.push({ value: NOW, label: strings.pictures.shownNow, image: urlOf(shown.current), badge: strings.pictures.now, caption: shown.own ? sourceName(shown.source) : strings.pictures.automatic, on: surfaceOf(shown.tone) });
+  }
+  // Behind a pick: the picture that would show by itself. Choosing it lets go of the pick.
+  if (shown.own) options.push({ value: AUTOMATIC, label: strings.pictures.theAutomatic, image: urlOf(shown.automatic), badge: strings.pictures.automatic, caption: strings.pictures.useAutomatic, on: surfaceOf(shown.automaticTone) });
+  const ownPath = shown.source?.startsWith('tmdb:') ? shown.source.slice(5) : null;
+  for (const o of shown.tmdb) {
+    // The automatic one and the one picked are above already.
+    if (o.path === shown.chosen || o.path === ownPath) continue;
+    const preview = previews[`${role}:${o.path}`];
+    options.push({
+      value: `tmdb:${o.path}`,
+      label: strings.pictures.tmdbLabel(languageName(o.lang), o.width, o.height),
+      image: preview === undefined ? undefined : (preview?.url ?? null),
+      caption: `${strings.pictures.tmdb} · ${languageName(o.lang)}`,
+      on: surfaceOf(preview?.tone),
+    });
+  }
+  for (const m of mine) {
+    options.push({
+      value: `made:${m.hash}`,
+      label: m.at == null ? strings.pictures.yours : strings.pictures.frameAt(m.at),
+      image: urlOf(m.hash),
+      caption: m.at == null ? strings.pictures.yours : strings.pictures.frame,
+      on: surfaceOf(m.tone),
+    });
+  }
+  const value = chosen[role] ?? (shown.current ? NOW : null);
+  const picks = roles.flatMap((r) => {
+    const source = sourceOf(chosen[r.role] ?? NOW);
+    return source ? [{ role: r.role, source }] : [];
+  });
+
+  const add = (pictures: Made[], pick: boolean) => {
+    const fresh = pictures.filter((p) => !mine.some((m) => m.hash === p.hash));
+    setMade((all) => ({ ...all, [role]: [...mine, ...fresh] }));
+    if (pick && pictures[0]) setChosen((c) => ({ ...c, [role]: `made:${pictures[0].hash}` }));
+  };
+  const failed = (e: unknown) => {
+    const why = String(e);
+    notify(why === 'too-large' ? strings.pictures.tooLarge : why === 'not-a-picture' ? strings.pictures.notPicture : why === 'picture-gone' ? strings.pictures.gone : strings.match.failed(why), 'error');
+  };
+  const frames = () => {
+    const batch = batches[role] ?? 0;
+    setBusy('frames');
+    void pictureFrames(what, role, frameMoments(batch))
+      .then((pictures) => {
+        setBatches((b) => ({ ...b, [role]: batch + 1 }));
+        if (pictures.length === 0) notify(strings.pictures.noFrames, 'info');
+        add(pictures, false);
+      }, failed)
+      .finally(() => setBusy(null));
+  };
+  const open = () => {
+    setBusy('open');
+    void pictureOpen(role)
+      .then((picture) => picture && add([picture], true), failed)
+      .finally(() => setBusy(null));
+  };
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (busy || picks.length === 0) return;
+    setBusy('save');
+    const work = async () => {
+      for (const p of picks) await picturePick(what, p.role, p.source);
+    };
+    void work()
+      .then(() => {
+        notify(strings.pictures.saved, 'success');
+        onClose();
+      }, failed)
+      .finally(() => setBusy(null));
+  };
+
+  return (
+    <form className="mp-form" onSubmit={submit}>
+      <p className="mp-match-count">{target.name}</p>
+      {roles.length > 1 ? (
+        <SegmentedControl options={roles.map((r) => ({ value: r.role, label: strings.pictures.roles[r.role] }))} value={role} onChange={setRole} ariaLabel={strings.pictures.role} surface={1} />
+      ) : undefined}
+      <div className="mp-pictures">
+        <PicturePicker
+          options={options}
+          value={value}
+          onChange={(v) => setChosen((c) => ({ ...c, [role]: v }))}
+          ariaLabel={strings.pictures.roles[role]}
+          shape={SHAPES[role]}
+          action={{ label: strings.pictures.choose, onClick: open, disabled: busy !== null }}
+        />
+      </div>
+      <FormActions
+        dirty={picks.length > 0}
+        onCancel={onClose}
+        primaryLabel={strings.pictures.save}
+        primaryDisabled={busy !== null || picks.length === 0}
+        leading={
+          shown.frames ? (
+            <Button disabled={busy !== null} onClick={frames}>
+              {busy === 'frames' ? strings.pictures.making : mine.some((m) => m.at != null) ? strings.pictures.moreFrames : strings.pictures.frames}
+            </Button>
+          ) : undefined
+        }
+      />
+    </form>
+  );
+}
+
+/**
+ * Choose pictures: a title's poster, backdrop and logo (an episode's one picture), each among the one shown now,
+ * TMDB's others, frames of the video and an image of the person's own. What they pick is theirs from then on; the
+ * automatic one is offered beside it, to go back to.
+ */
+export function PicturesDialog({ target, onClose }: { target: EditTarget | null; onClose: () => void }) {
+  return (
+    <Modal isOpen={target !== null} title={target?.kind === 'episode' ? strings.pictures.titleOne : strings.pictures.title} onClose={onClose} wide className="mp-pictures-dialog">
+      {target ? <PicturesForm key={`${target.kind}:${target.key}`} target={target} onClose={onClose} /> : undefined}
+    </Modal>
+  );
+}
