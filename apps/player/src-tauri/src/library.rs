@@ -952,6 +952,15 @@ fn same_film(conn: &Connection) -> rusqlite::Result<HashMap<String, String>> {
     Ok(out)
 }
 
+/// The files of the film a file is one of, itself among them: what the person wrote for it is on each (`edits.rs`).
+pub fn files_of_film(conn: &Connection, id: i64) -> rusqlite::Result<Vec<i64>> {
+    let same = same_film(conn)?;
+    let Some(film) = same.get(&format!("v{id}")) else { return Ok(vec![id]) };
+    let mut ids: Vec<i64> = same.iter().filter(|(_, f)| *f == film).filter_map(|(v, _)| v.strip_prefix('v')?.parse().ok()).collect();
+    ids.sort_unstable();
+    Ok(ids)
+}
+
 /// What the person calls a film's versions (`versions.rs`).
 fn version_labels(conn: &Connection) -> rusqlite::Result<HashMap<String, String>> {
     conn.prepare("SELECT file_id, label FROM file_titles WHERE label IS NOT NULL")?.query_map([], |r| Ok((format!("v{}", r.get::<_, i64>(0)?), r.get(1)?)))?.collect()

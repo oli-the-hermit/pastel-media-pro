@@ -3,6 +3,7 @@
 
 use crate::art::{self, Want};
 use crate::db::Db;
+use crate::edits::{self, Edits};
 use crate::lookup;
 use crate::tmdb::Kind;
 use crate::{library, online_work, people};
@@ -225,13 +226,48 @@ pub fn info(conn: &Connection, kind: &str, key: &str) -> rusqlite::Result<Option
     Ok(Some((title, wants)))
 }
 
+/// What the person wrote or picked for a title themselves, over what TMDB says of it. A title TMDB doesn't know has
+/// these alone: its tagline, its logo.
+pub fn own(conn: &Connection, found: Option<(TitleInfo, Vec<Want>)>, edits: &Edits) -> Option<(TitleInfo, Vec<Want>)> {
+    // A picked logo shows while its file is kept; TMDB's meanwhile.
+    let logo = edits
+        .get("logo")
+        .and_then(|e| Some((e.value.clone()?, e.tone.clone())))
+        .filter(|(hash, _)| conn.query_row("SELECT 1 FROM images WHERE hash = ?1", [hash], |_| Ok(())).is_ok());
+    const WORDS: [&str; 3] = ["original_title", "tagline", "certification"];
+    if found.is_none() && logo.is_none() && !WORDS.iter().any(|f| edits.contains_key(*f)) {
+        return None;
+    }
+    let (mut t, mut wants) = found.unwrap_or_default();
+    for (field, slot) in WORDS.into_iter().zip([&mut t.original_title, &mut t.tagline, &mut t.certification]) {
+        if edits.contains_key(field) {
+            *slot = edits::words(edits, field).map(String::from);
+        }
+    }
+    if let Some((hash, tone)) = logo {
+        (t.logo, t.logo_tone) = (Some(hash), tone);
+        wants.retain(|w| w.role != "logo");
+    }
+    Some((t, wants))
+}
+
+/// A title's edits, by the key its lookup has: a film's file, a series' key.
+pub fn edits_of(conn: &Connection, kind: &str, row: &str) -> rusqlite::Result<Edits> {
+    match (kind, row.parse::<i64>()) {
+        ("movie", Ok(id)) => edits::of_files(conn, &library::files_of_film(conn, id)?),
+        _ => edits::of_series(conn, row),
+    }
+}
+
 #[tauri::command]
 pub async fn title_get(app: AppHandle, kind: String, key: String) -> Result<Option<TitleInfo>, String> {
     library::ensure_ready(&app)?;
     let found = {
         let db = app.state::<Db>();
         let conn = db.conn()?;
-        info(&conn, &kind, &row_key(&conn, &kind, &key)?).map_err(|e| e.to_string())?
+        let row = row_key(&conn, &kind, &key)?;
+        let found = info(&conn, &kind, &row).map_err(|e| e.to_string())?;
+        own(&conn, found, &edits_of(&conn, &kind, &row).map_err(|e| e.to_string())?)
     };
     Ok(found.map(|(title, wants)| {
         art::want(&app, wants);

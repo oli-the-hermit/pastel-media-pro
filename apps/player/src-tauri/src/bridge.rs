@@ -207,6 +207,8 @@ fn dispatch(app: &AppHandle, queue: &Arc<Queue>, cmd: &str, args: &Value) -> Res
         "video_unmark" => to_value(block(crate::corrections::video_unmark(app.clone(), arg(args, "path")?))?),
         "video_stand_alone" => to_value(block(crate::corrections::video_stand_alone(app.clone(), arg(args, "path")?))?),
         "series_describe" => to_value(block(crate::corrections::series_describe(app.clone(), arg(args, "key")?, arg(args, "title")?, arg(args, "year")?, arg(args, "overview")?))?),
+        "edit_get" => to_value(block(crate::edits::edit_get(app.clone(), arg(args, "what")?))?),
+        "edit_save" => to_value(block(crate::edits::edit_save(app.clone(), arg(args, "what")?, arg(args, "changes")?))?),
         "video_details" => to_value(block(crate::details::video_details(app.clone(), arg(args, "path")?))?),
         "look_list" => to_value(block(crate::look::look_list(app.clone()))?),
         "look_ok" => to_value(block(crate::look::look_ok(app.clone(), arg(args, "kind")?, arg(args, "key")?))?),

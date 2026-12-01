@@ -8,10 +8,12 @@
 //! A film's edits are on each of its files, so they stay with any of them and go with the last; a series' are by
 //! its key, with one of its episodes as an anchor to find it again when the key changes (`settle`).
 
-use crate::db;
-use crate::library::{LibSeries, LibVideo, Library, SeriesWords};
+use crate::db::{self, Db};
+use crate::library::{self, LibSeries, LibVideo, Library, SeriesWords};
 use rusqlite::{params, Connection, OptionalExtension};
-use std::collections::{HashMap, HashSet};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use tauri::{AppHandle, Manager};
 
 /// A film's and a series' words.
 pub const WORDS: [&str; 6] = ["title", "original_title", "year", "tagline", "overview", "certification"];
@@ -207,7 +209,8 @@ fn settle(conn: &Connection, series: &[LibSeries]) -> rusqlite::Result<()> {
     Ok(())
 }
 
-fn words<'a>(edits: &'a Edits, field: &str) -> Option<&'a str> {
+/// An edit's words, when it has any.
+pub fn words<'a>(edits: &'a Edits, field: &str) -> Option<&'a str> {
     edits.get(field)?.value.as_deref().map(str::trim).filter(|v| !v.is_empty())
 }
 
@@ -354,6 +357,211 @@ pub fn said(lib: &Library, key: &str, title: &str, year: Option<u16>) -> (String
         None => year,
     };
     (name, year)
+}
+
+/// A title as the window names it: "movie" or "episode" with its file's path, "show" with the series' key.
+#[derive(Deserialize, Debug, Clone)]
+pub struct What {
+    pub kind: String,
+    pub key: String,
+}
+
+/// One field in Edit details: what it holds, what it would hold by itself, and whether it is the person's own.
+#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FieldState {
+    pub value: String,
+    pub automatic: String,
+    pub own: bool,
+}
+
+/// The same for the categories, with every one that can be chosen.
+#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ListState {
+    pub value: Vec<String>,
+    pub automatic: Vec<String>,
+    pub own: bool,
+    pub choices: Vec<String>,
+}
+
+#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct EditState {
+    /// By field, as the tables name them: `WORDS` for a film or a series, `EPISODE_WORDS` for an episode.
+    pub fields: BTreeMap<String, FieldState>,
+    /// A film's or a series'; an episode has none of its own.
+    pub categories: Option<ListState>,
+}
+
+/// One field to write: words, a list of keys for the categories, or nothing for "Use automatic".
+#[derive(Deserialize, Debug, Clone)]
+pub struct Change {
+    pub field: String,
+    pub value: Option<serde_json::Value>,
+}
+
+enum Target<'a> {
+    Film(&'a LibVideo, Vec<i64>),
+    Series(&'a LibSeries),
+    Episode(&'a LibVideo, i64),
+}
+
+fn target<'a>(lib: &'a Library, what: &What) -> Result<Target<'a>, String> {
+    match what.kind.as_str() {
+        "movie" => lib.movies.iter().find(|m| m.path == what.key || m.versions.iter().any(|v| v.path == what.key)).map(|m| Target::Film(m, film_files(m))),
+        "show" => lib.series.iter().find(|s| s.key == what.key).map(Target::Series),
+        "episode" => lib.series.iter().flat_map(|s| &s.episodes).find(|e| e.path == what.key).and_then(|e| Some(Target::Episode(e, file_id(&e.id)?))),
+        _ => None,
+    }
+    .ok_or_else(|| "this title is not in the library".to_string())
+}
+
+/// A field the library shows: it is the person's own when what it was before was kept.
+fn shown(was: Option<&Was>, field: &str, value: Option<String>) -> FieldState {
+    let value = value.unwrap_or_default();
+    match was.and_then(|w| w.get(field)) {
+        Some(before) => FieldState { automatic: before.clone().unwrap_or_default(), value, own: true },
+        None => FieldState { automatic: value.clone(), value, own: false },
+    }
+}
+
+/// A field only the title's page shows (`look.rs`): TMDB's, or the person's over it.
+fn told(edits: &Edits, field: &str, found: Option<String>) -> FieldState {
+    let automatic = found.unwrap_or_default();
+    match edits.contains_key(field) {
+        true => FieldState { value: words(edits, field).unwrap_or_default().to_string(), automatic, own: true },
+        false => FieldState { value: automatic.clone(), automatic, own: false },
+    }
+}
+
+fn listed(was: Option<&Was>, value: &[String], series: bool) -> ListState {
+    let before = was.and_then(|w| w.get(CATEGORIES));
+    ListState {
+        value: value.to_vec(),
+        automatic: before.map(|b| b.as_deref().and_then(list_of).unwrap_or_default()).unwrap_or_else(|| value.to_vec()),
+        own: before.is_some(),
+        choices: crate::categories::all(series).into_iter().map(String::from).collect(),
+    }
+}
+
+/// What Edit details shows of a title.
+pub fn state(conn: &Connection, lib: &Library, what: &What) -> Result<EditState, String> {
+    let failed = |e: rusqlite::Error| e.to_string();
+    let mut out = EditState::default();
+    let mut put = |field: &str, state: FieldState| {
+        out.fields.insert(field.to_string(), state);
+    };
+    // The words the page shows that the library doesn't carry: TMDB's, with the person's over them.
+    let mut page = |edits: &Edits, found: Option<crate::look::TitleInfo>| {
+        let t = found.unwrap_or_default();
+        put("original_title", told(edits, "original_title", t.original_title));
+        put("tagline", told(edits, "tagline", t.tagline));
+        put("certification", told(edits, "certification", t.certification));
+    };
+    match target(lib, what)? {
+        Target::Film(m, ids) => {
+            // Any of its files may be the one TMDB was asked about.
+            let found = ids.iter().find_map(|id| crate::look::info(conn, "movie", &id.to_string()).ok().flatten()).map(|(t, _)| t);
+            page(&of_files(conn, &ids).map_err(failed)?, found);
+            let was = lib.automatic.get(&film_key(m));
+            put("title", shown(was, "title", Some(m.title.clone())));
+            put("year", shown(was, "year", m.year.map(|y| y.to_string())));
+            put("overview", shown(was, "overview", m.overview.clone()));
+            out.categories = Some(listed(was, &m.categories, false));
+        }
+        Target::Series(s) => {
+            let found = crate::look::info(conn, "show", &s.key).map_err(failed)?.map(|(t, _)| t);
+            page(&of_series(conn, &s.key).map_err(failed)?, found);
+            let was = lib.automatic.get(&series_key(s));
+            put("title", shown(was, "title", Some(s.title.clone())));
+            put("year", shown(was, "year", s.year.map(|y| y.to_string())));
+            put("overview", shown(was, "overview", s.overview.clone()));
+            out.categories = Some(listed(was, &s.categories, true));
+        }
+        Target::Episode(e, _) => {
+            let was = lib.automatic.get(&episode_key(e));
+            put("episode_name", shown(was, "episode_name", e.episode_title.clone()));
+            put("episode_overview", shown(was, "episode_overview", e.overview.clone()));
+        }
+    }
+    Ok(out)
+}
+
+/// A change as it is kept: nothing for "Use automatic". A title, a year or an episode's name left empty is that too;
+/// other words left empty are kept as nothing ("no tagline").
+fn kept(field: &str, value: &Option<serde_json::Value>, words: &[&str], series: Option<bool>) -> Result<Option<String>, String> {
+    use serde_json::Value;
+    let value = match value {
+        None | Some(Value::Null) => return Ok(None),
+        Some(v) => v,
+    };
+    if let (CATEGORIES, Some(series)) = (field, series) {
+        let mut list: Vec<String> = serde_json::from_value(value.clone()).map_err(|_| "categories: a list of keys".to_string())?;
+        let known = crate::categories::all(series);
+        if let Some(bad) = list.iter().find(|k| !known.contains(&k.as_str())) {
+            return Err(format!("no such category: {bad}"));
+        }
+        list.sort();
+        list.dedup();
+        return Ok(json(&list));
+    }
+    let (true, Value::String(text)) = (words.contains(&field), value) else { return Err(format!("no such field: {field}")) };
+    let text = text.trim();
+    Ok(match field {
+        "title" | "year" | "episode_name" if text.is_empty() => None,
+        "year" => Some(year_of(text).ok_or("a year is four digits")?.to_string()),
+        _ => Some(text.to_string()),
+    })
+}
+
+/// Writes what Edit details changed. Each field is its own: one that is not named stays as it is.
+pub fn save(conn: &Connection, lib: &Library, what: &What, changes: &[Change]) -> Result<(), String> {
+    let target = target(lib, what)?;
+    for c in changes {
+        let field = c.field.as_str();
+        let value = match &target {
+            Target::Film(..) => kept(field, &c.value, &WORDS, Some(false)),
+            Target::Series(_) => kept(field, &c.value, &WORDS, Some(true)),
+            Target::Episode(..) => kept(field, &c.value, &EPISODE_WORDS, None),
+        }?
+        .map(|v| Edit { value: Some(v), ..Default::default() });
+        match (&target, value) {
+            (Target::Film(_, ids), Some(e)) => set_files(conn, ids, field, &e),
+            (Target::Film(_, ids), None) => clear_files(conn, ids, field),
+            (Target::Series(s), Some(e)) => set_series(conn, &s.key, field, &e),
+            (Target::Series(s), None) => clear_series(conn, &s.key, field),
+            (Target::Episode(_, id), Some(e)) => set_files(conn, &[*id], field, &e),
+            (Target::Episode(_, id), None) => clear_files(conn, &[*id], field),
+        }
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// What Edit details shows of a title: each field, what it would be by itself, and whether it is the person's own.
+#[tauri::command]
+pub async fn edit_get(app: AppHandle, what: What) -> Result<EditState, String> {
+    let lib = library::library_get(app.clone()).await?;
+    let db = app.state::<Db>();
+    let conn = db.conn()?;
+    state(&conn, &lib, &what)
+}
+
+/// Saves Edit details: the fields that changed, each with its words or with nothing ("Use automatic").
+#[tauri::command]
+pub async fn edit_save(app: AppHandle, what: What, changes: Vec<Change>) -> Result<(), String> {
+    let lib = library::library_get(app.clone()).await?;
+    {
+        let db = app.state::<Db>();
+        let mut conn = db.conn()?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        save(&tx, &lib, &what, &changes)?;
+        tx.commit().map_err(|e| e.to_string())?;
+    }
+    // Nothing about what the title is changed: the pages read it again, and no lookup starts over.
+    crate::online_work::announce(&app);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -531,6 +739,97 @@ mod tests {
         conn.execute("DELETE FROM files WHERE id = 5", []).unwrap();
         assert!(read(&conn).series.is_empty());
         assert_eq!(conn.query_row("SELECT count(*) FROM series_edits", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+    }
+
+    fn what(kind: &str, key: &str) -> What {
+        What { kind: kind.into(), key: key.into() }
+    }
+    fn change(field: &str, value: serde_json::Value) -> Change {
+        Change { field: field.into(), value: Some(value) }
+    }
+    fn field(state: &EditState, name: &str) -> (String, String, bool) {
+        let f = &state.fields[name];
+        (f.value.clone(), f.automatic.clone(), f.own)
+    }
+
+    #[test]
+    fn edit_details_shows_each_field_with_what_it_would_be_and_saves_what_changed() {
+        use serde_json::json;
+        let conn = library();
+        conn.execute(
+            r#"INSERT INTO tmdb_docs(kind, id, sub, lang, json, fetched_at) VALUES ('movie', 2, '', 'en', '{"id":2,"tagline":"Loyalty is bought.","certification":"R","originalTitle":"Ronin","genreIds":[28]}', 1)"#,
+            [],
+        )
+        .unwrap();
+        let ronin = what("movie", r"D:\Media\Films\Ronin (1998) 720p.mkv");
+        let s = state(&conn, &read(&conn), &ronin).unwrap();
+        assert_eq!(field(&s, "title"), ("Ronin".into(), "Ronin".into(), false));
+        assert_eq!(field(&s, "year"), ("1998".into(), "1998".into(), false));
+        assert_eq!(field(&s, "tagline"), ("Loyalty is bought.".into(), "Loyalty is bought.".into(), false));
+        assert_eq!(field(&s, "certification").0, "R");
+        let c = s.categories.unwrap();
+        assert_eq!((c.value, c.own, c.choices.contains(&"science-fiction".to_string()), c.choices.contains(&"scifi-fantasy".to_string())), (vec!["action".to_string()], false, true, false));
+
+        let changes = [change("title", json!("  Ronin, uncut ")), change("tagline", json!("")), change("year", json!("1999")), change("categories", json!(["thriller", "action", "thriller"]))];
+        save(&conn, &read(&conn), &ronin, &changes).unwrap();
+        // On both of its files, and read by either
+        assert_eq!(conn.query_row("SELECT count(*) FROM file_edits WHERE file_id IN (2, 3)", [], |r| r.get::<_, i64>(0)).unwrap(), 8);
+        let s = state(&conn, &read(&conn), &what("movie", r"D:\Media\Films\Ronin (1998) 1080p.mkv")).unwrap();
+        assert_eq!(field(&s, "title"), ("Ronin, uncut".into(), "Ronin".into(), true));
+        assert_eq!(field(&s, "year"), ("1999".into(), "1998".into(), true));
+        assert_eq!(field(&s, "tagline"), ("".into(), "Loyalty is bought.".into(), true), "kept as nothing");
+        assert_eq!(field(&s, "overview").2, false);
+        let c = s.categories.unwrap();
+        assert_eq!((c.value, c.automatic, c.own), (vec!["action".to_string(), "thriller".to_string()], vec!["action".to_string()], true));
+        // The page shows the same
+        let found = crate::look::info(&conn, "movie", "3").unwrap();
+        let page = crate::look::own(&conn, found, &crate::look::edits_of(&conn, "movie", "3").unwrap()).unwrap().0;
+        assert_eq!((page.tagline, page.certification.as_deref()), (None, Some("R")));
+
+        // Use automatic, one field at a time; an empty title or year is that too
+        let back = [Change { field: "tagline".into(), value: None }, change("title", json!(" ")), change("year", json!("")), Change { field: "categories".into(), value: None }];
+        save(&conn, &read(&conn), &ronin, &back).unwrap();
+        assert_eq!(conn.query_row("SELECT count(*) FROM file_edits", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+
+        // What can't be kept is refused, and nothing of it is written
+        let lib = read(&conn);
+        assert!(save(&conn, &lib, &ronin, &[change("year", json!("soon"))]).is_err());
+        assert!(save(&conn, &lib, &ronin, &[change("categories", json!(["scifi-fantasy"]))]).is_err(), "a series' pair is not a film's");
+        assert!(save(&conn, &lib, &ronin, &[change("episode_name", json!("x"))]).is_err());
+        assert!(save(&conn, &lib, &ronin, &[change("poster", json!("x"))]).is_err(), "pictures are picked, not typed");
+        assert!(save(&conn, &lib, &what("movie", "nowhere"), &[]).is_err());
+    }
+
+    #[test]
+    fn a_series_an_episode_and_a_title_tmdb_does_not_know_are_edited_too() {
+        use serde_json::json;
+        let conn = library();
+        save(&conn, &read(&conn), &what("show", "dark"), &[change("overview", json!("Mine.")), change("categories", json!(["scifi-fantasy"])), change("tagline", json!("Everything is connected."))]).unwrap();
+        let s = state(&conn, &read(&conn), &what("show", "dark")).unwrap();
+        assert_eq!(field(&s, "overview"), ("Mine.".into(), "A town.".into(), true));
+        assert_eq!(field(&s, "tagline"), ("Everything is connected.".into(), "".into(), true));
+        assert_eq!(s.categories.unwrap().value, ["scifi-fantasy"]);
+        // No answer of TMDB's is kept for it: the page still has the person's words
+        let page = crate::look::own(&conn, None, &crate::look::edits_of(&conn, "show", "dark").unwrap()).unwrap().0;
+        assert_eq!((page.tagline.as_deref(), page.cast.len()), (Some("Everything is connected."), 0));
+        assert!(crate::look::own(&conn, None, &Edits::new()).is_none());
+
+        let first = what("episode", r"D:\Media\Dark\Dark.S01E01.mkv");
+        save(&conn, &read(&conn), &first, &[change("episode_name", json!("Geheimnisse"))]).unwrap();
+        let s = state(&conn, &read(&conn), &first).unwrap();
+        assert_eq!(field(&s, "episode_name"), ("Geheimnisse".into(), "Secrets".into(), true));
+        assert_eq!((field(&s, "episode_overview").2, s.categories.is_none()), (false, true));
+        assert!(save(&conn, &read(&conn), &first, &[change("title", json!("x"))]).is_err(), "its series' name is the series'");
+    }
+
+    #[test]
+    fn a_picked_logo_is_the_pages_while_it_is_kept() {
+        let conn = library();
+        set_files(&conn, &[1], "logo", &Edit { value: Some("bbbb".into()), source: Some("own".into()), tone: Some("light".into()), ..Default::default() }).unwrap();
+        let page = crate::look::own(&conn, None, &crate::look::edits_of(&conn, "movie", "1").unwrap()).unwrap().0;
+        assert_eq!((page.logo.as_deref(), page.logo_tone.as_deref()), (Some("bbbb"), Some("light")));
+        conn.execute("DELETE FROM images WHERE hash = 'bbbb'", []).unwrap();
+        assert!(crate::look::own(&conn, None, &crate::look::edits_of(&conn, "movie", "1").unwrap()).is_none());
     }
 
     #[test]
