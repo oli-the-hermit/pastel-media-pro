@@ -189,6 +189,10 @@ pub struct Library {
     pub movies: Vec<LibVideo>,
     pub series: Vec<LibSeries>,
     pub scan_ms: u64,
+    /// What the fields a person edited were before (`edits.rs`), by title ("movie:v12", "show:dark", "episode:v5")
+    /// and field: what "Use automatic" brings back, and the name TMDB is asked by. Not for the pages.
+    #[serde(skip)]
+    pub automatic: HashMap<String, crate::edits::Was>,
 }
 
 #[derive(Default)]
@@ -904,6 +908,8 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
     let same = same_film(conn)?;
     lib.movies = group_versions(std::mem::take(&mut lib.movies), &same, &version_labels(conn)?);
     crate::categories::describe(conn, &mut lib)?;
+    // What the person wrote or picked themselves is over all of it.
+    crate::edits::apply(conn, &mut lib)?;
     // An album with no year in its tags takes the one found online with its cover.
     if lib.albums.iter().any(|a| a.year.is_none()) {
         let years: HashMap<String, u32> = conn
@@ -1038,8 +1044,6 @@ fn describe_series(conn: &Connection, series: &mut [LibSeries]) -> rusqlite::Res
         .collect::<rusqlite::Result<_>>()?;
     // The folder's own words and art first, then what was looked up, then a frame. OMDb's row only holds a rating.
     let rank = |source: &str| match source {
-        // What the person wrote themselves
-        "user" => -1,
         "nfo" => 0,
         "frame" => 2,
         _ => 1,
@@ -1054,7 +1058,6 @@ fn describe_series(conn: &Connection, series: &mut [LibSeries]) -> rusqlite::Res
             (None, None) => (rated("nfo"), None),
         };
         s.matched = mine.iter().any(|r| r.1 == "tmdb");
-        s.own = mine.iter().find(|r| r.1 == "user").map(|r| SeriesWords { title: r.8.clone(), year: r.2, overview: r.3.clone() });
         let mut named = false;
         for (_, source, year, overview, genres, _, poster, backdrop, title) in mine.into_iter().filter(|r| r.1 != "omdb") {
             // Its name as `tvshow.nfo` or TMDB writes it, over the folder's

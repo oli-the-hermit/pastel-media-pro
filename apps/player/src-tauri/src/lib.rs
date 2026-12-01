@@ -9,6 +9,7 @@ mod choices;
 pub mod corrections;
 pub mod db;
 pub mod details;
+pub mod edits;
 mod engine;
 mod focus;
 pub mod filters;

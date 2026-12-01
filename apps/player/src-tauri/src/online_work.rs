@@ -102,14 +102,16 @@ fn pending(conn: &Connection, lib: &Library) -> Vec<Job> {
         if !allowed.contains_key(&id) || clip {
             continue;
         }
+        // Asked by what it was called before the person's own edits: those change what is shown, not what it is.
+        let (name, year) = crate::edits::said(lib, &crate::edits::film_key(m), &m.title, m.year);
         if let Some(only_refresh) = open("movie", &id.to_string(), -1) {
-            if only_refresh { &mut later } else { &mut jobs }.push(Job::Movie { file_id: id, name: m.title.clone(), year: m.year });
+            if only_refresh { &mut later } else { &mut jobs }.push(Job::Movie { file_id: id, name: name.clone(), year });
         }
         // The film's other files: each has a lookup of its own.
         for v in m.versions.iter().filter(|v| v.id != m.id && !v.missing) {
             let Some(id) = file_id(&v.id).filter(|id| allowed.contains_key(id)) else { continue };
             if open("movie", &id.to_string(), -1).is_some() {
-                later.push(Job::Movie { file_id: id, name: m.title.clone(), year: m.year });
+                later.push(Job::Movie { file_id: id, name: name.clone(), year });
             }
         }
     }
@@ -120,7 +122,8 @@ fn pending(conn: &Connection, lib: &Library) -> Vec<Job> {
             continue;
         }
         if let Some(only_refresh) = open("show", &s.key, newest) {
-            if only_refresh { &mut later } else { &mut jobs }.push(Job::Show { key: s.key.clone(), name: s.title.clone(), year: s.year, episodes });
+            let (name, year) = crate::edits::said(lib, &crate::edits::series_key(s), &s.title, s.year);
+            if only_refresh { &mut later } else { &mut jobs }.push(Job::Show { key: s.key.clone(), name, year, episodes });
         }
     }
     jobs.extend(later);
@@ -631,6 +634,28 @@ mod tests {
         assert!(!switched_on(&conn));
         online::set_setting(&conn, "tmdb_on", "1").unwrap();
         assert!(switched_on(&conn));
+    }
+
+    #[test]
+    fn a_title_is_asked_about_by_what_it_was_called_before_a_persons_edits() {
+        let conn = crate::db::memory();
+        conn.execute_batch(
+            "INSERT INTO places(id, path, created_at, tmdb_enabled) VALUES (1, 'D:\\F', 1, 1);
+             INSERT INTO files(id, place_id, path, size, mtime, kind, added_at, scanned_at) VALUES (1, 1, 'D:\\F\\Heat (1995).mkv', 1, 1, 'video', 1, 1), (2, 1, 'D:\\F\\Dark\\Dark.S01E01.mkv', 1, 1, 'video', 1, 1);
+             INSERT INTO videos(file_id, kind, title, year, season, episode, duration_ms) VALUES (1, 'movie', 'Heat', 1995, NULL, NULL, 6000000), (2, 'episode', 'Dark', NULL, 1, 1, 3000000);
+             INSERT INTO file_edits(file_id, field, value, edited_at) VALUES (1, 'title', 'Fuego contra fuego', 1), (1, 'year', '1996', 1);
+             INSERT INTO series_edits(key, field, value, edited_at) VALUES ('dark', 'title', 'Dark (Netflix)', 1);",
+        )
+        .unwrap();
+        let (lib, _) = library::from_db(&conn).unwrap();
+        assert_eq!((lib.movies[0].title.as_str(), lib.series[0].title.as_str()), ("Fuego contra fuego", "Dark (Netflix)"));
+        let asked: Vec<(String, Option<u16>)> = pending(&conn, &lib)
+            .into_iter()
+            .map(|job| match job {
+                Job::Movie { name, year, .. } | Job::Show { name, year, .. } => (name, year),
+            })
+            .collect();
+        assert_eq!(asked, [("Heat".to_string(), Some(1995)), ("Dark".to_string(), None)]);
     }
 
     #[test]

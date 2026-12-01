@@ -24,8 +24,9 @@ pub fn split(conn: &Connection, files: &[i64], together: bool, name: Option<&str
     for id in files {
         put_in(conn, *id, &format!("own:{}", if together { first } else { id }))?;
         lookup::let_go(conn, *id, name.is_some());
-        // A person's name for the title it was in is not its name.
+        // A person's name for the title it was in is not its name, nor is anything else they wrote or picked for it.
         conn.execute("UPDATE overrides SET title = NULL, year = NULL WHERE file_id = ?1", [id])?;
+        crate::edits::drop_files(conn, &[*id])?;
         if let Some(name) = name {
             conn.execute(
                 "INSERT INTO overrides(file_id, kind, title, year) VALUES (?1, 'movie', ?2, ?3) ON CONFLICT(file_id) DO UPDATE SET kind = 'movie', title = excluded.title, year = excluded.year",
@@ -65,6 +66,8 @@ pub fn join(conn: &Connection, host: &[i64], files: &[i64]) -> rusqlite::Result<
             params![id, name, year],
         )?;
     }
+    // What the person wrote or picked for that title is theirs too.
+    crate::edits::copy_files(conn, host, files)?;
     Ok(())
 }
 

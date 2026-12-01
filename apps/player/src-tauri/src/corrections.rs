@@ -1,9 +1,9 @@
 //! What the person says a file is, over what its name says: a film, a clip, or an episode of a series, with a name of
-//! their own (`overrides`, `library.rs`); and what they write about a series themselves (`shows`, source `user`).
+//! their own (`overrides`, `library.rs`); and what they write about a series themselves (`series_edits`, `edits.rs`).
 //! Nothing here touches a file, and a rescan never undoes it.
 
-use crate::db::{self, Db};
-use crate::{library, lookup, online_work, parse};
+use crate::db::Db;
+use crate::{edits, library, lookup, online_work, parse};
 use rusqlite::{params, Connection};
 use serde::Deserialize;
 use tauri::{AppHandle, Manager};
@@ -78,17 +78,15 @@ pub fn unmark(conn: &Connection, file_id: i64) -> Result<(), String> {
 
 /// What the person writes about a series; what they leave empty is as it was found. All of it empty takes it away.
 pub fn describe(conn: &Connection, key: &str, title: Option<&str>, year: Option<u16>, overview: Option<&str>) -> Result<(), String> {
-    let (title, overview) = (written(title), written(overview));
-    if title.is_none() && year.is_none() && overview.is_none() {
-        conn.execute("DELETE FROM shows WHERE key = ?1 AND source = 'user'", [key])
-    } else {
-        conn.execute(
-            "INSERT OR REPLACE INTO shows(key, source, title, year, overview, fetched_at) VALUES (?1, 'user', ?2, ?3, ?4, ?5)",
-            params![key, title, year, overview, db::now()],
-        )
+    let year = year.map(|y| y.to_string());
+    for (field, value) in [("title", written(title)), ("year", year.as_deref()), ("overview", written(overview))] {
+        match value {
+            Some(v) => edits::set_series(conn, key, field, &edits::Edit { value: Some(v.to_string()), ..Default::default() }),
+            None => edits::clear_series(conn, key, field),
+        }
+        .map_err(|e| e.to_string())?;
     }
-    .map(|_| ())
-    .map_err(|e| e.to_string())
+    Ok(())
 }
 
 /// Says what files are. Returns the key of the series they joined, for episodes.
@@ -154,6 +152,7 @@ pub async fn series_describe(app: AppHandle, key: String, title: Option<String>,
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db;
 
     fn library() -> Connection {
         let conn = db::memory();
