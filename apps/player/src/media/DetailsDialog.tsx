@@ -4,15 +4,7 @@ import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
 import { standAlone, videoDetails, type Details, type Stream } from './corrections';
 import type { LibVideo } from './library';
-
-/** A language's name for its code ("jpn" → "Japanese"); the code when it isn't known. */
-function languageName(code: string): string {
-  try {
-    return new Intl.DisplayNames(['en'], { type: 'language' }).of(code) ?? code;
-  } catch {
-    return code;
-  }
-}
+import { languageName } from './watching';
 
 const day = (seconds: number) => (seconds > 0 ? new Date(seconds * 1000).toLocaleDateString(undefined, { dateStyle: 'medium' }) : '');
 

@@ -15,7 +15,7 @@ async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T
   return (await import('@tauri-apps/api/core')).invoke<T>(cmd, args);
 }
 
-const CAPS = [250, 500, 1024, 2048, 5120];
+const CAPS = [500, 1024, 2048, 4096, 8192];
 
 /** A size as people read it: "12 MB", "1.4 GB". */
 export function sizeOf(bytes: number): string {
@@ -55,7 +55,7 @@ export function StorageSettings() {
       <Field label={strings.storage.capLabel} hint={strings.storage.capHint} htmlFor="mp-cache-cap">
         <Select
           id="mp-cache-cap"
-          value={info?.capMb ?? 1024}
+          value={info?.capMb ?? 4096}
           options={caps.map((mb) => ({ value: mb, label: sizeOf(mb * 1024 * 1024) }))}
           onChange={(mb) => void invoke<CacheInfo>('cache_set_cap', { mb }).then(setInfo, failed)}
         />

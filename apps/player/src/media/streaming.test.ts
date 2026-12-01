@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Play } from './history';
 import type { LibSeries, LibVersion, LibVideo } from './library';
 import {
-  buildHome, episodesOf, keep, nextEpisode, searchStreaming, seriesState, shelve, sortSeries, sortVideos, suggestStreaming, videoState,
+  buildHome, episodesOf, keep, nextEpisode, searchStreaming, seriesState, shelve, sortSeries, sortVideos, suggestStreaming, videoState, withPeople,
 } from './streaming';
 
 let n = 0;
@@ -36,6 +36,17 @@ const play = (v: LibVideo, position: number, at: number, finished = false): [str
   { path: v.path, position, duration: v.duration ?? 0, finished, count: 1, lastPlayedAt: at },
 ];
 const none = new Map<string, Play>();
+
+it('finds titles by their people too, after those found by name, each once', () => {
+  const found = withPeople(searchStreaming(shelves, 'heat'), shelves, [{ films: [ronin.id, heat.id], series: [] }]);
+  expect(found.films).toEqual([heat, ronin]);
+  expect(withPeople(shelves, shelves, [])).toBe(shelves);
+});
+
+it('finds a series by the name of one of its episodes', () => {
+  const named: LibSeries = { id: 's9', title: 'Dark', episodes: [video('Dark', { season: 1, episode: 1, episodeTitle: 'Secrets' })] };
+  expect(searchStreaming(shelve({ movies: [], series: [named] }), 'secrets').series).toEqual([named]);
+});
 
 describe('a film with several files', () => {
   const file = (id: string, missing = false): LibVersion => ({ id, path: `D:/F/${id}.mkv`, fileName: `${id}.mkv`, duration: 6000, width: 1, height: 1, size: 1, missing, edition: null });

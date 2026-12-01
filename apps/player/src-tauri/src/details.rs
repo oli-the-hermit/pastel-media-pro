@@ -3,11 +3,11 @@
 
 use crate::db::Db;
 use crate::library;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
-#[derive(Serialize, Debug, Default, Clone, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
 pub struct Stream {
     /// "video", "audio" or "sub".
     pub kind: String,
@@ -73,7 +73,7 @@ fn streams(get: impl Fn(&str) -> Option<String>) -> Vec<Stream> {
 }
 
 #[cfg(windows)]
-fn read(mpv: &crate::engine::mpv::Mpv, path: &str, details: &mut Details) {
+pub fn read(mpv: &crate::engine::mpv::Mpv, path: &str, details: &mut Details) {
     use std::time::{Duration, Instant};
     mpv.set("hwdec", "no");
     if mpv.load(path, None, true) < 0 {

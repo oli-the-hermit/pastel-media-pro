@@ -18,7 +18,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 /// A backdrop's and an episode picture's width in the cache.
 const BACKDROP_WIDTH: u32 = 1280;
-const STILL_WIDTH: u32 = 480;
+const STILL_WIDTH: u32 = 780;
 /// Where in a video the frames for a backdrop are looked for, in percent; an episode's picture is the middle one.
 const MOMENTS: [u8; 3] = [20, 35, 50];
 /// While frames are being made, the pages hear of new ones this often at most.
@@ -73,21 +73,18 @@ pub fn liveliness(img: &RgbImage) -> f64 {
 
 /// Keeps a frame in the image cache, made `width` wide at most, and answers its hash.
 pub fn store(conn: &Connection, cache: &Path, img: &RgbImage, kind: &str, width: u32) -> Option<String> {
-    let img = image::DynamicImage::ImageRgb8(img.clone());
-    let img = if img.width() > width { img.resize(width, u32::MAX, image::imageops::FilterType::Triangle) } else { img };
-    let rgb = image::DynamicImage::ImageRgb8(img.to_rgb8());
-    let mut jpeg = vec![];
-    rgb.write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 84)).ok()?;
+    let rgb = crate::art::at_most(image::DynamicImage::ImageRgb8(img.clone()), width);
+    let jpeg = crate::art::jpeg(&rgb, 84)?;
     let mut h = blake3::Hasher::new();
     h.update(kind.as_bytes());
     h.update(&jpeg);
     let hash = h.finalize().to_hex()[..32].to_string();
     let file = cache.join(format!("{hash}.jpg"));
-    std::fs::write(&file, &jpeg).ok()?;
+    let size = crate::art::write(cache, &hash, kind, &jpeg, &rgb, "jpg")?;
     conn.execute(
         "INSERT INTO images(hash, kind, path, w, h, bytes, last_used_at, origin) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'frame')
          ON CONFLICT(hash) DO UPDATE SET last_used_at = excluded.last_used_at",
-        params![hash, kind, file.to_string_lossy(), rgb.width(), rgb.height(), jpeg.len() as i64, db::now()],
+        params![hash, kind, file.to_string_lossy(), rgb.width(), rgb.height(), size as i64, db::now()],
     )
     .ok()?;
     Some(hash)

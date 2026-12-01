@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import {
   Button, EpisodeCard, IconButton, IconCheck, IconFileVideo, IconInfo, IconMonitor, IconPlay, IconSearch, IconSettings, IconViewList, IconViewTiles,
-  IconWarning, ListRow, MediaRow, Menu, Select, TextButton, TitleGrid, TitleHeader, TitleTile, formatBytes, formatDuration, formatTime, formatTimeLeft,
+  IconWarning, ListRow, MediaRow, Menu, PersonCard, Select, TextButton, TitleGrid, TitleHeader, TitleTile, formatBytes, formatDuration, formatTime, formatTimeLeft,
   type TitleTileShape,
 } from '@pastel-studio/react';
 import { isDesktop } from '@pastel-studio/desktop';
 import { strings } from '../strings';
+import { useDark } from '../theme';
 import { tier } from './import/filters';
 import { progressOf, resumePoint, useHistory, type Play } from './history';
 import { DetailsDialog } from './DetailsDialog';
@@ -13,7 +14,7 @@ import { usePoster, usePosters, wantFrames, type LibSeries, type LibVersion, typ
 import { MarkDialog, SeriesDialog } from './MarkDialog';
 import { MatchDialog, type MatchTarget } from './MatchDialog';
 import { useMissing } from './missing';
-import { useOnline } from './online';
+import { lookOk, useOnline, useTitleInfo, type Credit, type TitleInfo } from './online';
 import { usePlayback } from './playback';
 import { useRemembered } from './remember';
 import { asVersion, isClip, leftOf, nextEpisode, seriesProgress, seriesState, videoName, videoState } from './streaming';
@@ -27,7 +28,7 @@ type TileRest = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'title'>;
  * name and its facts, the synopsis, Play), then what it holds. The pictures and words come from the art and `.nfo`
  * beside the files; a title with no backdrop of its own gets a frame of its video.
  */
-function TitlePage({ kind, title, facts, icon, poster, backdrop, overview, rating, match, onDetails, edit, play, also, note, onBack, backLabel, children }: {
+function TitlePage({ kind, title, facts, icon, poster, backdrop, overview, rating, match, info, onPerson, onDetails, edit, play, also, note, onBack, backLabel, children }: {
   kind: string;
   title: string;
   facts: string[];
@@ -40,6 +41,10 @@ function TitlePage({ kind, title, facts, icon, poster, backdrop, overview, ratin
   rating?: { value: number; source?: string | null } | null;
   /** What "Not the right title?" asks about; its button shows once a TMDB key is saved. */
   match?: MatchTarget & { matched: boolean };
+  /** What is known of the title beyond its tile. */
+  info?: TitleInfo | null;
+  /** Opens someone's page. */
+  onPerson?: (person: Credit) => void;
   /** Opens the file's name and what is in it. */
   onDetails?: () => void;
   /** What the gear does: says what the file is, or writes about a series. */
@@ -53,9 +58,16 @@ function TitlePage({ kind, title, facts, icon, poster, backdrop, overview, ratin
   backLabel: string;
   children?: ReactNode;
 }) {
-  const [image, behind] = usePosters([poster, backdrop]);
+  // The large backdrop stands for TMDB's usual one only: a person's own stays as it is.
+  const large = info?.backdrop && info.backdropOf === backdrop ? info.backdrop : backdrop;
+  const [image, behindLarge, behindUsual, drawn] = usePosters([poster, large, backdrop, info?.logo]);
+  const behind = behindLarge ?? behindUsual;
+  // A logo only where it can be seen: a white one needs the dark theme.
+  const dark = useDark();
+  const logo = info?.logoTone === (dark ? 'dark' : 'light') ? undefined : drawn;
   const online = useOnline();
   const [matching, setMatching] = useState(false);
+  const [seen, setSeen] = useState(false);
   const score = rating ? rating.value.toFixed(1) : '';
   const finds = !!match && !!online?.tmdbKey;
   // What can be done about the title itself, in the header's top right corner (ux.md §6).
@@ -89,13 +101,15 @@ function TitlePage({ kind, title, facts, icon, poster, backdrop, overview, ratin
       <TitleHeader
         overline={kind}
         title={title}
-        facts={facts}
+        logo={logo}
+        facts={info?.certification ? [...facts.slice(0, 2), info.certification, ...facts.slice(2)] : facts}
         summary={overview ?? undefined}
         rating={rating ? { value: score, source: rating.source ?? undefined, label: strings.videos.ratingLabel(rating.source, score), stars: rating.value / 2 } : undefined}
         poster={image}
         backdrop={behind}
         // With a backdrop and no poster, the picture is the backdrop: no empty poster beside the name.
         icon={behind ? undefined : icon}
+        aside={info && (info.tagline || info.crew.length > 0 || info.studios.length > 0) ? <Credits info={info} onPerson={onPerson} /> : undefined}
         tools={tools}
         toolsLabel={strings.videos.tools}
         actions={
@@ -111,9 +125,107 @@ function TitlePage({ kind, title, facts, icon, poster, backdrop, overview, ratin
       >
         {note ? <p className="mp-title-note">{note}</p> : undefined}
       </TitleHeader>
+      {match && info?.look && finds ? (
+        <LookNote
+          reasons={info.reasons}
+          onFind={() => setMatching(true)}
+          onRight={() => void lookOk(match.kind, match.key).then(() => setSeen(true))}
+          hidden={seen}
+        />
+      ) : undefined}
       {match ? <MatchDialog target={matching ? match : null} onClose={() => setMatching(false)} /> : undefined}
       {children}
     </div>
+  );
+}
+
+/** Who made it, by name, each to open; its tagline over them. */
+function Credits({ info, onPerson }: { info: TitleInfo; onPerson?: (person: Credit) => void }) {
+  const crew = (jobs: string[]) => info.crew.filter((p, i, all) => !!p.role && jobs.includes(p.role) && all.findIndex((x) => x.id === p.id && !!x.role && jobs.includes(x.role)) === i).slice(0, 3);
+  const lines: [string, Credit[]][] = [
+    [strings.videos.director, crew(['Director'])],
+    [strings.videos.creator, crew(['Creator'])],
+    [strings.videos.writer, crew(['Screenplay', 'Writer', 'Novel'])],
+    [strings.videos.composer, crew(['Original Music Composer']).slice(0, 1)],
+  ];
+  const studio = info.studios.slice(0, 2).join(', ');
+  return (
+    <div className="mp-credits">
+      {info.tagline ? <p className="mp-tagline">{info.tagline}</p> : undefined}
+      <dl>
+        {lines
+          .filter(([, people]) => people.length > 0)
+          .map(([name, people]) => (
+            <div key={name}>
+              <dt>{name}</dt>
+              {people.map((p) => (
+                <dd key={p.id} className={onPerson ? 'is-link' : undefined}>
+                  {onPerson ? (
+                    <TextButton size="xs" surface={0} onClick={() => onPerson(p)}>
+                      {p.name}
+                    </TextButton>
+                  ) : (
+                    p.name
+                  )}
+                </dd>
+              ))}
+            </div>
+          ))}
+        {studio ? (
+          <div>
+            <dt>{strings.videos.studio}</dt>
+            <dd>{studio}</dd>
+          </div>
+        ) : undefined}
+      </dl>
+    </div>
+  );
+}
+
+export function CastCard({ person, onOpen, ...rest }: { person: Credit; onOpen: (person: Credit) => void }) {
+  const face = usePoster(person.face, 'full');
+  return <PersonCard name={person.name} part={person.role ?? undefined} image={face} onClick={() => onOpen(person)} {...rest} />;
+}
+
+/** Who plays in a title, as a row of faces. */
+function Cast({ info, onOpen }: { info: TitleInfo; onOpen?: (person: Credit) => void }) {
+  if (!onOpen || info.cast.length === 0) return null;
+  return (
+    <MediaRow title={strings.videos.cast} headingLevel={3}>
+      {info.cast.slice(0, 16).map((p) => (
+        <CastCard key={`${p.id}-${p.role ?? ''}`} person={p} onOpen={onOpen} />
+      ))}
+    </MediaRow>
+  );
+}
+
+/** An unsure match, said on its own page: why, and the two things to do about it. */
+function LookNote({ reasons, hidden, onRight, onFind }: { reasons: string[]; hidden: boolean; onRight: () => void; onFind: () => void }) {
+  if (hidden) return null;
+  const why = reasons.map((r) => (strings.look.reasons as Record<string, string>)[r]).filter(Boolean).join(', ');
+  return (
+    <div className="mp-look-note" role="note">
+      <IconWarning size={18} />
+      <span>{strings.look.unsure(why)}</span>
+      <Button size="sm" onClick={onRight}>
+        {strings.look.right}
+      </Button>
+      <Button size="sm" variant="tonal" onClick={onFind}>
+        {strings.look.find}
+      </Button>
+    </div>
+  );
+}
+
+/** More of the library that belongs with a film: a row of tiles, or nothing. */
+function MoreRow({ title, films, history, onOpen }: { title: string; films: LibVideo[]; history: History; onOpen: (video: LibVideo) => void }) {
+  if (films.length === 0) return null;
+  return (
+    <MediaRow title={title} headingLevel={3}>
+      {films.map((v) => (
+        <VideoTile key={v.id} video={v} history={history} onClick={() => onOpen(v)} />
+      ))}
+    </MediaRow>
   );
 }
 
@@ -124,13 +236,13 @@ export const lengthOf = (v: LibVideo) => (v.duration ? (v.duration < 60 ? format
 function movieFacts(v: LibVideo): string[] {
   const lines = tier(v);
   const known = v.matched || v.overview || v.year;
-  return [v.year ? String(v.year) : '', lengthOf(v), (v.genres ?? []).join(', '), lines ? strings.review.lines(lines) : '', known ? '' : v.fileName].filter(Boolean);
+  return [v.year ? String(v.year) : '', lengthOf(v), (v.genres ?? []).join(', '), lines ? strings.review.lines(lines) : '', v.hdr ?? '', v.channels ?? '', known ? '' : v.fileName].filter(Boolean);
 }
 
 /** A version of a film, to choose by: its picture, its cut, its size. */
 function versionLabel(v: LibVersion): string {
   const lines = tier(v);
-  return [lines ? strings.review.lines(lines) : '', v.edition ?? '', v.size > 0 ? formatBytes(v.size) : '', v.missing ? strings.missing.short : ''].filter(Boolean).join(' · ') || v.fileName;
+  return [lines ? strings.review.lines(lines) : '', v.hdr ?? '', v.edition ?? '', v.size > 0 ? formatBytes(v.size) : '', v.missing ? strings.missing.short : ''].filter(Boolean).join(' · ') || v.fileName;
 }
 
 /** What is left of a video that was started, as a tile or a row says it; empty when it was not. */
@@ -220,8 +332,12 @@ export function SeriesGrid({ series, history, label, onOpen }: { series: LibSeri
  * A film's or a clip's title page. Left part-way, its Play picks up there, with Start over beside it. A film with
  * several files is one title: which of them plays is chosen beside Play.
  */
-export function VideoTitle({ video: title, backLabel, onBack, onMarked }: {
+export function VideoTitle({ video: title, films = [], onOpen, onPerson, backLabel, onBack, onMarked }: {
   video: LibVideo;
+  /** The library's films, for what else belongs with this one. */
+  films?: LibVideo[];
+  onOpen?: (video: LibVideo) => void;
+  onPerson?: (person: Credit) => void;
   backLabel: string;
   onBack: () => void;
   /** The file was marked as something: the key of the series it is in now, if any. */
@@ -237,6 +353,8 @@ export function VideoTitle({ video: title, backLabel, onBack, onMarked }: {
   const version = versions.find((v) => v.path === asked);
   const video = version ? asVersion(title, version) : title;
   const left = resumePoint(history.get(video.path));
+  const info = useTitleInfo('movie', title.path, title);
+  const among = (ids: string[]) => films.filter((f) => f.id !== title.id && (ids.includes(f.id) || !!f.versions?.some((v) => ids.includes(v.id))));
   // No backdrop yet: one is made from the video, ahead of the rest of the library's.
   const { path, backdrop, missing: gone } = video;
   useEffect(() => {
@@ -278,6 +396,8 @@ export function VideoTitle({ video: title, backLabel, onBack, onMarked }: {
         </>
       }
       note={video.missing ? strings.missing.short : undefined}
+      info={info}
+      onPerson={onPerson}
       onDetails={() => setDetails(true)}
       edit={{ label: strings.mark.title, onClick: () => setMarking(true) }}
       onBack={onBack}
@@ -285,15 +405,22 @@ export function VideoTitle({ video: title, backLabel, onBack, onMarked }: {
     >
       <DetailsDialog video={details ? video : null} onClose={() => setDetails(false)} />
       <MarkDialog video={marking ? video : null} onClose={() => setMarking(false)} onDone={onMarked} />
+      {info && onOpen ? (
+        <>
+          <Cast info={info} onOpen={onPerson} />
+          <MoreRow title={info.collection ?? ''} films={among(info.inCollection)} history={history} onOpen={onOpen} />
+          <MoreRow title={strings.videos.similar} films={among(info.similar)} history={history} onOpen={onOpen} />
+        </>
+      ) : undefined}
     </TitlePage>
   );
 }
 
 /** One episode as a card of the row: its picture (a frame of the video), number, name, length and how far it was watched. */
-function EpisodeTile({ episode, history, current, onOpen, ...rest }: TileRest & { episode: LibVideo; history: History; current: boolean; onOpen: () => void }) {
+export function EpisodeTile({ episode, history, current, onOpen, ...rest }: TileRest & { episode: LibVideo; history: History; current: boolean; onOpen: () => void }) {
   const image = usePoster(episode.still ?? episode.backdrop);
   const play = history.get(episode.path);
-  const number = strings.videos.episodeNumber(episode.episode);
+  const number = strings.videos.episodeNumber(episode.episode, episode.lastEpisode);
   return (
     <EpisodeCard
       title={episode.episodeTitle || number}
@@ -316,12 +443,12 @@ function EpisodeTile({ episode, history, current, onOpen, ...rest }: TileRest & 
 type EpisodeView = 'list' | 'row';
 
 /** Episodes with no season (most anime releases) are listed under this one. */
-const NO_SEASON = -1;
-const seasonOf = (e: LibVideo) => e.season ?? NO_SEASON;
-const seasonName = (s: number) => strings.videos.season(s === NO_SEASON ? null : s);
+export const NO_SEASON = -1;
+export const seasonOf = (e: LibVideo) => e.season ?? NO_SEASON;
+export const seasonName = (s: number) => strings.videos.season(s === NO_SEASON ? null : s);
 
 /** A series' seasons in order. */
-function seasonsOf(series: LibSeries): number[] {
+export function seasonsOf(series: LibSeries): number[] {
   return [...new Set(series.episodes.map(seasonOf))].sort((a, b) => a - b);
 }
 
@@ -329,13 +456,14 @@ function seasonsOf(series: LibSeries): number[] {
  * A series' title page: its seasons and episodes, each with what was watched of it. Once the series was started,
  * Play goes on with it (the episode left part-way, or the next one) and the page opens on that episode's season.
  */
-export function SeriesTitle({ series, backLabel, onBack }: { series: LibSeries; backLabel: string; onBack: () => void }) {
+export function SeriesTitle({ series, backLabel, onBack, onPerson }: { series: LibSeries; backLabel: string; onBack: () => void; onPerson?: (person: Credit) => void }) {
   const playback = usePlayback();
   const history = useHistory();
   const missing = useMissing();
   const [editing, setEditing] = useState(false);
   /** An episode whose file's details are shown, or that is being marked as something else. */
   const [asking, setAsking] = useState<{ about: 'details' | 'mark'; episode: LibVideo } | null>(null);
+  const info = useTitleInfo('show', series.key, series);
   const seasons = useMemo(() => seasonsOf(series), [series]);
   const started = seriesState(series, history) !== 'unwatched';
   const next = started ? nextEpisode(series, history) : null;
@@ -355,7 +483,7 @@ export function SeriesTitle({ series, backLabel, onBack }: { series: LibSeries; 
     const card = document.querySelector<HTMLElement>(`[data-episode-id="${CSS.escape(goesOn)}"]`);
     card?.scrollIntoView?.({ inline: 'start', block: 'nearest' });
   }, [view, goesOn, season]);
-  const open = (e: LibVideo) => (e.missing ? missing.find({ path: e.path, name: e.fileName }) : playback.playVideo(e));
+  const open = (e: LibVideo) => (e.missing ? missing.find({ path: e.path, name: e.fileName }) : playback.playVideo(e, { source: { series } }));
   // The pictures the season shown lacks (and the series' backdrop) are made first, from the episodes themselves.
   const lacking = episodes.filter((e) => !e.still && !e.missing).map((e) => e.path).join('\n');
   const anyEpisode = episodes.find((e) => !e.missing)?.path ?? '';
@@ -383,9 +511,11 @@ export function SeriesTitle({ series, backLabel, onBack }: { series: LibSeries; 
       match={series.key ? { kind: 'show', key: series.key, name: series.title, year: series.year, matched: !!series.matched } : undefined}
       play={
         first
-          ? { label: (resumes ? strings.videos.resumeFrom : strings.videos.playFrom)(first.season, first.episode), onClick: () => playback.playVideo(first) }
+          ? { label: (resumes ? strings.videos.resumeFrom : strings.videos.playFrom)(first.season, first.episode), onClick: () => playback.playVideo(first, { source: { series } }) }
           : null
       }
+      info={info}
+      onPerson={onPerson}
       edit={series.key ? { label: strings.mark.editSeries, onClick: () => setEditing(true) } : undefined}
       onBack={onBack}
       backLabel={backLabel}
@@ -429,7 +559,7 @@ export function SeriesTitle({ series, backLabel, onBack }: { series: LibSeries; 
                 <ListRow
                   className={e.missing ? 'is-missing' : undefined}
                   icon={e.missing ? <IconWarning size={18} /> : watched ? <IconCheck size={18} /> : <IconPlay size={18} />}
-                  title={strings.videos.episodeRow(e.episode, e.episodeTitle)}
+                  title={strings.videos.episodeRow(e.episode, e.episodeTitle, e.lastEpisode)}
                   description={[lengthOf(e), e.missing ? strings.missing.short : watched ? strings.videos.watched : leftLabel(e, history), e.episode == null ? e.fileName : '']
                     .filter(Boolean)
                     .join(' · ')}
@@ -452,6 +582,7 @@ export function SeriesTitle({ series, backLabel, onBack }: { series: LibSeries; 
         </div>
         )}
       </section>
+      {info ? <Cast info={info} onOpen={onPerson} /> : undefined}
       <SeriesDialog series={editing ? series : null} onClose={() => setEditing(false)} />
       <DetailsDialog video={asking?.about === 'details' ? asking.episode : null} onClose={() => setAsking(null)} />
       <MarkDialog video={asking?.about === 'mark' ? asking.episode : null} series={series} onClose={() => setAsking(null)} />

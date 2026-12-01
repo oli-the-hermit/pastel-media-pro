@@ -30,6 +30,62 @@ body {
   box-shadow: 0 0 0 100vmax var(--ps-bg);
 }
 
+/* Full screen: the player lies over the whole window. The rest of the page is not drawn: the picture is behind it. */
+.mp-full-screen .mp-app-layer {
+  visibility: hidden;
+}
+.mp-full-screen .mp-video {
+  position: fixed;
+  inset: 0;
+  z-index: var(--ps-z-sticky);
+  visibility: visible;
+}
+.mp-full-screen .mp-video > .mp-video-player {
+  border-radius: 0;
+}
+/* The player holds the focus for its keys from the start: no ring around a film. Its controls show theirs. */
+.mp-video-player:focus-visible {
+  outline: none;
+}
+
+/* A series' episodes, over the end side of the picture. */
+.mp-episodes-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-12);
+  min-height: 0;
+  padding: var(--ps-space-16);
+}
+.mp-episodes-panel-list {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--ps-space-16);
+  min-height: 0;
+  overflow-y: auto;
+}
+.mp-episode-in-panel {
+  --ps-episode-card-width: 100%;
+
+  flex: none;
+}
+
+/* A video that ended: what to do now, over its last frame. */
+.mp-end {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--ps-space-32);
+  min-height: 100%;
+  padding: calc(var(--ps-space-48) * 2) var(--ps-space-48);
+}
+.mp-end-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--ps-space-12);
+}
+
 /* The app sits in a positioned layer after the browser's video element, so it paints above it. */
 .mp-app-layer {
   position: relative;
@@ -371,6 +427,179 @@ body {
 .mp-title-note {
   margin: 0 0 var(--ps-space-8);
   color: var(--ps-warning);
+}
+
+/* Who made a title, beside its text: each by name, to open. */
+.mp-credits {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-14);
+}
+
+.mp-credits dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ps-space-14) var(--ps-space-32);
+  margin: 0;
+}
+
+.mp-credits dt {
+  color: var(--ps-text-2);
+  font-size: var(--ps-font-size-xs);
+}
+
+.mp-credits dd {
+  margin: 0;
+  color: var(--ps-text-1);
+}
+
+/* A name that opens a person lines up with its label, not with its own padding. */
+.mp-credits dd.is-link {
+  margin-inline-start: calc(var(--ps-space-6) * -1);
+}
+
+.mp-tagline {
+  margin: 0;
+  font-style: italic;
+}
+
+/* Someone's page: their face beside their name and a few words. */
+.mp-person {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--ps-space-32);
+}
+
+.mp-person-about {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--ps-space-10);
+  max-width: calc(var(--ps-space-48) * 16);
+}
+
+.mp-person h2,
+.mp-person p {
+  margin: 0;
+}
+
+.mp-person h2 {
+  font-size: var(--ps-font-size-3xl);
+}
+
+.mp-person-facts {
+  color: var(--ps-text-2);
+}
+
+.mp-person-bio {
+  color: var(--ps-text-2);
+  line-height: var(--ps-leading-normal);
+  white-space: pre-line;
+}
+
+.mp-person-bio.is-short {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+}
+
+.mp-person-face {
+  flex: none;
+  width: calc(var(--ps-space-48) * 4);
+  aspect-ratio: 1;
+  overflow: hidden;
+  border-radius: var(--ps-radius-round);
+  background: var(--ps-surface-2);
+}
+
+.mp-person-face > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 20%;
+}
+
+/* A title that is not in the library: shown, not opened. */
+.mp-known-away {
+  cursor: default;
+  opacity: 0.6;
+}
+
+/* An unsure match, said on its own page. */
+.mp-look-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ps-space-10);
+  padding: var(--ps-space-10) var(--ps-space-16);
+  border-radius: var(--ps-radius-lg);
+  background: var(--ps-warning-container);
+  color: var(--ps-text-1);
+}
+
+.mp-look-note > span {
+  flex: 1;
+  min-width: calc(var(--ps-space-48) * 4);
+}
+
+.mp-look-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-6);
+  max-height: 60vh;
+  overflow: auto;
+}
+
+.mp-look-row {
+  display: flex;
+  align-items: center;
+  gap: var(--ps-space-14);
+  padding: var(--ps-space-10) var(--ps-space-14);
+  border-radius: var(--ps-radius-lg);
+  background: var(--ps-surface-2);
+}
+
+.mp-look-poster {
+  flex: none;
+  width: var(--ps-space-48);
+  aspect-ratio: 2 / 3;
+  overflow: hidden;
+  border-radius: var(--ps-radius-sm);
+  background: var(--ps-surface-3);
+}
+
+.mp-look-poster > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.mp-look-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--ps-space-4);
+  min-width: 0;
+}
+
+.mp-look-file {
+  color: var(--ps-text-2);
+  font-size: var(--ps-font-size-sm);
+  overflow-wrap: anywhere;
+}
+
+.mp-look-reasons,
+.mp-look-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ps-space-6);
+}
+
+.mp-look-actions {
+  flex: none;
 }
 
 /* Which of a film's files plays, beside Play. */

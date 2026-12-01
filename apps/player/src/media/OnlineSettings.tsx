@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Button, EmptyState, Field, IconRefresh, PasswordField, Select, Switch } from '@pastel-studio/react';
 import { isDesktop } from '@pastel-studio/desktop';
 import { useNotify } from '../shell/notify';
+import { LookDialog } from './LookDialog';
 import { strings } from '../strings';
 import { lookUpNow, refreshOnline, setAlbumCovers, setKey, setLanguage, setPlace, useOnline, type OnlineStatus, type Service } from './online';
 
@@ -74,6 +75,7 @@ function progress(s: OnlineStatus): string {
  * folder's own switch, Look up now, and the optional OMDb key for IMDb ratings.
  */
 export function OnlineSettings() {
+  const [looking, setLooking] = useState(false);
   const notify = useNotify();
   const status = useOnline();
   // Lookups move on by themselves while this is open.
@@ -98,7 +100,13 @@ export function OnlineSettings() {
               <Button variant="tonal" size="sm" icon={<IconRefresh />} onClick={() => void lookUpNow().catch(failed)}>
                 {strings.online.lookUpNow}
               </Button>
+              {status.look > 0 ? (
+                <Button size="sm" onClick={() => setLooking(true)}>
+                  {strings.look.open(status.look)}
+                </Button>
+              ) : undefined}
             </div>
+            <LookDialog open={looking} onClose={() => setLooking(false)} />
           </Field>
           <Field label={strings.online.languageLabel} hint={strings.online.languageHint} htmlFor="mp-online-language">
             <Select

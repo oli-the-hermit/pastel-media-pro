@@ -3,7 +3,7 @@
  * can do about it. Nothing here asks the internet: the desktop app does, with a key that stays in the system's
  * keychain. The window only ever learns whether a key is saved.
  */
-import { useEffect, useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { isDesktop } from '@pastel-studio/desktop';
 
 /** A library folder's own switch. */
@@ -21,6 +21,8 @@ export interface OnlineStatus {
   places: PlaceSwitch[];
   matched: number;
   unmatched: number;
+  /** How many want a person's look: no match, or an unsure one. */
+  look: number;
   waiting: number;
   /** Why lookups stopped: the key was refused, there is no connection, or TMDB has a fault. */
   trouble: 'key' | 'offline' | 'service' | null;
@@ -111,6 +113,157 @@ export function posterOf(path: string | null): Promise<string | undefined> {
 /** The person's own answer: a film by its file's path or a series by its key is this TMDB title, or has no match (`null`). */
 export const setMatch = (kind: TitleKind, key: string, tmdbId: number | null) =>
   invoke<void>('online_set_match', { kind, key, external: tmdbId == null ? null : `tmdb:${tmdbId}` });
+
+/** A title that wants a person's look. */
+export interface Look {
+  kind: TitleKind;
+  /** A film's file's path, or a series' key. */
+  key: string;
+  name: string;
+  /** What it was taken for; nothing when nothing was found. */
+  found: string | null;
+  year: number | null;
+  poster: string | null;
+  reasons: string[];
+}
+
+export const lookList = () => invoke<Look[]>('look_list');
+/** It is right as it is, or has no match and needs none. */
+export const lookOk = (kind: TitleKind, key: string) => invoke<void>('look_ok', { kind, key }).then(() => refreshOnline());
+/** Asks TMDB again about one title. */
+export const refreshTitle = (kind: TitleKind, key: string) => invoke<void>('title_refresh', { kind, key });
+
+export interface Credit {
+  /** TMDB's number of the person. */
+  id: number;
+  name: string;
+  role: string | null;
+  /** Their face (a picture's hash), once it was fetched. */
+  face: string | null;
+}
+
+/** What is known of one title, beyond its tile. */
+export interface TitleInfo {
+  tagline: string | null;
+  certification: string | null;
+  originalTitle: string | null;
+  status: string | null;
+  cast: Credit[];
+  crew: Credit[];
+  studios: string[];
+  collection: string | null;
+  /** Films of the library in the same collection, and titles of it like this one: videos' ids, or series' keys. */
+  inCollection: string[];
+  similar: string[];
+  /** Its name as it is drawn, and where that can be seen; a large backdrop, which belongs to TMDB's usual one. */
+  logo: string | null;
+  logoTone: 'light' | 'dark' | 'mixed' | null;
+  backdrop: string | null;
+  backdropOf: string | null;
+  look: boolean;
+  reasons: string[];
+}
+
+/** Someone of a cast or crew, and the library's titles they are in: videos' ids, and series' keys. */
+export interface PersonInfo {
+  id: number;
+  name: string;
+  face: string | null;
+  /** What they did in these: "cast", "Director"… */
+  parts: string[];
+  films: string[];
+  series: string[];
+}
+
+/** A title someone is known for. */
+export interface Known {
+  kind: 'movie' | 'tv';
+  id: number;
+  title: string;
+  year: number | null;
+  part: string | null;
+  posterPath: string | null;
+  /** The library's: a video's id or a series' key. */
+  owned: string | null;
+}
+
+/** A few words about someone. */
+export interface About {
+  name: string;
+  biography: string | null;
+  /** "1930-05-31". */
+  born: string | null;
+  died: string | null;
+  birthplace: string | null;
+  department: string | null;
+  photo: string | null;
+  known: Known[];
+}
+
+export const personInfo = (id: number) => invoke<PersonInfo | null>('person_get', { id });
+export const personAbout = (id: number) => invoke<About | null>('person_about', { id });
+
+const NOBODY: PersonInfo[] = [];
+
+/** The library's people whose name has what was typed, a moment after the typing stops. */
+export function usePeople(query: string): PersonInfo[] {
+  const [found, setFound] = useState<{ query: string; people: PersonInfo[] }>({ query: '', people: NOBODY });
+  const asked = query.trim();
+  // Faces that were not here yet are fetched, and come a moment later.
+  const pictures = useArts();
+  useEffect(() => {
+    if (asked.length < 2 || !isDesktop()) return;
+    let alive = true;
+    const id = window.setTimeout(() => {
+      void invoke<PersonInfo[]>('people_find', { query: asked }).then((people) => alive && setFound({ query: asked, people }), () => {});
+    }, 150);
+    return () => {
+      alive = false;
+      window.clearTimeout(id);
+    };
+  }, [asked, pictures]);
+  // Those of the words before stay until the new ones are there; an empty search finds nobody.
+  return asked.length < 2 ? NOBODY : found.people;
+}
+
+/** Counts the pictures that came for what is open (a logo, faces): what shows them reads again. */
+let arts = 0;
+const artListeners = new Set<() => void>();
+let hearing = false;
+function useArts(): number {
+  useEffect(() => {
+    if (hearing || !isDesktop()) return;
+    hearing = true;
+    void import('@tauri-apps/api/event').then(({ listen }) =>
+      listen('library://art', () => {
+        arts += 1;
+        artListeners.forEach((l) => l());
+      }),
+    );
+  }, []);
+  return useSyncExternalStore(
+    (l) => {
+      artListeners.add(l);
+      return () => artListeners.delete(l);
+    },
+    () => arts,
+  );
+}
+
+/** What is known of a title; read again when the library changes, and when pictures of it came. `null` while it is read and when nothing is known. */
+export function useTitleInfo(kind: TitleKind, key: string | undefined, stamp: unknown): TitleInfo | null {
+  const [info, setInfo] = useState<TitleInfo | null>(null);
+  const pictures = useArts();
+  useEffect(() => {
+    if (!key || !isDesktop()) return;
+    let alive = true;
+    void invoke<TitleInfo | null>('title_get', { kind, key }).then((i) => alive && setInfo(i), () => {});
+    return () => {
+      alive = false;
+    };
+  }, [kind, key, stamp, pictures]);
+  return info;
+}
 
 /** For tests. */
 export function resetOnline(next: OnlineStatus | null = null): void {

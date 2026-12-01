@@ -45,6 +45,8 @@ export interface LibVideo {
   year: number | null;
   season: number | null;
   episode: number | null;
+  /** The last episode of a file that holds several. */
+  lastEpisode?: number | null;
   /** An episode's own title, when its file name gives one. */
   episodeTitle: string | null;
   fileName: string;
@@ -56,6 +58,8 @@ export interface LibVideo {
   /** From a `.nfo` or a sidecar beside the file. */
   overview?: string | null;
   genres?: string[];
+  /** What it is grouped by (the desktop app's `categories.rs`): "anime", "drama"… */
+  categories?: string[];
   /** Images in the library's cache (`usePoster`): the art beside the file, or for a backdrop that has none, a frame of the video. */
   poster?: string | null;
   backdrop?: string | null;
@@ -72,6 +76,9 @@ export interface LibVideo {
   missing?: boolean;
   /** In bytes; 0 when it is not known. */
   size?: number;
+  /** "HDR10" or "HLG", and the most channels of its audio ("5.1"): read in the background. */
+  hdr?: string | null;
+  channels?: string | null;
   /** "film" or "clip", when the person said which; otherwise its length says it. */
   shelf?: 'film' | 'clip' | null;
   /** The person said what this file is. */
@@ -89,6 +96,7 @@ export interface LibVersion {
   width: number | null;
   height: number | null;
   size: number;
+  hdr?: string | null;
   missing: boolean;
   /** What its name says it is ("Director's cut"), when it does. */
   edition: string | null;
@@ -113,6 +121,8 @@ export interface LibSeries {
   year?: number | null;
   overview?: string | null;
   genres?: string[];
+  /** What it is grouped by, as a film is. */
+  categories?: string[];
   rating?: number | null;
   ratingSource?: string | null;
   /** TMDB knows this series. */
@@ -162,7 +172,6 @@ const changed = new Set<() => void>();
 export function libraryChanged() {
   version += 1;
   covers.clear();
-  images.clear();
   changed.forEach((l) => l());
 }
 
@@ -253,44 +262,86 @@ export function useCovers(albumIds: readonly string[]): Record<string, string> {
   return urls;
 }
 
-const images = new Map<string, Promise<string | undefined>>();
+/** A picture as a tile shows it, or whole. */
+export type PictureSize = 'tile' | 'full';
 
-/** An image of the library's cache, asked for once. */
-function loadImage(hash: string): Promise<string | undefined> {
-  if (!images.has(hash)) images.set(hash, invoke<string | null>('library_image', { hash }).then((c) => c ?? undefined, () => undefined));
-  return images.get(hash)!;
+/**
+ * Whether the app's own address for pictures reaches the window: asked once, with a picture of one point. Where it
+ * doesn't, pictures come as data, as they did before.
+ */
+let addressed: boolean | undefined;
+let asking: Promise<boolean> | undefined;
+
+function address(name: string): string {
+  // As Tauri makes the address of a protocol of the app's own (the browser bridge has its own way).
+  const internals = (window as unknown as { __TAURI_INTERNALS__?: { convertFileSrc?: (path: string, protocol?: string) => string } }).__TAURI_INTERNALS__;
+  return internals?.convertFileSrc?.(name, 'pmp-art') ?? '';
 }
 
-/** A poster or backdrop from the library's image cache (made once by the import), or nothing. */
-export function usePoster(hash: string | null | undefined): string | undefined {
-  const [url, setUrl] = useState<string | undefined>();
+function askAddress(): Promise<boolean> {
+  asking ??= new Promise<boolean>((resolve) => {
+    const src = address('ping');
+    if (!src) return resolve(false);
+    const probe = new Image();
+    probe.onload = () => resolve(true);
+    probe.onerror = () => resolve(false);
+    probe.src = src;
+  }).then((yes) => (addressed = yes));
+  return asking;
+}
+
+const nameOf = (hash: string, size: PictureSize) => (size === 'tile' ? `${hash}-s` : hash);
+const images = new Map<string, Promise<string | undefined>>();
+
+/** A picture of the library's cache: its address, or its data. A hash is its content, so it is asked for once. */
+function loadImage(hash: string, size: PictureSize): Promise<string | undefined> {
+  const name = nameOf(hash, size);
+  if (!images.has(name)) {
+    const found = askAddress()
+      .then((yes) => (yes ? address(name) : invoke<string | null>('library_image', { hash: name }).then((c) => c ?? undefined)))
+      .catch(() => undefined);
+    images.set(name, found);
+    // One that isn't there now may come (its file is written after its name is known).
+    void found.then((url) => !url && images.delete(name));
+  }
+  return images.get(name)!;
+}
+
+/** The address at once, when it is known to work: nothing is drawn empty first. */
+const atOnce = (hash: string | null | undefined, size: PictureSize) => (hash && addressed ? address(nameOf(hash, size)) : undefined);
+
+/** A picture from the library's image cache, or nothing. The one shown stays until the next one is there. */
+export function usePoster(hash: string | null | undefined, size: PictureSize = 'tile'): string | undefined {
+  const [url, setUrl] = useState<string | undefined>(() => atOnce(hash, size));
   useEffect(() => {
-    setUrl(undefined);
-    if (!hash || !isDesktop()) return;
+    if (!hash || !isDesktop()) {
+      setUrl(undefined);
+      return;
+    }
     let alive = true;
-    void loadImage(hash).then((u) => alive && setUrl(u));
+    void loadImage(hash, size).then((u) => alive && setUrl(u));
     return () => {
       alive = false;
     };
-  }, [hash]);
+  }, [hash, size]);
   return url;
 }
 
-/** Several images of the cache at once (Home's banner), in the order asked; nothing where there is none. */
-export function usePosters(hashes: readonly (string | null | undefined)[]): (string | undefined)[] {
+/** Several pictures of the cache at once (Home's banner), in the order asked; nothing where there is none. */
+export function usePosters(hashes: readonly (string | null | undefined)[], size: PictureSize = 'full'): (string | undefined)[] {
   const [urls, setUrls] = useState<Record<string, string>>({});
   const wanted = hashes.map((h) => h ?? '').join('|');
   useEffect(() => {
     if (!isDesktop()) return;
     let alive = true;
     for (const hash of wanted.split('|')) {
-      if (hash) void loadImage(hash).then((u) => alive && u && setUrls((known) => (known[hash] === u ? known : { ...known, [hash]: u })));
+      if (hash) void loadImage(hash, size).then((u) => alive && u && setUrls((known) => (known[hash] === u ? known : { ...known, [hash]: u })));
     }
     return () => {
       alive = false;
     };
-  }, [wanted]);
-  return hashes.map((h) => (h ? urls[h] : undefined));
+  }, [wanted, size]);
+  return hashes.map((h) => (h ? (urls[h] ?? atOnce(h, size)) : undefined));
 }
 
 /**

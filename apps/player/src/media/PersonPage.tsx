@@ -1,0 +1,146 @@
+import { useEffect, useState, type ButtonHTMLAttributes } from 'react';
+import { IconFileVideo, IconMonitor, MediaRow, TextButton, TitleTile } from '@pastel-studio/react';
+import { strings } from '../strings';
+import type { Play } from './history';
+import { usePoster, type LibSeries, type LibVideo } from './library';
+import { personAbout, personInfo, posterOf, type About, type Known, type PersonInfo } from './online';
+import { SeriesGrid, VideoGrid } from './VideoPages';
+
+type History = ReadonlyMap<string, Play>;
+
+/** Who a page is about, as the title it was opened from names them. */
+export interface PersonRef {
+  id: number;
+  name: string;
+  face?: string | null;
+}
+
+const day = (date: string) => {
+  const d = new Date(`${date}T12:00:00`);
+  return Number.isNaN(d.getTime()) ? date : d.toLocaleDateString(undefined, { dateStyle: 'long' });
+};
+
+/** How old someone is, or was. */
+function ageOf(born: string, died: string | null): number | null {
+  const [a, b] = [new Date(born), died ? new Date(died) : new Date()];
+  if (Number.isNaN(a.getTime()) || Number.isNaN(b.getTime())) return null;
+  const before = b.getMonth() < a.getMonth() || (b.getMonth() === a.getMonth() && b.getDate() < a.getDate());
+  return b.getFullYear() - a.getFullYear() - (before ? 1 : 0);
+}
+
+/** One line of facts: what they do, when and where they were born, when they died. */
+function factsOf(about: About): string[] {
+  const age = about.born ? ageOf(about.born, about.died) : null;
+  return [
+    about.department ? (strings.person.departments[about.department] ?? about.department) : '',
+    about.born ? strings.person.born(day(about.born), about.died ? null : age) : '',
+    about.birthplace ?? '',
+    about.died ? strings.person.died(day(about.died), age) : '',
+  ].filter(Boolean);
+}
+
+/** A title someone is known for: one of the library's opens, another only says what it is. */
+function KnownTile({ known, onOpen, ...rest }: { known: Known; onOpen?: () => void } & Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'title'>) {
+  const [poster, setPoster] = useState<string>();
+  useEffect(() => {
+    let alive = true;
+    void posterOf(known.posterPath).then((p) => alive && setPoster(p));
+    return () => {
+      alive = false;
+    };
+  }, [known.posterPath]);
+  return (
+    <TitleTile
+      shape="poster"
+      title={known.title}
+      subtitle={[known.year ? String(known.year) : '', onOpen ? strings.person.here : ''].filter(Boolean).join(' · ') || undefined}
+      image={poster}
+      icon={known.kind === 'movie' ? <IconFileVideo size={32} /> : <IconMonitor size={32} />}
+      aria-disabled={onOpen ? undefined : true}
+      className={onOpen ? undefined : 'mp-known-away'}
+      onClick={onOpen}
+      {...rest}
+    />
+  );
+}
+
+/**
+ * Someone's page: their face, a few words about them, what they are known for, and the titles of the library they
+ * are in. What TMDB says is asked when the page opens; what is in the library is there at once.
+ */
+export function PersonPage({ person, films, series, history, onOpenFilm, onOpenSeries, onBack, backLabel }: {
+  person: PersonRef;
+  films: LibVideo[];
+  series: LibSeries[];
+  history: History;
+  onOpenFilm: (video: LibVideo) => void;
+  onOpenSeries: (series: LibSeries) => void;
+  onBack: () => void;
+  backLabel: string;
+}) {
+  const [info, setInfo] = useState<PersonInfo | null>(null);
+  const [about, setAbout] = useState<About | null>(null);
+  const [whole, setWhole] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    void personInfo(person.id).then((i) => alive && setInfo(i), () => {});
+    void personAbout(person.id).then((a) => alive && setAbout(a), () => {});
+    return () => {
+      alive = false;
+    };
+  }, [person.id]);
+  const kept = usePoster(info?.face ?? person.face, 'full');
+  // Someone found by a search may have no face yet: TMDB's small one meanwhile.
+  const [fetched, setFetched] = useState<string>();
+  const photo = kept ? null : (about?.photo ?? null);
+  useEffect(() => {
+    let alive = true;
+    void posterOf(photo).then((p) => alive && setFetched(p));
+    return () => {
+      alive = false;
+    };
+  }, [photo]);
+  const face = kept ?? fetched;
+  const filmOf = (id: string) => films.find((f) => f.id === id || !!f.versions?.some((v) => v.id === id));
+  const seriesOf = (key: string) => series.find((s) => s.key === key);
+  const inFilms = [...new Set((info?.films ?? []).map(filmOf).filter((f): f is LibVideo => !!f))];
+  const inSeries = (info?.series ?? []).map(seriesOf).filter((s): s is LibSeries => !!s);
+  const openKnown = (k: Known) => {
+    const film = k.owned && k.kind === 'movie' ? filmOf(k.owned) : undefined;
+    const show = k.owned && k.kind === 'tv' ? seriesOf(k.owned) : undefined;
+    return film ? () => onOpenFilm(film) : show ? () => onOpenSeries(show) : undefined;
+  };
+  const long = (about?.biography?.length ?? 0) > 420;
+  return (
+    <div className="mp-page">
+      <div>
+        <TextButton onClick={onBack} autoFocus>
+          {backLabel}
+        </TextButton>
+      </div>
+      <header className="mp-person">
+        <span className="mp-person-face">{face ? <img src={face} alt="" /> : undefined}</span>
+        <div className="mp-person-about">
+          <h2>{person.name}</h2>
+          {about ? <p className="mp-person-facts">{factsOf(about).join(' · ')}</p> : undefined}
+          {about?.biography ? (
+            <>
+              <p className={long && !whole ? 'mp-person-bio is-short' : 'mp-person-bio'}>{about.biography}</p>
+              {long ? <TextButton onClick={() => setWhole(!whole)}>{whole ? strings.person.less : strings.person.more}</TextButton> : undefined}
+            </>
+          ) : undefined}
+        </div>
+      </header>
+      {about && about.known.length > 0 ? (
+        <MediaRow title={strings.person.known} headingLevel={3}>
+          {about.known.map((k) => (
+            <KnownTile key={`${k.kind}${k.id}`} known={k} onOpen={openKnown(k)} />
+          ))}
+        </MediaRow>
+      ) : undefined}
+      {info ? <h3 className="mp-heading-sm">{strings.videos.inLibrary(inFilms.length + inSeries.length)}</h3> : undefined}
+      {inFilms.length > 0 ? <VideoGrid videos={inFilms} history={history} label={strings.streaming.kinds.film} onOpen={onOpenFilm} /> : undefined}
+      {inSeries.length > 0 ? <SeriesGrid series={inSeries} history={history} label={strings.streaming.kinds.series} onOpen={onOpenSeries} /> : undefined}
+    </div>
+  );
+}

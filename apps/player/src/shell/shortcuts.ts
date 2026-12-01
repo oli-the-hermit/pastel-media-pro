@@ -44,6 +44,8 @@ export function usePlayerShortcuts(playback: Playback): void {
   useEffect(() => {
     if (!active) return;
     const onKey = (e: KeyboardEvent) => {
+      // The video player has keys of its own while it has focus: what it did is not done twice.
+      if (e.defaultPrevented) return;
       const action = shortcutFor(e);
       if (!action) return;
       const m = playback.engine;

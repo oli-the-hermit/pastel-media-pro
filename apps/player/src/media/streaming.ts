@@ -5,6 +5,7 @@
  */
 import { progressOf, resumePoint, type Play } from './history';
 import type { LibSeries, LibVersion, LibVideo, Library } from './library';
+import { strings } from '../strings';
 import { byName, firstFew, latestFirst, matcher } from './listing';
 
 export type StreamingSection = 'home' | 'movies' | 'series' | 'clips';
@@ -40,7 +41,7 @@ export const isClip = (v: LibVideo) => (v.shelf ? v.shelf === 'clip' : v.duratio
 
 /** A film as one of its versions: the same title, with that file's path, length and picture. */
 export function asVersion(v: LibVideo, of: LibVersion): LibVideo {
-  return { ...v, path: of.path, fileName: of.fileName, duration: of.duration, width: of.width, height: of.height, size: of.size, missing: of.missing };
+  return { ...v, path: of.path, fileName: of.fileName, duration: of.duration, width: of.width, height: of.height, size: of.size, hdr: of.hdr, missing: of.missing };
 }
 
 /** A film with several versions is the one watched last, so it goes on there; before that, the best of them. */
@@ -119,6 +120,23 @@ export function keep<T>(items: T[], watch: Watch, state: (item: T) => WatchState
   return watch === 'all' ? items : items.filter((item) => state(item) === watch);
 }
 
+/** A category of films or series, or everything. */
+export type Category = 'all' | keyof typeof strings.streaming.categories;
+
+/** The categories a shelf has titles in: Anime first, the others by name. */
+export function categoriesIn(titles: { categories?: string[] }[]): Category[] {
+  const there = new Set(titles.flatMap((t) => t.categories ?? []));
+  const names = strings.streaming.categories;
+  return (Object.keys(names) as (keyof typeof names)[])
+    .filter((key) => there.has(key))
+    .sort((a, b) => Number(b === 'anime') - Number(a === 'anime') || names[a].localeCompare(names[b]));
+}
+
+/** Only the titles of a category; everything for `all`. */
+export function inCategory<T extends { categories?: string[] }>(titles: T[], category: Category): T[] {
+  return category === 'all' ? titles : titles.filter((t) => t.categories?.includes(category));
+}
+
 const seriesName = (s: LibSeries) => s.title;
 const newestOf = (s: LibSeries) => s.episodes.reduce((m, e) => Math.max(m, e.addedAt ?? 0), 0);
 const lastWatched = (v: LibVideo, history: History) => history.get(v.path)?.lastPlayedAt ?? 0;
@@ -145,30 +163,46 @@ export function sortSeries(series: LibSeries[], sort: VideoSort, history: Histor
   return out;
 }
 
-/** What a search finds: films and clips by title, year or genre; series by title. An empty search finds everything. */
+/** What a search finds: films, clips and series by title, year or genre, and series by an episode's name. An empty search finds everything. */
 export function searchStreaming(shelves: Shelves, query: string): Shelves {
   const match = matcher(query);
   if (!match) return shelves;
   const video = (v: LibVideo) => match(`${videoName(v)} ${v.year ?? ''} ${(v.genres ?? []).join(' ')}`);
-  return { films: shelves.films.filter(video), clips: shelves.clips.filter(video), series: shelves.series.filter((s) => match(s.title)) };
+  return { films: shelves.films.filter(video), clips: shelves.clips.filter(video), series: shelves.series.filter((s) => match(`${s.title} ${s.year ?? ''} ${(s.genres ?? []).join(' ')}`) || s.episodes.some((e) => !!e.episodeTitle && match(e.episodeTitle))) };
+}
+
+/** What a search found, and the titles of the people it found, after them. */
+export function withPeople(found: Shelves, all: Shelves, people: { films: string[]; series: string[] }[]): Shelves {
+  if (people.length === 0) return found;
+  const films = new Set(people.flatMap((p) => p.films));
+  const series = new Set(people.flatMap((p) => p.series));
+  const theirs = (v: LibVideo) => films.has(v.id) || !!v.versions?.some((x) => films.has(x.id));
+  const also = <T>(mine: T[], more: T[]) => [...mine, ...more.filter((x) => !mine.includes(x))];
+  return {
+    films: also(found.films, all.films.filter(theirs)),
+    clips: also(found.clips, all.clips.filter(theirs)),
+    series: also(found.series, all.series.filter((s) => !!s.key && series.has(s.key))),
+  };
 }
 
 export interface StreamingSuggestion {
   kind: 'film' | 'series' | 'clip';
   id: string;
   label: string;
-  /** A film's year. */
+  /** Its year. */
   detail: string;
+  /** The hash of its poster, or of another picture of it. */
+  picture: string | null;
 }
 
 /** A few of each kind for the search's list, names that start with what was typed first. */
 export function suggestStreaming(shelves: Shelves, query: string, each = 4): StreamingSuggestion[] {
   if (!matcher(query)) return [];
   const found = searchStreaming(shelves, query);
-  const video = (kind: 'film' | 'clip') => (v: LibVideo): StreamingSuggestion => ({ kind, id: v.id, label: videoName(v), detail: v.year ? String(v.year) : '' });
+  const video = (kind: 'film' | 'clip') => (v: LibVideo): StreamingSuggestion => ({ kind, id: v.id, label: videoName(v), detail: v.year ? String(v.year) : '', picture: v.poster ?? v.backdrop ?? v.still ?? null });
   return [
     ...firstFew(found.films, query, videoName, each).map(video('film')),
-    ...firstFew(found.series, query, seriesName, each).map((s): StreamingSuggestion => ({ kind: 'series', id: s.id, label: s.title, detail: '' })),
+    ...firstFew(found.series, query, seriesName, each).map((s): StreamingSuggestion => ({ kind: 'series', id: s.id, label: s.title, detail: s.year ? String(s.year) : '', picture: s.poster ?? s.backdrop ?? null })),
     ...firstFew(found.clips, query, videoName, each).map(video('clip')),
   ];
 }

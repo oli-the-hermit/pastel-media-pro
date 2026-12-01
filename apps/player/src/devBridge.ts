@@ -43,7 +43,7 @@ export function installBridge(): void {
     // Window labels, not words people read.
     // eslint-disable-next-line no-restricted-syntax
     metadata: { currentWindow: { label: 'main' }, currentWebview: { windowLabel: 'main', label: 'main' } },
-    convertFileSrc: (path: string) => path,
+    convertFileSrc: (path: string, protocol = 'asset') => `/__bridge/${protocol}/${path}`,
   };
   (window as unknown as { __TAURI_INTERNALS__: typeof internals }).__TAURI_INTERNALS__ = internals;
 

@@ -155,7 +155,9 @@ describe('App', () => {
     await user.click(within(dialog).getByRole('tab', { name: strings.settings.tabs.library.label }));
     expect(within(dialog).getByRole('tabpanel').textContent).toBe(strings.library.browserOnly);
     await user.click(within(dialog).getByRole('tab', { name: strings.settings.tabs.playback.label }));
-    expect(within(dialog).getByRole('tabpanel').textContent).toBe(strings.settings.tabs.playback.empty);
+    expect(within(dialog).getByText(strings.watching.playNext)).toBeTruthy();
+    await user.click(within(dialog).getByRole('tab', { name: strings.settings.tabs.transcription.label }));
+    expect(within(dialog).getByRole('tabpanel').textContent).toBe(strings.settings.tabs.transcription.empty);
   });
 
   it('says that more profiles come later when Switch profile is picked', async () => {

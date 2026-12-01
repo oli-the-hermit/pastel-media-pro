@@ -2,7 +2,10 @@ use tauri::{DragDropEvent, Manager, WindowEvent};
 
 #[cfg(debug_assertions)]
 mod bridge;
+pub mod art;
 pub mod cache;
+mod categories;
+mod choices;
 pub mod corrections;
 pub mod db;
 pub mod details;
@@ -19,11 +22,16 @@ pub mod matching;
 pub mod musicbrainz;
 pub mod online;
 pub mod online_work;
+mod look;
+mod numbering;
 mod open;
 pub mod parse;
+mod people;
 pub mod probe;
 pub mod relink;
+mod score;
 pub mod search;
+mod tech;
 pub mod tmdb;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -36,12 +44,27 @@ pub fn run() {
     }));
     builder
         .plugin(tauri_plugin_dialog::init())
+        // Pictures of the cache, by their hash: the window's address for them. Off the window's thread.
+        .register_asynchronous_uri_scheme_protocol(art::SCHEME, |ctx, request, responder| {
+            let app = ctx.app_handle().clone();
+            let path = request.uri().path().to_string();
+            tauri::async_runtime::spawn_blocking(move || {
+                let response = tauri::http::Response::builder();
+                responder.respond(match art::answer(&app, &path) {
+                    Some((bytes, mime)) => response.header("Content-Type", mime).header("Cache-Control", "public, max-age=31536000, immutable").body(bytes),
+                    None => response.status(404).body(vec![]),
+                }
+                .unwrap_or_default());
+            });
+        })
         .manage(engine::Engine::default())
         .manage(library::LibraryState::default())
         .manage(db::Db::default())
         .manage(import::ImportState::default())
         .manage(open::OpenState::default())
         .manage(frames::Frames::default())
+        .manage(art::Arts::default())
+        .manage(tech::Tech::default())
         .manage(online_work::Lookups::default())
         .manage(musicbrainz::Covers::default())
         .setup(|app| {
@@ -49,9 +72,10 @@ pub fn run() {
             if let Ok(dir) = app.path().app_data_dir() {
                 app.state::<db::Db>().set_path(dir.join("library.db"));
             }
-            // A debug build checked from a browser: no window, no engine; the page's IPC comes over localhost.
+            // A debug build checked from a browser: no window, an engine that shows nothing; the page's IPC comes over localhost.
             #[cfg(debug_assertions)]
             if bridge::start(app.handle()) {
+                engine::start_unseen(app.handle());
                 return Ok(());
             }
             engine::start(app.handle());
@@ -63,9 +87,13 @@ pub fn run() {
             engine::engine_command,
             engine::engine_set,
             engine::engine_status,
+            engine::engine_tracks,
+            engine::engine_pick_subtitle,
+            choices::choice_get,
+            choices::choice_set,
             library::library_get,
             library::library_cover,
-            library::library_image,
+            art::library_image,
             history::history_record,
             history::history_list,
             history::history_get,
@@ -99,6 +127,13 @@ pub fn run() {
             corrections::video_stand_alone,
             corrections::series_describe,
             details::video_details,
+            look::look_list,
+            look::look_ok,
+            look::title_get,
+            people::person_get,
+            people::person_about,
+            people::people_find,
+            look::title_refresh,
             online_work::online_status,
             online_work::online_set_key,
             online_work::online_set_place,

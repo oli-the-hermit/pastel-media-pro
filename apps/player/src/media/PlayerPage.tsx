@@ -92,7 +92,7 @@ export function PlayerPage({ library, onOpenFiles, onLeaveVideo }: PlayerPagePro
   );
   const upNext = useMemo(() => next.map((t) => toTrack(t, covers[albumOf.get(t.id) ?? ''])), [next, covers, albumOf]);
   const played = useMemo(() => before.map((t) => toTrack(t, covers[albumOf.get(t.id) ?? ''])), [before, covers, albumOf]);
-  if (playback.video) return <VideoView onBack={onLeaveVideo} />;
+  if (playback.video) return <VideoView library={library} onBack={onLeaveVideo} />;
   if (track) {
     return (
       <div className={queueOpen ? 'mp-player has-queue' : 'mp-player'}>

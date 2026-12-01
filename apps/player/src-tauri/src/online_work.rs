@@ -6,7 +6,8 @@
 
 use crate::db::Db;
 use crate::library::{self, Library};
-use crate::lookup::{self, Ctx, EpisodeFile, Kept, Target};
+use crate::lookup::{self, Ctx, Kept, Target};
+use crate::numbering::File;
 use crate::online::{self, Failure, Http};
 use crate::search::{self, Found};
 use crate::tmdb::{Kind, Omdb, Tmdb};
@@ -26,7 +27,7 @@ const ANNOUNCE_EVERY: Duration = Duration::from_secs(15);
 #[derive(Clone, Debug, PartialEq)]
 enum Job {
     Movie { file_id: i64, name: String, year: Option<u16> },
-    Show { key: String, name: String, year: Option<u16>, episodes: Vec<EpisodeFile> },
+    Show { key: String, name: String, year: Option<u16>, episodes: Vec<File> },
 }
 
 impl Job {
@@ -41,7 +42,7 @@ impl Job {
     fn once(&self) -> String {
         match self {
             Job::Movie { .. } => self.id(),
-            Job::Show { episodes, .. } => format!("{}:{}", self.id(), episodes.iter().map(|e| e.0).max().unwrap_or(0)),
+            Job::Show { episodes, .. } => format!("{}:{}", self.id(), episodes.iter().map(|e| e.id).max().unwrap_or(0)),
         }
     }
 }
@@ -70,45 +71,59 @@ fn switched_on(conn: &Connection) -> bool {
 /// The titles of a library to ask about, in the folders that allow it: those not asked yet, those that got no
 /// answer, matched ones that are to be asked again (`lookup::ask_again`), and matched series with new episodes.
 fn pending(conn: &Connection, lib: &Library) -> Vec<Job> {
-    let asked: HashMap<(String, String), (String, i64, bool)> = conn
-        .prepare("SELECT kind, key, state, tried_at, external_id IS NOT NULL FROM lookups")
-        .and_then(|mut st| st.query_map([], |r| Ok(((r.get(0)?, r.get(1)?), (r.get(2)?, r.get(3)?, r.get(4)?)))).map(|m| m.flatten().collect()))
+    let asked: HashMap<(String, String), (String, i64, bool, Option<i64>)> = conn
+        .prepare("SELECT kind, key, state, tried_at, external_id IS NOT NULL, refresh_at FROM lookups")
+        .and_then(|mut st| st.query_map([], |r| Ok(((r.get(0)?, r.get(1)?), (r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))).map(|m| m.flatten().collect()))
         .unwrap_or_default();
+    let now = crate::db::now();
     // A file added on its own belongs to no folder: it follows the main switch. With each, when it was added.
     let allowed: HashMap<i64, i64> = conn
         .prepare("SELECT f.id, f.added_at FROM files f LEFT JOIN places p ON p.id = f.place_id WHERE f.kind = 'video' AND COALESCE(p.tmdb_enabled, 1) = 1")
         .and_then(|mut st| st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map(|m| m.flatten().collect()))
         .unwrap_or_default();
-    let open = |kind: &str, key: &str, newest: i64| {
-        asked.get(&(kind.to_string(), key.to_string())).is_none_or(|(state, tried_at, has_id)| match state.as_str() {
-            "failed" => true,
-            "matched" | "chosen" => *has_id && (*tried_at == 0 || newest >= *tried_at),
-            _ => false,
-        })
+    // Whether it is asked at all, and whether only to bring it up to date: those wait behind the rest.
+    let open = |kind: &str, key: &str, newest: i64| match asked.get(&(kind.to_string(), key.to_string())) {
+        None => Some(false),
+        Some((state, tried_at, has_id, refresh_at)) => match state.as_str() {
+            "failed" => Some(false),
+            "matched" | "chosen" if *has_id && (*tried_at == 0 || newest >= *tried_at) => Some(false),
+            // Matched before more was kept of a title (no date at all): once, last of all.
+            "matched" | "chosen" if *has_id && refresh_at.is_none_or(|at| at <= now) => Some(true),
+            _ => None,
+        },
     };
-    let mut jobs = vec![];
+    let (mut jobs, mut later) = (vec![], vec![]);
     for m in lib.movies.iter().filter(|m| !m.missing) {
         let Some(id) = file_id(&m.id) else { continue };
         let clip = match m.shelf.as_deref() {
             Some(shelf) => shelf == "clip",
             None => m.year.is_none() && m.duration.is_some_and(|d| d < CLIP_SECONDS),
         };
-        if allowed.contains_key(&id) && !clip && open("movie", &id.to_string(), -1) {
-            jobs.push(Job::Movie { file_id: id, name: m.title.clone(), year: m.year });
+        if !allowed.contains_key(&id) || clip {
+            continue;
+        }
+        if let Some(only_refresh) = open("movie", &id.to_string(), -1) {
+            if only_refresh { &mut later } else { &mut jobs }.push(Job::Movie { file_id: id, name: m.title.clone(), year: m.year });
+        }
+        // The film's other files: each has a lookup of its own.
+        for v in m.versions.iter().filter(|v| v.id != m.id && !v.missing) {
+            let Some(id) = file_id(&v.id).filter(|id| allowed.contains_key(id)) else { continue };
+            if open("movie", &id.to_string(), -1).is_some() {
+                later.push(Job::Movie { file_id: id, name: m.title.clone(), year: m.year });
+            }
         }
     }
     for s in &lib.series {
-        let episodes: Vec<EpisodeFile> = s
-            .episodes
-            .iter()
-            .filter(|e| !e.missing)
-            .filter_map(|e| Some((file_id(&e.id).filter(|id| allowed.contains_key(id))?, e.season.unwrap_or(1), e.episode?)))
-            .collect();
-        let newest = episodes.iter().filter_map(|e| allowed.get(&e.0)).max().copied().unwrap_or(-1);
-        if !episodes.is_empty() && open("show", &s.key, newest) {
-            jobs.push(Job::Show { key: s.key.clone(), name: s.title.clone(), year: s.year, episodes });
+        let episodes: Vec<File> = s.episodes.iter().filter(|e| !e.missing).filter_map(library::episode_file).filter(|e| allowed.contains_key(&e.id)).collect();
+        let newest = episodes.iter().filter_map(|e| allowed.get(&e.id)).max().copied().unwrap_or(-1);
+        if episodes.is_empty() {
+            continue;
+        }
+        if let Some(only_refresh) = open("show", &s.key, newest) {
+            if only_refresh { &mut later } else { &mut jobs }.push(Job::Show { key: s.key.clone(), name: s.title.clone(), year: s.year, episodes });
         }
     }
+    jobs.extend(later);
     jobs
 }
 
@@ -121,6 +136,7 @@ pub fn after_library(app: &AppHandle, lib: &Library) {
             return;
         }
         lookup::ask_lost_again(&conn);
+        crate::people::fill(&conn);
         pending(&conn, lib)
     };
     if jobs.is_empty() || online::key("tmdb").is_none() {
@@ -149,7 +165,7 @@ fn images_dir(app: &AppHandle) -> PathBuf {
     dir
 }
 
-fn announce(app: &AppHandle) {
+pub fn announce(app: &AppHandle) {
     library::forget_library(app);
     let _ = app.emit("library://changed", ());
 }
@@ -253,7 +269,11 @@ fn worker(app: AppHandle) {
     let state = app.state::<Lookups>();
     let cache = images_dir(&app);
     let http = Http::new();
-    let mut conn: Option<Connection> = None;
+    let mut conn: Option<Connection> = app.state::<Db>().another().ok();
+    // What TMDB's terms let no one keep goes first.
+    if conn.as_ref().is_some_and(|c| lookup::purge(c, crate::db::now()) > 0) {
+        announce(&app);
+    }
     let mut omdb: Option<Omdb> = None;
     let (mut found, mut misses, mut announced) = (0usize, 0u32, Instant::now());
     loop {
@@ -360,6 +380,8 @@ pub struct Status {
     pub places: Vec<PlaceSwitch>,
     pub matched: u64,
     pub unmatched: u64,
+    /// How many want a person's look (`look.rs`).
+    pub look: u64,
     pub waiting: u64,
     /// "key" (the key was refused), "offline" or "service" (TMDB has a fault), when lookups stopped.
     pub trouble: Option<String>,
@@ -387,6 +409,7 @@ fn status(app: &AppHandle) -> Result<Status, String> {
         places,
         matched: count(r#"["matched","chosen"]"#),
         unmatched: count(r#"["none"]"#),
+        look: crate::look::count(&conn),
         waiting,
         trouble,
         album_covers: online::setting(&conn, crate::musicbrainz::SETTING).as_deref() == Some("1"),
@@ -468,7 +491,7 @@ pub async fn online_set_language(app: AppHandle, language: String) -> Result<Sta
 #[tauri::command]
 pub async fn online_lookup_now(app: AppHandle) -> Result<Status, String> {
     library::ensure_ready(&app)?;
-    app.state::<Db>().conn()?.execute("DELETE FROM lookups WHERE state IN ('none', 'failed')", []).map_err(|e| e.to_string())?;
+    app.state::<Db>().conn()?.execute("DELETE FROM lookups WHERE state = 'failed' OR (state = 'none' AND seen_ok = 0)", []).map_err(|e| e.to_string())?;
     restart(&app);
     status(&app)
 }
@@ -524,7 +547,7 @@ pub async fn online_set_match(app: AppHandle, kind: String, key: String, externa
         None => None,
     };
     // The series' episodes as the library has them now (it may have been forgotten since the page was opened)
-    let episodes: Vec<EpisodeFile> = match which {
+    let episodes: Vec<File> = match which {
         Kind::Show => {
             library::library_get(app.clone()).await?;
             library::episodes_of(&app, &key)
@@ -569,7 +592,8 @@ mod tests {
                (7, 1, 'D:\\On\\gone.mkv', 1, 1, 'video', 1, 1), (8, 1, 'D:\\On\\again.mkv', 1, 1, 'video', 1, 1),
                (9, 1, 'D:\\On\\lost.mkv', 1, 1, 'video', 1, 1), (10, 1, 'D:\\On\\more2.mkv', 1, 1, 'video', 90, 90);
              INSERT INTO lookups(kind, key, state, tried_at) VALUES ('movie', '3', 'none', 1), ('movie', '8', 'failed', 1);
-             INSERT INTO lookups(kind, key, state, external_id, tried_at) VALUES ('movie', '9', 'chosen', 'tmdb:9', 0), ('show', 'asked', 'matched', 'tmdb:1', 50), ('show', 'more', 'matched', 'tmdb:2', 50);",
+             INSERT INTO lookups(kind, key, state, external_id, tried_at) VALUES ('movie', '9', 'chosen', 'tmdb:9', 0), ('show', 'asked', 'matched', 'tmdb:1', 50), ('show', 'more', 'matched', 'tmdb:2', 50), ('show', 'old', 'matched', 'tmdb:3', 50);
+             UPDATE lookups SET refresh_at = 9999999999 WHERE key <> 'old';",
         )
         .unwrap();
         let film = |id: i64, more: LibVideo| LibVideo { id: format!("v{id}"), title: format!("Film {id}"), year: Some(2001), duration: Some(6000.0), ..more };
@@ -586,6 +610,7 @@ mod tests {
             ],
             series: vec![
                 LibSeries { key: "dark".into(), title: "Dark".into(), episodes: vec![LibVideo { season: Some(1), episode: Some(1), ..film(6, LibVideo::default()) }], ..Default::default() },
+                LibSeries { key: "old".into(), title: "Old".into(), episodes: vec![LibVideo { season: Some(1), episode: Some(1), ..film(6, LibVideo::default()) }], ..Default::default() },
                 LibSeries {
                     key: "more".into(),
                     title: "More".into(),
@@ -602,7 +627,7 @@ mod tests {
         let ids: Vec<String> = pending(&conn, &lib).iter().map(Job::id).collect();
         // 2 is in a folder switched off, 3 found nothing before, 5 is a clip, 7 can't be found; 8 got no answer and is
         // asked again; 9 lost its pictures; "more" has an episode added since it was asked, "asked" has none
-        assert_eq!(ids, ["movie:1", "movie:4", "movie:8", "movie:9", "show:dark", "show:more"]);
+        assert_eq!(ids, ["movie:1", "movie:4", "movie:8", "movie:9", "show:dark", "show:more", "show:old"], "what is only brought up to date comes last");
         assert!(!switched_on(&conn));
         online::set_setting(&conn, "tmdb_on", "1").unwrap();
         assert!(switched_on(&conn));
@@ -610,7 +635,7 @@ mod tests {
 
     #[test]
     fn an_episode_more_is_asked_about_in_the_same_session() {
-        let show = |ids: &[i64]| Job::Show { key: "dark".into(), name: "Dark".into(), year: None, episodes: ids.iter().map(|id| (*id, 1, *id as u32)).collect() };
+        let show = |ids: &[i64]| Job::Show { key: "dark".into(), name: "Dark".into(), year: None, episodes: ids.iter().map(|id| File::new(*id, 1, *id as u32)).collect() };
         assert_ne!(show(&[1, 2]).once(), show(&[1, 2, 3]).once());
         assert_eq!(show(&[1, 2]).once(), show(&[2, 1]).once());
     }

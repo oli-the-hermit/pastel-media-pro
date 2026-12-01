@@ -67,6 +67,8 @@ pub struct LibVideo {
     pub year: Option<u16>,
     pub season: Option<u32>,
     pub episode: Option<u32>,
+    /// The last episode of a file that holds several.
+    pub last_episode: Option<u32>,
     /// An episode's own title, when its file name (or its `.nfo`) gives one.
     pub episode_title: Option<String>,
     pub file_name: String,
@@ -78,6 +80,8 @@ pub struct LibVideo {
     /// From a `.nfo` or a sidecar.
     pub overview: Option<String>,
     pub genres: Vec<String>,
+    /// What it is grouped by (`categories.rs`).
+    pub categories: Vec<String>,
     /// Images (`library_image`): the art beside the file, or for a backdrop that has none, a frame of the video.
     pub poster: Option<String>,
     pub backdrop: Option<String>,
@@ -98,10 +102,16 @@ pub struct LibVideo {
     pub missing: bool,
     /// The file's size in bytes; 0 when it is not known.
     pub size: u64,
+    /// "HDR10" or "HLG", and the most channels of its audio ("5.1"): read in the background (`tech.rs`).
+    pub hdr: Option<String>,
+    pub channels: Option<String>,
     /// "film" or "clip", when the person said which (`corrections.rs`); otherwise its length says it.
     pub shelf: Option<String>,
     /// The person said what this file is.
     pub marked: bool,
+    /// What an episode's file name calls it, before anything was looked up; not for the pages.
+    #[serde(skip)]
+    pub file_title: Option<String>,
     /// The files of one film, the best first, when there are several (this one among them); empty for a single file.
     pub versions: Vec<LibVersion>,
 }
@@ -117,6 +127,7 @@ pub struct LibVersion {
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub size: u64,
+    pub hdr: Option<String>,
     pub missing: bool,
     /// What its name says it is ("Director's cut", "Extended"), when it does.
     pub edition: Option<String>,
@@ -145,6 +156,8 @@ pub struct LibSeries {
     pub year: Option<u16>,
     pub overview: Option<String>,
     pub genres: Vec<String>,
+    /// What it is grouped by (`categories.rs`).
+    pub categories: Vec<String>,
     pub rating: Option<f64>,
     /// "IMDb" (through OMDb), "TMDB", or nothing for a rating from `tvshow.nfo`.
     pub rating_source: Option<String>,
@@ -277,11 +290,16 @@ pub fn forget_missing_covers(app: &AppHandle) {
 }
 
 /// A series' episodes as the library in memory has them (file id, season, number), by the series' key.
-pub fn episodes_of(app: &AppHandle, key: &str) -> Vec<(i64, u32, u32)> {
+pub fn episodes_of(app: &AppHandle, key: &str) -> Vec<crate::numbering::File> {
     let state = app.state::<LibraryState>();
     let lib = state.library.lock().unwrap();
     let Some(series) = lib.as_ref().and_then(|l| l.series.iter().find(|s| s.key == key)) else { return vec![] };
-    series.episodes.iter().filter_map(|e| Some((e.id.strip_prefix('v')?.parse().ok()?, e.season.unwrap_or(1), e.episode?))).collect()
+    series.episodes.iter().filter_map(episode_file).collect()
+}
+
+/// An episode as the lookups take it: its file, what it says of its place, and its own name.
+pub fn episode_file(e: &LibVideo) -> Option<crate::numbering::File> {
+    Some(crate::numbering::File { id: e.id.strip_prefix('v')?.parse().ok()?, season: e.season, number: e.episode?, last: e.last_episode, title: e.file_title.clone() })
 }
 
 /// Forgets the library built in memory but keeps the songs' covers: for a change that touches no file (a picture
@@ -728,6 +746,10 @@ fn gone(flagged: bool, place: Option<i64>, path: &str) -> bool {
     flagged || (place.is_none() && !Path::new(path).is_file())
 }
 
+fn stem_of(path: &str) -> String {
+    Path::new(path).file_stem().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
 fn file_name_of(path: &str) -> String {
     Path::new(path).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default()
 }
@@ -768,17 +790,21 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
         .prepare(
             "SELECT f.id, f.path, o.kind, v.title, o.year, o.season,
                     o.episode, v.episode_title, v.show_folder, v.poster, v.backdrop, v.duration_ms, v.width, v.height,
-                    o.title, m.title, m.year, m.overview, m.genres, p.path, f.added_at, f.missing, f.place_id, v.still, v.frames_tried,
+                    -- Field by field: what stands beside the file, else TMDB's. An empty one never wins.
+                    o.title, COALESCE(NULLIF(m.title, ''), NULLIF(t.title, '')), COALESCE(m.year, t.year), COALESCE(NULLIF(m.overview, ''), NULLIF(t.overview, '')),
+                    COALESCE(NULLIF(m.genres, ''), NULLIF(t.genres, '')), p.path, f.added_at, f.missing, f.place_id, v.still, v.frames_tried,
                     m.rating,
                     (SELECT rating FROM metadata WHERE file_id = f.id AND source = 'omdb'),
                     (SELECT rating FROM metadata WHERE file_id = f.id AND source = 'tmdb'),
                     (SELECT external_id FROM metadata WHERE file_id = f.id AND source = 'tmdb'),
-                    o.external_id, f.size
+                    o.external_id, f.size, k.hdr, k.channels
              FROM videos v JOIN files f ON f.id = v.file_id
              LEFT JOIN places p ON p.id = f.place_id
              LEFT JOIN overrides o ON o.file_id = f.id
-             LEFT JOIN metadata m ON m.id = (SELECT id FROM metadata WHERE file_id = f.id AND source <> 'omdb'
-                                             ORDER BY CASE source WHEN 'nfo' THEN 0 WHEN 'sidecar' THEN 1 ELSE 2 END LIMIT 1)",
+             LEFT JOIN metadata m ON m.id = (SELECT id FROM metadata WHERE file_id = f.id AND source IN ('nfo', 'sidecar')
+                                             ORDER BY CASE source WHEN 'nfo' THEN 0 ELSE 1 END LIMIT 1)
+             LEFT JOIN metadata t ON t.file_id = f.id AND t.source = 'tmdb'
+             LEFT JOIN file_tech k ON k.file_id = f.id",
         )?
         .query_map([], |r| {
             let path: String = r.get(1)?;
@@ -823,6 +849,7 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
                     year,
                     season: r.get::<_, Option<u32>>(5)?.or(parsed.season),
                     episode: r.get::<_, Option<u32>>(6)?.or(parsed.episode),
+                    last_episode: if kind == Kind::Episode && over_kind.is_none() { parse::last_episode(&stem_of(&path)) } else { None },
                     episode_title,
                     file_name: file_name_of(&path),
                     missing: gone(r.get(21)?, r.get(22)?, &path),
@@ -839,14 +866,18 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
                     height: r.get(13)?,
                     overview: r.get(17)?,
                     genres: r.get::<_, Option<String>>(18)?.map(|g| g.split(", ").map(String::from).collect()).unwrap_or_default(),
+                    categories: vec![],
                     added_at: r.get(20)?,
                     size: r.get::<_, i64>(30)?.max(0) as u64,
+                    hdr: r.get(31)?,
+                    channels: r.get(32)?,
                     shelf: match over_kind.as_deref() {
                         Some("movie") => Some("film".into()),
                         Some("clip") => Some("clip".into()),
                         _ => None,
                     },
                     marked: over_kind.is_some() || over_title.is_some(),
+                    file_title: parsed.episode_title.clone(),
                     versions: vec![],
                 },
                 kind,
@@ -862,6 +893,7 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
     describe_series(conn, &mut lib.series)?;
     let same = same_film(conn)?;
     lib.movies = group_versions(std::mem::take(&mut lib.movies), &same);
+    crate::categories::describe(conn, &mut lib)?;
     // An album with no year in its tags takes the one found online with its cover.
     if lib.albums.iter().any(|a| a.year.is_none()) {
         let years: HashMap<String, u32> = conn
@@ -954,6 +986,7 @@ fn group_versions(movies: Vec<LibVideo>, same: &HashMap<String, String>) -> Vec<
                 width: v.width,
                 height: v.height,
                 size: v.size,
+                hdr: v.hdr.clone(),
                 missing: v.missing,
                 edition: edition_of(&v.file_name),
             })
@@ -1057,6 +1090,7 @@ pub async fn library_get(app: AppHandle) -> Result<Library, String> {
         // asked about yet are looked up, when the person switched that on.
         crate::frames::after_library(&app, &lib);
         crate::online_work::after_library(&app, &lib);
+        crate::tech::after_library(&app);
     }
     Ok(lib)
 }
@@ -1118,18 +1152,6 @@ pub async fn cover_url(files: Vec<PathBuf>) -> Result<Option<String>, String> {
     })
     .await
     .map_err(|e| e.to_string())
-}
-
-/// A poster or backdrop from the image cache (made once by the import), as a JPEG data URL.
-#[tauri::command]
-pub async fn library_image(app: AppHandle, hash: String) -> Result<Option<String>, String> {
-    if hash.len() != 32 || !hash.chars().all(|c| c.is_ascii_hexdigit()) {
-        return Ok(None);
-    }
-    let file = app.path().app_data_dir().map_err(|e| e.to_string())?.join("images").join(format!("{hash}.jpg"));
-    tauri::async_runtime::spawn_blocking(move || std::fs::read(file).ok().map(|jpg| format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(jpg))))
-        .await
-        .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -1389,6 +1411,23 @@ mod tests {
     }
 
     #[test]
+    fn what_stands_beside_a_file_comes_first_and_tmdb_fills_what_it_lacks() {
+        let conn = crate::db::memory();
+        conn.execute_batch(
+            "INSERT INTO files(id, path, size, mtime, kind, added_at, scanned_at) VALUES (1, 'D:\\F\\a.mkv', 1, 1, 'video', 1, 1), (2, 'D:\\F\\b.mkv', 1, 1, 'video', 1, 1);
+             INSERT INTO videos(file_id, kind, title) VALUES (1, 'movie', 'a'), (2, 'movie', 'b');
+             INSERT INTO metadata(file_id, source, external_id, title, year, overview, genres, fetched_at) VALUES
+               (1, 'nfo', 'imdb:tt1', NULL, NULL, NULL, NULL, 1), (1, 'tmdb', 'tmdb:1', 'Heat', 1995, 'A thief.', 'Crime', 1),
+               (2, 'nfo', NULL, 'My Ronin', NULL, '', NULL, 1), (2, 'tmdb', 'tmdb:2', 'Ronin', 1998, 'A case.', 'Action, Crime', 1);",
+        )
+        .unwrap();
+        let (lib, _) = from_db(&conn).unwrap();
+        let of = |id: &str| lib.movies.iter().find(|m| m.id == id).map(|m| (m.title.as_str(), m.year, m.overview.as_deref(), m.genres.len())).unwrap();
+        assert_eq!(of("v1"), ("Heat", Some(1995), Some("A thief."), 1), "a .nfo with only an id hides nothing");
+        assert_eq!(of("v2"), ("My Ronin", Some(1998), Some("A case."), 2));
+    }
+
+    #[test]
     fn copies_of_one_film_are_one_title_with_its_versions() {
         let conn = crate::db::memory();
         conn.execute_batch(
@@ -1420,5 +1459,31 @@ mod tests {
         conn.execute("UPDATE files SET missing = 1 WHERE id = 2", []).unwrap();
         let (lib, _) = from_db(&conn).unwrap();
         assert!(lib.movies.iter().any(|m| m.id == "v3" && m.versions.len() == 3 && m.versions[2].missing));
+    }
+
+    /// A large library, read whole (run by hand: cargo test --release large -- --ignored --nocapture).
+    #[test]
+    #[ignore]
+    fn a_large_library_is_read_in_time() {
+        let conn = crate::db::memory();
+        conn.execute("INSERT INTO places(id, path, created_at) VALUES (1, 'D:\\V', 1)", []).unwrap();
+        let words = "A long enough description, as TMDB writes them, to count for something when it is sent to the window. ".repeat(3);
+        let tx = conn.unchecked_transaction().unwrap();
+        for id in 1..=10_000i64 {
+            let path = if id <= 1500 { format!("D:\\V\\Films\\Some.Film.{id}.1999.1080p.BluRay.x264.mkv") } else { format!("D:\\V\\Shows\\Show {}\\Season {}\\Show.S{:02}E{:02}.720p.mkv", id % 200, id % 5 + 1, id % 5 + 1, id / 1000 % 25 + 1) };
+            tx.execute("INSERT OR IGNORE INTO files(id, place_id, path, size, mtime, kind, added_at, scanned_at) VALUES (?1, 1, ?2, 1, 1, 'video', 1, 1)", rusqlite::params![id, format!("{path}.{id}.mkv")]).unwrap();
+            tx.execute("INSERT INTO videos(file_id, kind, title, duration_ms) VALUES (?1, 'movie', 'x', 5000000)", [id]).unwrap();
+            tx.execute("INSERT INTO metadata(file_id, source, external_id, title, year, overview, genres, rating, fetched_at) VALUES (?1, 'tmdb', ?2, 'T', 1999, ?3, 'Drama, Crime', 7.1, 1)", rusqlite::params![id, format!("tmdb:{id}"), words]).unwrap();
+            tx.execute("INSERT INTO lookups(kind, key, state, external_id, tried_at) VALUES ('movie', ?1, 'matched', ?2, 1)", rusqlite::params![id.to_string(), format!("tmdb:{id}")]).unwrap();
+        }
+        tx.commit().unwrap();
+        for round in ["first", "again"] {
+            let at = std::time::Instant::now();
+            let (lib, _) = from_db(&conn).unwrap();
+            let read = at.elapsed();
+            let at = std::time::Instant::now();
+            let json = serde_json::to_string(&lib).unwrap();
+            println!("{round}: {} films, {} series, read {read:?}, written {:?}, {} KB", lib.movies.len(), lib.series.len(), at.elapsed(), json.len() / 1024);
+        }
     }
 }

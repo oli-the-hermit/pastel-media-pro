@@ -45,7 +45,7 @@ pub fn start(app: &AppHandle) -> bool {
     let Some(port) = std::env::var("PASTEL_BRIDGE_PORT").ok().and_then(|p| p.parse::<u16>().ok()) else { return false };
     let Ok(listener) = TcpListener::bind(("127.0.0.1", port)) else { return false };
     let queue = Arc::new(Queue::default());
-    for name in ["import://job", "library://changed"] {
+    for name in ["import://job", "library://changed", "library://art"] {
         let q = queue.clone();
         app.listen_any(name, move |e| {
             let payload: Value = serde_json::from_str(e.payload()).unwrap_or(Value::Null);
@@ -84,6 +84,15 @@ fn serve(mut stream: TcpStream, app: &AppHandle, queue: &Arc<Queue>) -> std::io:
     }
     let mut body = vec![0; length];
     reader.read_exact(&mut body)?;
+    // A picture, as the window's own address answers it.
+    if let Some(asked) = target.strip_prefix("/pmp-art/") {
+        let (status, (bytes, mime)) = match crate::art::answer(app, asked) {
+            Some(found) => ("200 OK", found),
+            None => ("404 Not Found", (vec![], "text/plain")),
+        };
+        write!(stream, "HTTP/1.1 {status}\r\nContent-Type: {mime}\r\nCache-Control: public, max-age=31536000, immutable\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", bytes.len())?;
+        return stream.write_all(&bytes);
+    }
     let reply = if target.starts_with("/invoke") {
         let req: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
         let cmd = req["cmd"].as_str().unwrap_or_default().to_string();
@@ -112,9 +121,16 @@ fn to_value<T: serde::Serialize>(v: T) -> Result<Value, String> {
 /// The commands the pages use, called as the window would call them.
 fn dispatch(app: &AppHandle, queue: &Arc<Queue>, cmd: &str, args: &Value) -> Result<Value, String> {
     match cmd {
+        "engine_load" => to_value(block(crate::engine::engine_load(app.clone(), app.state(), app.state(), arg(args, "path")?, arg(args, "start")?, arg(args, "paused")?, arg(args, "languages")?))?),
+        "engine_command" => to_value(block(crate::engine::engine_command(app.state(), arg(args, "args")?))?),
+        "engine_set" => to_value(block(crate::engine::engine_set(app.state(), arg(args, "name")?, arg(args, "value")?))?),
+        "engine_status" => to_value(block(crate::engine::engine_status(app.state()))?),
+        "engine_tracks" => to_value(block(crate::engine::engine_tracks(app.state()))?),
+        "choice_get" => to_value(block(crate::choices::choice_get(app.clone(), arg(args, "path")?, arg(args, "series")?))?),
+        "choice_set" => to_value(block(crate::choices::choice_set(app.clone(), arg(args, "path")?, arg(args, "series")?, arg(args, "choice")?))?),
         "library_get" => to_value(block(library::library_get(app.clone()))?),
         "library_cover" => to_value(block(library::library_cover(app.clone(), app.state(), arg(args, "albumId")?))?),
-        "library_image" => to_value(block(library::library_image(app.clone(), arg(args, "hash")?))?),
+        "library_image" => to_value(block(crate::art::library_image(app.clone(), arg(args, "hash")?))?),
         "history_record" => to_value(block(crate::history::history_record(
             app.clone(),
             arg(args, "path")?,
@@ -178,11 +194,18 @@ fn dispatch(app: &AppHandle, queue: &Arc<Queue>, cmd: &str, args: &Value) -> Res
         "video_stand_alone" => to_value(block(crate::corrections::video_stand_alone(app.clone(), arg(args, "path")?))?),
         "series_describe" => to_value(block(crate::corrections::series_describe(app.clone(), arg(args, "key")?, arg(args, "title")?, arg(args, "year")?, arg(args, "overview")?))?),
         "video_details" => to_value(block(crate::details::video_details(app.clone(), arg(args, "path")?))?),
+        "look_list" => to_value(block(crate::look::look_list(app.clone()))?),
+        "look_ok" => to_value(block(crate::look::look_ok(app.clone(), arg(args, "kind")?, arg(args, "key")?))?),
+        "title_get" => to_value(block(crate::look::title_get(app.clone(), arg(args, "kind")?, arg(args, "key")?))?),
+        "person_get" => to_value(block(crate::people::person_get(app.clone(), arg(args, "id")?))?),
+        "person_about" => to_value(block(crate::people::person_about(app.clone(), arg(args, "id")?))?),
+        "people_find" => to_value(block(crate::people::people_find(app.clone(), arg(args, "query")?))?),
+        "title_refresh" => to_value(block(crate::look::title_refresh(app.clone(), arg(args, "kind")?, arg(args, "key")?))?),
         "online_set_match" => to_value(block(crate::online_work::online_set_match(app.clone(), arg(args, "kind")?, arg(args, "key")?, arg(args, "external")?))?),
         "place_relink" => to_value(crate::relink::place_relink(app.clone(), arg(args, "placeId")?, arg(args, "folder")?)?),
         "open_launched" => Ok(json!(false)),
         "open_take" => Ok(json!([])),
-        // Playback and the window itself aren't part of the bridge (no window, no engine).
+        // The window itself isn't part of the bridge; its engine shows nothing and makes no sound.
         _ if cmd.starts_with("plugin:") => Ok(Value::Null),
         _ => Err(format!("{cmd} isn't available in the browser bridge")),
     }

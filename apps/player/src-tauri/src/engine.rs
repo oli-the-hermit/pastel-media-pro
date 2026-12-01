@@ -228,12 +228,20 @@ pub(crate) mod mpv {
 
         /// Loads a file: playing or paused, from its start or from `start` seconds in (for this file only).
         pub fn load(&self, path: &str, start: Option<f64>, paused: bool) -> c_int {
-            self.set("pause", if paused { "yes" } else { "no" });
-            match start {
+            if paused {
+                self.set("pause", "yes");
+            }
+            let rc = match start {
                 // loadfile <file> <flags> <index> <options>, as mpv 0.38 and later take it
                 Some(s) if s > 0.0 => self.cmd(&["loadfile", path, "replace", "-1", &format!("start={s:.3}")]),
                 _ => self.cmd(&["loadfile", path]),
+            };
+            // Only once the new file is asked for: at a file's end mpv keeps it open paused, and pauses it again when
+            // told to play, so the next file began paused.
+            if !paused {
+                self.set("pause", "no");
             }
+            rc
         }
 
         pub fn set(&self, k: &str, v: &str) -> c_int {
@@ -286,6 +294,61 @@ pub struct Engine {
     load_error: Arc<Mutex<Option<LoadError>>>,
 }
 
+/// One of a file's audio or subtitle tracks, to choose from.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct Track {
+    /// mpv's number of it, among its kind.
+    pub id: u32,
+    /// "audio" or "sub".
+    pub kind: String,
+    pub language: Option<String>,
+    pub title: Option<String>,
+    pub codec: Option<String>,
+    pub channels: Option<String>,
+    pub selected: bool,
+    /// A file beside the video, or one the person added.
+    pub external: bool,
+    /// Only the lines in another language than the audio's.
+    pub forced: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct Chapter {
+    pub start: f64,
+    /// Empty when the file does not name it.
+    pub title: String,
+}
+
+/// The tracks and chapters of the file that is open. `get` answers mpv's properties.
+pub fn tracks(get: impl Fn(&str) -> Option<String>) -> (Vec<Track>, Vec<Chapter>) {
+    let many = |list: &str| get(&format!("{list}/count")).and_then(|n| n.parse::<usize>().ok()).unwrap_or(0);
+    let tracks = (0..many("track-list"))
+        .filter_map(|i| {
+            let of = |name: &str| get(&format!("track-list/{i}/{name}")).filter(|v| !v.is_empty());
+            let yes = |name: &str| of(name).as_deref() == Some("yes");
+            let kind = of("type").filter(|k| k == "audio" || k == "sub")?;
+            Some(Track {
+                id: of("id")?.parse().ok()?,
+                kind,
+                language: of("lang").filter(|l| l != "und"),
+                title: of("title"),
+                codec: of("codec"),
+                channels: of("demux-channels").filter(|c| c != "unknown"),
+                selected: yes("selected"),
+                external: yes("external"),
+                forced: yes("forced"),
+            })
+        })
+        .collect();
+    let chapters = (0..many("chapter-list"))
+        .filter_map(|i| {
+            let start = get(&format!("chapter-list/{i}/time"))?.parse().ok()?;
+            Some(Chapter { start, title: get(&format!("chapter-list/{i}/title")).unwrap_or_default() })
+        })
+        .collect();
+    (tracks, chapters)
+}
+
 /// A file mpv could not open: a number that grows with each failure (the page shows each one once), the file, and
 /// mpv's reason.
 #[derive(Clone, serde::Serialize)]
@@ -293,6 +356,27 @@ pub struct LoadError {
     pub seq: u64,
     pub path: String,
     pub reason: String,
+}
+
+/// Whether two spellings are one file's path. mpv gives a path its own way: without the long-path prefix the library
+/// has (`\\?\D:\…`, `\\?\UNC\server\…`), sometimes with other slashes.
+fn same_path(a: &str, b: &str) -> bool {
+    let plain = |p: &str| {
+        let p = p.replace('/', r"\");
+        let p = p.strip_prefix(r"\\?\UNC\").map(|rest| format!(r"\\{rest}")).unwrap_or(p);
+        p.strip_prefix(r"\\?\").map(String::from).unwrap_or(p).to_lowercase()
+    };
+    plain(a) == plain(b)
+}
+
+/// The path of the file that is open, as the page knows it: the page finds its file (what plays, where it was left) by
+/// this path, so it is never mpv's spelling of it.
+fn as_asked(from_mpv: String, asked: &str) -> String {
+    if same_path(&from_mpv, asked) {
+        asked.to_string()
+    } else {
+        from_mpv
+    }
 }
 
 /// The next failure after `previous`.
@@ -327,6 +411,14 @@ pub(crate) fn frame_engine(app: &AppHandle, dir: &std::path::Path) -> Result<mpv
     mpv::Mpv::new(&dll, mpv::Output::Images(dir))
 }
 
+/// Whether the player has a file open and is not paused.
+#[cfg(windows)]
+pub(crate) fn is_playing(app: &AppHandle) -> bool {
+    let engine = app.state::<Engine>();
+    let guard = engine.mpv.lock().unwrap();
+    guard.as_ref().is_some_and(|m| m.get("idle-active").as_deref() == Some("no") && m.get("pause").as_deref() == Some("no"))
+}
+
 /// An engine that shows and plays nothing, to read what is in a file.
 #[cfg(windows)]
 pub(crate) fn reading_engine(app: &AppHandle) -> Result<mpv::Mpv, String> {
@@ -353,6 +445,23 @@ fn ensure(app: &AppHandle, engine: &Engine) -> Result<(), String> {
     Ok(())
 }
 
+/// For the debug bridge, which has no window: an engine that shows and plays nothing, so the player can be tried.
+#[cfg(debug_assertions)]
+pub fn start_unseen(app: &AppHandle) {
+    #[cfg(windows)]
+    {
+        let engine = app.state::<Engine>();
+        match reading_engine(app) {
+            Ok(m) => *engine.mpv.lock().unwrap() = Some(m),
+            Err(e) => *engine.error.lock().unwrap() = Some(e),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+    }
+}
+
 /// Creates the engine at start, before the window's event loop runs, as spike S1 did: created later, from a
 /// command, mpv waited forever on the window thread and never opened a file. Without the DLL the app still runs.
 pub fn start(app: &AppHandle) {
@@ -371,6 +480,16 @@ pub fn start(app: &AppHandle) {
 
 // The commands are async, so they run off the window's thread: mpv's embedded window needs that thread free.
 
+/// Which tracks to start a file with: the languages that come first (nothing: the file's own choice), and whether
+/// subtitles show.
+#[derive(Default, serde::Deserialize)]
+#[serde(default)]
+pub struct Languages {
+    audio: String,
+    subtitles: String,
+    subtitles_off: bool,
+}
+
 /// Plays a file. Only files the system handed the app (`open::is_allowed`) or in the library
 /// (`library::allowed`) may be opened: the page can't name any other path.
 #[tauri::command]
@@ -381,6 +500,7 @@ pub async fn engine_load(
     path: String,
     start: Option<f64>,
     paused: Option<bool>,
+    languages: Option<Languages>,
 ) -> Result<(), String> {
     // A file that moved or sits on a drive that isn't connected: the page offers to find it ("file-missing" is the
     // word it knows this by).
@@ -400,7 +520,17 @@ pub async fn engine_load(
             return Err(e);
         }
         *engine.last_path.lock().unwrap() = path.clone();
-        let rc = engine.mpv.lock().unwrap().as_ref().map_or(-1, |m| m.load(&path, start, paused.unwrap_or(false)));
+        let languages = languages.unwrap_or_default();
+        let rc = engine.mpv.lock().unwrap().as_ref().map_or(-1, |m| {
+            // A track picked for the file before this one says nothing about this one.
+            m.set("aid", "auto");
+            m.set("sid", if languages.subtitles_off { "no" } else { "auto" });
+            m.set("alang", &languages.audio);
+            m.set("slang", &languages.subtitles);
+            m.set("sub-delay", "0");
+            m.set("audio-delay", "0");
+            m.load(&path, start, paused.unwrap_or(false))
+        });
         if rc < 0 {
             return Err(format!("loadfile failed ({rc})"));
         }
@@ -417,10 +547,49 @@ pub async fn engine_load(
     }
     #[cfg(not(windows))]
     {
-        let _ = (app, engine, opened, start, paused);
+        let _ = (app, engine, opened, start, paused, languages);
         Err("playback is Windows-only for now".into())
     }
 }
+
+/// What can be chosen in the file that is open: its tracks, and its chapters.
+#[tauri::command]
+pub async fn engine_tracks(engine: State<'_, Engine>) -> Result<Value, String> {
+    #[cfg(windows)]
+    {
+        let guard = engine.mpv.lock().unwrap();
+        let Some(m) = guard.as_ref() else { return Ok(json!({ "path": "", "tracks": [], "chapters": [] })) };
+        let (tracks, chapters) = tracks(|k| m.get(k));
+        Ok(json!({ "path": as_asked(m.get("path").unwrap_or_default(), &engine.last_path.lock().unwrap()), "tracks": tracks, "chapters": chapters }))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = engine;
+        Ok(json!({ "path": "", "tracks": [], "chapters": [] }))
+    }
+}
+
+/// Adds a subtitle file the person picks to the video that plays, and shows it; false when they picked none.
+#[tauri::command]
+pub async fn engine_pick_subtitle(app: AppHandle, title: String, label: String) -> Result<bool, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let Some(file) = app.dialog().file().set_title(title).add_filter(label, SUBTITLES).blocking_pick_file().and_then(|f| f.into_path().ok()) else {
+        return Ok(false);
+    };
+    #[cfg(windows)]
+    {
+        let engine = app.state::<Engine>();
+        let rc = engine.mpv.lock().unwrap().as_ref().map_or(-1, |m| m.cmd(&["sub-add", &file.to_string_lossy(), "select"]));
+        Ok(rc >= 0)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = file;
+        Ok(false)
+    }
+}
+
+const SUBTITLES: &[&str] = &["srt", "ass", "ssa", "vtt", "sub", "sup", "idx"];
 
 /// An mpv command such as `cycle pause`, `seek 10 relative` or `stop`.
 #[tauri::command]
@@ -462,8 +631,11 @@ pub async fn engine_status(engine: State<'_, Engine>) -> Result<Value, String> {
         let g = |k: &str| m.get(k).unwrap_or_default();
         Ok(json!({
             "ready": true, "error": error, "loadError": load_error,
-            "path": g("path"), "pos": g("time-pos"), "dur": g("duration"), "pause": g("pause"),
+            "path": as_asked(g("path"), &engine.last_path.lock().unwrap()), "pos": g("time-pos"), "dur": g("duration"), "pause": g("pause"),
             "volume": g("volume"), "mute": g("mute"), "speed": g("speed"), "eof": g("eof-reached"),
+            // What is chosen, and how many there are: the page asks for the list when these change.
+            "aid": g("aid"), "sid": g("sid"), "tracks": g("track-list/count"), "chapters": g("chapters"),
+            "subDelay": g("sub-delay"), "audioDelay": g("audio-delay"),
             "idle": g("idle-active"), "buffering": g("paused-for-cache"), "video": g("vid"),
             // Diagnostics: frames really drawn, by which output, at what size.
             "fps": g("estimated-vf-fps"), "vo": g("current-vo"), "hwdec": g("hwdec-current"),
@@ -484,6 +656,17 @@ mod tests {
     use super::mpv::{Mpv, Output};
     use std::path::PathBuf;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_files_path_is_reported_as_it_was_asked_for() {
+        let asked = r"\\?\D:\Media\Trigun\01.mkv";
+        assert_eq!(super::as_asked(r"D:\Media\Trigun\01.mkv".into(), asked), asked);
+        assert_eq!(super::as_asked("D:/Media/Trigun/01.mkv".into(), asked), asked);
+        assert_eq!(super::as_asked(r"\\nas\films\01.mkv".into(), r"\\?\UNC\nas\films\01.mkv"), r"\\?\UNC\nas\films\01.mkv");
+        // Still the file before
+        assert_eq!(super::as_asked(r"D:\Media\Trigun\02.mkv".into(), asked), r"D:\Media\Trigun\02.mkv");
+        assert_eq!(super::as_asked(String::new(), asked), "");
+    }
 
     /// Eight seconds of silence as a WAV file (8 kHz, mono, 8 bit).
     fn silence() -> PathBuf {
@@ -541,11 +724,55 @@ mod tests {
         assert!(wait_for(&m, |m| pos(m).is_some_and(|p| p > 0.2 && p < 2.5)), "plays from the start, at {:?}", pos(&m));
         assert_eq!(m.get("pause").as_deref(), Some("no"));
 
+        // At a file's end mpv holds it open, paused: the next one plays all the same
+        for _ in 0..3 {
+            assert!(m.load(&path, Some(7.7), false) >= 0);
+            assert!(wait_for(&m, |m| m.get("eof-reached").as_deref() == Some("yes")), "the file ends");
+            std::thread::sleep(Duration::from_millis(300));
+            m.set("aid", "auto");
+            m.set("sid", "auto");
+            assert!(m.load(&path, None, false) >= 0);
+            assert!(wait_for(&m, |m| pos(m).is_some_and(|p| p > 0.1 && p < 3.0) && m.get("pause").as_deref() == Some("no")), "plays after the end");
+        }
+
         // Playing, from a position
         assert!(m.load(&path, Some(5.0), false) >= 0);
         assert!(wait_for(&m, |m| pos(m).is_some_and(|p| p >= 5.0)), "plays from five seconds, at {:?}", pos(&m));
         m.cmd(&["stop"]);
         std::fs::remove_file(file).ok();
+    }
+
+    #[test]
+    fn a_files_tracks_and_chapters_can_be_chosen_and_the_next_file_starts_anew() {
+        let dll = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../lib/libmpv-2.dll"));
+        let Some(corpus) = corpus().filter(|_| dll.is_file()) else { return };
+        let m = Mpv::new(&dll, Output::Nothing).unwrap();
+        let open = |name: &str| {
+            assert!(m.load(&corpus.join(name).to_string_lossy(), None, true) >= 0);
+            let file = std::path::Path::new(name).file_name().unwrap().to_owned();
+            assert!(wait_for(&m, |m| m.get("path").is_some_and(|p| std::path::Path::new(&p).file_name() == Some(&file)) && m.get("duration").is_some()));
+            super::tracks(|k| m.get(k))
+        };
+        m.set("slang", "spa");
+        let (tracks, _) = open("tracks/multi-track.mkv");
+        let of = |kind: &str| tracks.iter().filter(|t| t.kind == kind).cloned().collect::<Vec<_>>();
+        assert!(of("audio").len() >= 2 && of("sub").len() >= 2, "{tracks:?}");
+        assert!(of("audio").iter().any(|t| t.language.is_some()));
+        assert_eq!(of("audio").iter().filter(|t| t.selected).count(), 1);
+        let shown = of("sub").into_iter().find(|t| t.selected);
+        assert_eq!(shown.and_then(|t| t.language).as_deref(), Some("spa"), "the language asked for: {tracks:?}");
+        // Another one is picked, and none
+        let other = of("audio").into_iter().find(|t| !t.selected).unwrap();
+        m.set("aid", &other.id.to_string());
+        m.set("sid", "no");
+        assert!(wait_for(&m, |m| super::tracks(|k| m.get(k)).0.iter().any(|t| t.kind == "audio" && t.id == other.id && t.selected)));
+        assert!(!super::tracks(|k| m.get(k)).0.iter().any(|t| t.kind == "sub" && t.selected));
+        let (_, chapters) = open("tracks/chapters.mkv");
+        assert!(chapters.len() > 1 && chapters[0].start < chapters[1].start && !chapters[0].title.is_empty(), "{chapters:?}");
+        // The subtitles beside a file are among its tracks, a moment after its own
+        open("tracks/external-subs.mp4");
+        assert!(wait_for(&m, |m| super::tracks(|k| m.get(k)).0.iter().filter(|t| t.external && t.kind == "sub").count() >= 2));
+        m.close();
     }
 
     /// The test videos: the repository's `corpus/` (it is not in the repository), or the folder `PASTEL_CORPUS` names.

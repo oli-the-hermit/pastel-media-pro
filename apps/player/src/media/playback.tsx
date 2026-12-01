@@ -6,11 +6,14 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useMediaElement, type MediaController } from '@pastel-studio/react';
 import { isDesktop } from '@pastel-studio/desktop';
-import { engine, hasPicture, useEngine, type Engine } from './engine';
+import { getSettings } from '../settings';
+import { choiceOf, engine, hasPicture, useEngine, type Engine, type EngineStatus } from './engine';
 import { playOf, recordPlay, resumePoint } from './history';
-import type { LibTrack, LibVideo } from './library';
+import type { LibSeries, LibTrack, LibVideo } from './library';
 import type { Opened } from './opened';
 import { readLastSession, saveLastPosition, saveLastQueue } from './session';
+import { episodesOf } from './streaming';
+import { neighbour, startLanguages, type Choice, type StartLanguages } from './watching';
 
 /** A file that could not be played: the player says so, with the engine's reason under Details. */
 export interface PlayFailure {
@@ -21,12 +24,26 @@ export interface PlayFailure {
 /** Where the picture goes on the page, in CSS pixels; `null` when no video shows. */
 export type VideoBox = { left: number; top: number; width: number; height: number } | null;
 
+/** Where a video was started from: the series it is of, or the videos opened with it. */
+export interface VideoSource {
+  series?: LibSeries;
+  list?: LibVideo[];
+}
+
 export interface Playback {
   engine: MediaController;
+  /** The desktop engine's own words about the file that is open; `null` in a browser. */
+  status: EngineStatus | null;
   queue: LibTrack[];
   index: number;
   current: LibTrack | null;
   video: LibVideo | null;
+  /** Where the video was started from, and what comes after and before it there. */
+  source: VideoSource | null;
+  nextVideo: LibVideo | null;
+  previousVideo: LibVideo | null;
+  /** The audio and subtitles chosen before for the video, or for its series. */
+  choice: Choice | null;
   /**
    * The video's picture is on screen. Until then the player stays solid and shows it is loading; the page only
    * turns see-through, for the picture behind it, once there is a picture to see.
@@ -42,13 +59,18 @@ export interface Playback {
   missing: string | null;
   clearMissing: () => void;
   playTracks: (tracks: LibTrack[], index: number) => void;
-  /** Plays a video where it was left, when it was left part-way; `fromStart` plays it from its start. */
-  playVideo: (video: LibVideo, opts?: { fromStart?: boolean }) => void;
   /**
-   * Files the system handed the app play at once (D16): a video when the first file is one, otherwise the songs
-   * among them as the queue. (A queue of videos comes with the player's queue.)
+   * Plays a video where it was left, when it was left part-way; `fromStart` plays it from its start. `source` is what
+   * it goes on with: its series. `watched` says the video that plays now was seen to its end, as far as it matters
+   * (its credits were left).
+   */
+  playVideo: (video: LibVideo, opts?: { fromStart?: boolean; source?: VideoSource; watched?: boolean }) => void;
+  /**
+   * Files the system handed the app play at once (D16): the videos one after the other when the first file is one,
+   * otherwise the songs among them as the queue.
    */
   playOpened: (items: Opened[]) => void;
+  /** The next song, or the next video of where this one was started from. */
   next: () => void;
   previous: () => void;
   // The queue, edited while it plays. The song that is playing keeps playing and keeps its place; a song is in the
@@ -78,7 +100,7 @@ interface Backend {
   /** The file the controller's time and length belong to; empty with nothing loaded. */
   path: string;
   endedPath: string;
-  load: (path: string, start?: number) => Promise<void>;
+  load: (path: string, start?: number, languages?: StartLanguages) => Promise<void>;
   stop: () => void;
 }
 
@@ -152,6 +174,8 @@ export function PlaybackProvider({ children, greet = true }: { children: React.R
     greeting ? { position: greeting.position, duration: greeting.duration } : null,
   );
   const [video, setVideo] = useState<LibVideo | null>(null);
+  const [source, setSource] = useState<VideoSource | null>(null);
+  const [choice, setChoice] = useState<Choice | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [skipped, setSkipped] = useState<string | null>(null);
   const [failure, setFailure] = useState<PlayFailure | null>(null);
@@ -180,6 +204,8 @@ export function PlaybackProvider({ children, greet = true }: { children: React.R
     if (startAt.current > 0 && media.currentTime >= startAt.current - 5) startAt.current = 0;
   }
   const counted = useRef('');
+  // The video whose credits were left for the next one: it is finished, wherever it was left.
+  const leftAtCredits = useRef('');
   // The song of a queue made on a page (not files the system handed over, which may not be in the library): it
   // and its queue are what the player greets with next time.
   const fromSystem = useRef(false);
@@ -188,7 +214,7 @@ export function PlaybackProvider({ children, greet = true }: { children: React.R
   const save = useCallback((ended = false) => {
     const a = at.current;
     if (!a.path || (!ended && startAt.current > 0)) return;
-    recordPlay(a.path, a.position, a.duration, ended, counted.current !== a.path);
+    recordPlay(a.path, a.position, a.duration, ended || leftAtCredits.current === a.path, counted.current !== a.path);
     counted.current = a.path;
     if (a.path === songPath.current) saveLastPosition(a.path, a.position, a.duration);
   }, []);
@@ -197,15 +223,16 @@ export function PlaybackProvider({ children, greet = true }: { children: React.R
   }, [queue, index]);
 
   const load = useCallback(
-    (path: string, start?: number) => {
+    (path: string, start?: number, languages?: StartLanguages) => {
       window.clearTimeout(stopTimer.current);
+      if (leftAtCredits.current === path) leftAtCredits.current = '';
       setFailure(null);
       setGreetAt(null);
       // Playing the same file again is one more play.
       if (counted.current === path) counted.current = '';
       startAt.current = start && start > 0 ? start : 0;
       // The desktop app's word for a file that isn't there (engine.rs): a drive not connected, a file moved since.
-      void loadFile(path, start).catch((e) => (String(e).includes('file-missing') ? setMissing(path) : setError(String(e))));
+      void loadFile(path, start, languages).catch((e) => (String(e).includes('file-missing') ? setMissing(path) : setError(String(e))));
     },
     [loadFile],
   );
@@ -301,34 +328,55 @@ export function PlaybackProvider({ children, greet = true }: { children: React.R
   // A video left part-way picks up there by itself; its page offers "Start over".
   const asked = useRef(0);
   const playVideo = useCallback(
-    (v: LibVideo, opts?: { fromStart?: boolean }) => {
+    (v: LibVideo, opts?: { fromStart?: boolean; source?: VideoSource; watched?: boolean }) => {
       if (v.missing) {
         setMissing(v.path);
         return;
       }
+      if (opts?.watched) leftAtCredits.current = at.current.path;
       setQueue([]);
       setIndex(-1);
       setVideo(v);
+      setSource(opts?.source ?? null);
+      setChoice(null);
       setPictureFor(null);
       askedAt.current = Date.now();
       const mine = ++asked.current;
-      if (opts?.fromStart) {
-        load(v.path);
+      const play = opts?.fromStart ? undefined : playOf(v.path).catch(() => undefined);
+      if (!native) {
+        if (!play) load(v.path);
+        else void play.then((p) => mine === asked.current && load(v.path, resumePoint(p)));
         return;
       }
-      void playOf(v.path).then(
-        (play) => mine === asked.current && load(v.path, resumePoint(play)),
-        () => mine === asked.current && load(v.path),
-      );
+      void Promise.all([play, choiceOf(v.path, opts?.source?.series?.key)]).then(([p, chosen]) => {
+        if (mine !== asked.current) return;
+        setChoice(chosen);
+        const { audioLanguage, subtitleLanguage } = getSettings();
+        load(v.path, resumePoint(p), startLanguages(chosen, audioLanguage, subtitleLanguage));
+      });
     },
-    [load],
+    [load, native],
+  );
+
+  // What comes after and before the video, where it was started from.
+  const { nextVideo, previousVideo } = useMemo(() => {
+    const list = source?.series ? episodesOf(source.series) : (source?.list ?? []);
+    return { nextVideo: video ? neighbour(list, video, 1) : null, previousVideo: video ? neighbour(list, video, -1) : null };
+  }, [source, video]);
+  const move = useCallback(
+    (dir: 1 | -1) => {
+      if (!video) return step(dir);
+      const to = dir > 0 ? nextVideo : previousVideo;
+      if (to && source) playVideo(to, { source });
+    },
+    [video, nextVideo, previousVideo, source, playVideo, step],
   );
 
   const playOpened = useCallback(
     (items: Opened[]) => {
       const first = items[0];
       if (!first) return;
-      if (first.kind === 'video') playVideo(first);
+      if (first.kind === 'video') playVideo(first, { source: { list: items.filter((i): i is Opened & { kind: 'video' } => i.kind === 'video') } });
       else {
         playTracks(items.filter((i): i is Opened & { kind: 'audio' } => i.kind === 'audio'), 0);
         fromSystem.current = true;
@@ -343,6 +391,7 @@ export function PlaybackProvider({ children, greet = true }: { children: React.R
     const wasVideo = video != null;
     asked.current += 1;
     setVideo(null);
+    setSource(null);
     setPictureFor(null);
     setQueue([]);
     setIndex(-1);
@@ -448,10 +497,15 @@ export function PlaybackProvider({ children, greet = true }: { children: React.R
   const value = useMemo<Playback>(
     () => ({
       engine: shownMedia,
+      status,
       queue,
       index,
       current: index >= 0 ? queue[index] ?? null : null,
       video,
+      source,
+      nextVideo,
+      previousVideo,
+      choice,
       pictureReady: !!video && pictureFor === video.path,
       error,
       skipped,
@@ -461,8 +515,8 @@ export function PlaybackProvider({ children, greet = true }: { children: React.R
       playTracks,
       playVideo,
       playOpened,
-      next: () => step(1),
-      previous: () => step(-1),
+      next: () => move(1),
+      previous: () => move(-1),
       moveInQueue,
       removeFromQueue,
       clearUpNext,
@@ -475,7 +529,8 @@ export function PlaybackProvider({ children, greet = true }: { children: React.R
       setVideoBox,
     }),
     [
-      shownMedia, queue, index, video, pictureFor, error, skipped, failure, missing, playTracks, playVideo, playOpened, step, stop,
+      shownMedia, status, queue, index, video, source, nextVideo, previousVideo, choice, pictureFor, error, skipped, failure, missing, playTracks, playVideo,
+      playOpened, move, stop,
       moveInQueue, removeFromQueue, clearUpNext, playNext, addToQueue,
     ],
   );

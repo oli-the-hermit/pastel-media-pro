@@ -1,15 +1,19 @@
 //! Which title a file is, and what is kept of TMDB's answer (plan D13; the asking itself is `tmdb.rs`).
 //!
-//! A film is found by an id beside it (`.nfo`, sidecar), or else by its name and year, and only when that is plain
-//! (`tmdb::pick`). What is kept: a `metadata` row with source `tmdb` (and `omdb` for an IMDb rating), a poster and
+//! A film is found by an id beside it (`.nfo`, sidecar), or else by its name, year and length (`score.rs`): a sure match
+//! is taken, one that is less so is taken and shown to the person (`look`). What is kept: TMDB's whole answer by its
+//! number (`tmdb_docs`), and for the pages: a `metadata` row with source `tmdb` (and `omdb` for an IMDb rating), a poster and
 //! a backdrop in the image cache. A series is found the same way and kept in `shows`; its episodes get their names,
 //! words and pictures from its seasons. A person's own art and `.nfo` always come first; a frame taken from the
 //! video gives way to TMDB's picture. `lookups` remembers what was asked, and what a person chose themselves.
 
 use crate::db;
 use crate::online::{Failure, Http};
+use crate::numbering::{self, File, How, Placed};
+use crate::score::{self, Local, Score};
 use crate::tmdb::{self, Episode, Kind, Omdb, Title, Tmdb};
 use rusqlite::{params, Connection, OptionalExtension};
+use std::collections::HashMap;
 use std::path::Path;
 
 /// Everything one lookup needs.
@@ -33,25 +37,19 @@ pub enum Kept {
 }
 
 /// Keeps a fetched picture in the image cache as it came (a JPEG), marked `tmdb`; its hash.
-pub fn keep_picture(conn: &Connection, cache: &Path, bytes: &[u8], kind: &str) -> Option<String> {
+pub fn keep_picture(conn: &Connection, cache: &Path, bytes: &[u8], kind: &str, remote: &str) -> Option<String> {
     let img = image::load_from_memory(bytes).ok()?;
-    let jpeg = if image::guess_format(bytes).ok() == Some(image::ImageFormat::Jpeg) {
-        bytes.to_vec()
-    } else {
-        let mut out = vec![];
-        image::DynamicImage::ImageRgb8(img.to_rgb8()).write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 86)).ok()?;
-        out
-    };
+    let jpeg = if image::guess_format(bytes).ok() == Some(image::ImageFormat::Jpeg) { bytes.to_vec() } else { crate::art::jpeg(&img, 86)? };
     let mut h = blake3::Hasher::new();
     h.update(kind.as_bytes());
     h.update(&jpeg);
     let hash = h.finalize().to_hex()[..32].to_string();
     let file = cache.join(format!("{hash}.jpg"));
-    std::fs::write(&file, &jpeg).ok()?;
+    let size = crate::art::write(cache, &hash, kind, &jpeg, &img, "jpg")?;
     conn.execute(
-        "INSERT INTO images(hash, kind, path, w, h, bytes, last_used_at, origin) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'tmdb')
-         ON CONFLICT(hash) DO UPDATE SET last_used_at = excluded.last_used_at",
-        params![hash, kind, file.to_string_lossy(), img.width(), img.height(), jpeg.len() as i64, db::now()],
+        "INSERT INTO images(hash, kind, path, w, h, bytes, last_used_at, origin, remote) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'tmdb', ?8)
+         ON CONFLICT(hash) DO UPDATE SET last_used_at = excluded.last_used_at, remote = excluded.remote",
+        params![hash, kind, file.to_string_lossy(), img.width(), img.height(), size as i64, db::now(), remote],
     )
     .ok()?;
     Some(hash)
@@ -82,9 +80,21 @@ impl<'a, 'b> Extras<'a, 'b> {
         if self.offline {
             return None;
         }
-        match self.ctx.tmdb.picture(path, size) {
+        // A refresh finds most pictures here already.
+        let remote = format!("{size}{path}");
+        let here: Option<String> = self.ctx.conn.query_row("SELECT hash FROM images WHERE remote = ?1 AND kind = ?2", params![remote, kind], |r| r.get(0)).optional().ok().flatten();
+        if let Some(hash) = here.filter(|h| self.ctx.cache.join(format!("{h}.jpg")).is_file()) {
+            let _ = self.ctx.conn.execute("UPDATE images SET last_used_at = ?2 WHERE hash = ?1", params![hash, db::now()]);
+            return Some(hash);
+        }
+        // TMDB lists fewer sizes for an episode's picture than it has: the sharper one first, then the one it lists.
+        let mut answer = self.ctx.tmdb.picture(path, size);
+        if size == tmdb::STILL && matches!(answer, Err(Failure::NotFound | Failure::Unauthorized | Failure::Other(_))) {
+            answer = self.ctx.tmdb.picture(path, tmdb::STILL_LISTED);
+        }
+        match answer {
             Ok(bytes) => {
-                let kept = keep_picture(self.ctx.conn, self.ctx.cache, &bytes, kind);
+                let kept = keep_picture(self.ctx.conn, self.ctx.cache, &bytes, kind, &remote);
                 self.whole &= kept.is_some();
                 kept
             }
@@ -97,10 +107,11 @@ impl<'a, 'b> Extras<'a, 'b> {
         }
     }
 
-    /// The IMDb rating: `None` when it was not answered (what is known stays), `Some(None)` when there is none.
-    fn rating(&mut self, imdb_id: Option<&str>) -> Option<Option<(String, f64)>> {
+    /// The IMDb rating: `None` when it was not answered (what is known stays), `Some(None)` when there is none. One asked
+    /// for lately (`known_at`) is not asked again: OMDb answers a thousand a day.
+    fn rating(&mut self, imdb_id: Option<&str>, known_at: Option<i64>) -> Option<Option<(String, f64)>> {
         let Some((omdb, id)) = self.ctx.omdb.zip(imdb_id) else { return Some(None) };
-        if self.offline {
+        if self.offline || known_at.is_some_and(|at| at > db::now() - 25 * DAY) {
             return None;
         }
         match omdb.rating(self.ctx.http, id) {
@@ -122,15 +133,99 @@ fn replaceable(conn: &Connection, file_id: i64, column: &str) -> bool {
     conn.query_row(&sql, [file_id], |r| r.get::<_, Option<String>>(0)).ok().flatten().is_none_or(|origin| origin != "own")
 }
 
-/// `asked_at`: when the asking began (what was added since is asked about again), 0 to ask again another time.
-fn note(conn: &Connection, kind: &str, key: &str, state: &str, external_id: Option<&str>, asked_at: i64) {
-    // A person's own choice is never written over by what was found by itself.
+pub const DAY: i64 = 86_400;
+/// How long TMDB's words are good for, and at most kept (their terms: six months).
+const REFRESH_DAYS: i64 = 30;
+const RUNNING_DAYS: i64 = 7;
+pub const KEEP_DAYS: i64 = 180;
+
+/// What a lookup came to, as it is written down.
+#[derive(Default)]
+struct Note<'a> {
+    state: &'a str,
+    external: Option<&'a str>,
+    /// When the asking began (what was added since is asked about again), 0 to ask again another time.
+    asked_at: i64,
+    score: Option<Score>,
+    /// More that does not fit, besides the score's reasons.
+    also: Option<&'static str>,
+    refresh_at: Option<i64>,
+}
+
+fn note(conn: &Connection, kind: &str, key: &str, n: Note) {
+    let mut reasons = n.score.as_ref().map(|s| s.reasons.clone()).unwrap_or_default();
+    reasons.extend(n.also);
+    let look = n.also.is_some() || n.score.as_ref().is_some_and(|s| s.points < score::AUTO);
+    // A person's own choice is never written over by what was found by itself, and what they found fine stays fine.
     let _ = conn.execute(
-        "INSERT INTO lookups(kind, key, state, external_id, tried_at) VALUES (?1, ?2, ?3, ?4, ?5)
+        "INSERT INTO lookups(kind, key, state, external_id, tried_at, score, reasons, look, refresh_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
          ON CONFLICT(kind, key) DO UPDATE SET state = CASE WHEN lookups.state IN ('chosen', 'removed') THEN lookups.state ELSE excluded.state END,
-           external_id = CASE WHEN lookups.state IN ('chosen', 'removed') THEN lookups.external_id ELSE excluded.external_id END, tried_at = excluded.tried_at",
-        params![kind, key, state, external_id, asked_at],
+           external_id = CASE WHEN lookups.state IN ('chosen', 'removed') THEN lookups.external_id ELSE excluded.external_id END, tried_at = excluded.tried_at,
+           seen_ok = CASE WHEN lookups.external_id IS excluded.external_id AND lookups.state = excluded.state THEN lookups.seen_ok ELSE 0 END,
+           score = excluded.score, reasons = excluded.reasons, look = excluded.look, refresh_at = excluded.refresh_at",
+        params![
+            kind,
+            key,
+            n.state,
+            n.external,
+            n.asked_at,
+            n.score.as_ref().map(|s| s.points),
+            (!reasons.is_empty()).then(|| serde_json::to_string(&reasons).unwrap_or_default()),
+            look,
+            n.refresh_at
+        ],
     );
+}
+
+/// When a title is asked again: spread out, so a library that came in one day is not refreshed in one day.
+fn refresh_at(t: &Title, now: i64) -> i64 {
+    let days = if matches!(t.status.as_deref(), Some("Returning Series" | "In Production" | "Post Production" | "Planned")) { RUNNING_DAYS } else { REFRESH_DAYS };
+    now + days * DAY * (85 + (t.id % 31) as i64) / 100
+}
+
+fn doc_kind(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Movie => "movie",
+        Kind::Show => "tv",
+    }
+}
+
+/// Keeps an answer under its TMDB number.
+fn keep_doc<T: serde::Serialize>(ctx: &Ctx, kind: Kind, id: u64, sub: &str, what: &T) {
+    if let Ok(json) = serde_json::to_string(what) {
+        let _ = ctx.conn.execute(
+            "INSERT OR REPLACE INTO tmdb_docs(kind, id, sub, lang, json, fetched_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![doc_kind(kind), id as i64, sub, ctx.tmdb.language, json, db::now()],
+        );
+    }
+}
+
+/// What is kept of a title, by its TMDB number.
+pub fn doc(conn: &Connection, kind: Kind, id: u64) -> Option<Title> {
+    let json: String = conn.query_row("SELECT json FROM tmdb_docs WHERE kind = ?1 AND id = ?2 AND sub = ''", params![doc_kind(kind), id as i64], |r| r.get(0)).ok()?;
+    serde_json::from_str(&json).ok()
+}
+
+/// Nothing of TMDB's is kept longer than its terms allow: what could not be asked again in six months goes, words and
+/// pictures. Which title it is (the number) stays, so it comes back when TMDB can be asked.
+pub fn purge(conn: &Connection, now: i64) -> usize {
+    let before = now - KEEP_DAYS * DAY;
+    let mut gone = 0;
+    for sql in [
+        "DELETE FROM credits WHERE EXISTS (SELECT 1 FROM tmdb_docs d WHERE d.kind = credits.kind AND d.id = credits.title AND d.sub = '' AND d.fetched_at < ?1)",
+        "DELETE FROM tmdb_docs WHERE fetched_at < ?1",
+        "UPDATE videos SET poster = NULL WHERE poster IN (SELECT hash FROM images WHERE origin = 'tmdb') AND file_id IN (SELECT file_id FROM metadata WHERE source = 'tmdb' AND fetched_at < ?1)",
+        "UPDATE videos SET backdrop = NULL WHERE backdrop IN (SELECT hash FROM images WHERE origin = 'tmdb') AND file_id IN (SELECT file_id FROM metadata WHERE source = 'tmdb' AND fetched_at < ?1)",
+        "UPDATE videos SET still = NULL WHERE still IN (SELECT hash FROM images WHERE origin = 'tmdb') AND file_id IN (SELECT file_id FROM metadata WHERE source = 'tmdb' AND fetched_at < ?1)",
+        "UPDATE lookups SET tried_at = 0 WHERE kind = 'movie' AND state IN ('matched', 'chosen') AND key IN (SELECT CAST(file_id AS TEXT) FROM metadata WHERE source = 'tmdb' AND fetched_at < ?1)",
+        "UPDATE lookups SET tried_at = 0 WHERE kind = 'show' AND state IN ('matched', 'chosen') AND key IN (SELECT key FROM shows WHERE source = 'tmdb' AND fetched_at < ?1)",
+        "DELETE FROM metadata WHERE source IN ('tmdb', 'omdb') AND fetched_at < ?1",
+        "DELETE FROM shows WHERE source IN ('tmdb', 'omdb') AND fetched_at < ?1",
+    ] {
+        gone += conn.execute(sql, [before]).unwrap_or(0);
+    }
+    let _ = conn.execute("DELETE FROM people WHERE id NOT IN (SELECT person FROM credits)", []);
+    gone
 }
 
 /// A matched title is asked again, by the id it was matched with: its pictures were lost, or a language changed.
@@ -182,38 +277,95 @@ fn tmdb_number(ctx: &Ctx, kind: Kind, id: &str) -> Result<Option<u64>, Failure> 
     }
 }
 
-/// The title a file or series is: by the first id TMDB still has, else by its name and year (`named`).
-fn resolve(ctx: &Ctx, kind: Kind, ids: &[String], named: Option<(&str, Option<u16>)>) -> Result<Option<Title>, Failure> {
+/// Where a title's id comes from.
+#[derive(Clone, Copy, PartialEq)]
+enum From {
+    /// The person picked it.
+    Chosen,
+    /// It stands beside the file.
+    Beside,
+    /// It was matched with it before.
+    Before,
+}
+
+/// How a title is asked for: the ids it is known by, best first, and whether its name may be searched. `None` when
+/// the person said it has no match. Their own pick is used alone: it is never replaced by a search.
+fn known(ctx: &Ctx, kind: &str, key: &str, beside: Option<String>) -> Option<(Vec<(String, From)>, bool)> {
+    match chosen(ctx.conn, kind, key) {
+        Some((state, _)) if state == "removed" => None,
+        Some((_, id)) => Some((id.map(|id| (id, From::Chosen)).into_iter().collect(), false)),
+        None => Some((beside.map(|id| (id, From::Beside)).into_iter().chain(matched_before(ctx.conn, kind, key).map(|id| (id, From::Before))).collect(), true)),
+    }
+}
+
+/// The title a file or series is, and how sure that is (nothing for the person's own pick): by the first id TMDB still
+/// has, else by what the files say (`local`).
+fn resolve(ctx: &Ctx, kind: Kind, ids: &[(String, From)], local: &Local, search: bool) -> Result<Option<(Title, Option<Score>)>, Failure> {
     let title = |n: u64| match ctx.tmdb.title(kind, n) {
         // TMDB took it away
         Err(Failure::NotFound) => Ok(None),
         other => other.map(Some),
     };
-    for id in ids {
+    for (id, from) in ids {
         if let Some(n) = tmdb_number(ctx, kind, id)? {
             if let Some(t) = title(n)? {
-                return Ok(Some(t));
+                let score = match from {
+                    From::Chosen => None,
+                    From::Beside => Some(Score { points: 100, reasons: vec![] }),
+                    From::Before => Some(score::full(kind, local, &t)),
+                };
+                return Ok(Some((t, score)));
             }
         }
     }
-    let Some((name, year)) = named else { return Ok(None) };
-    // With its year first; a file's year is often one off TMDB's, which a search by year never shows.
-    for searched in if year.is_some() { vec![year, None] } else { vec![None] } {
-        if let Some(c) = tmdb::pick(kind, &ctx.tmdb.search(kind, name, searched)?, name, year) {
-            return title(c.id);
+    if !search || local.name.trim().is_empty() {
+        return Ok(None);
+    }
+    let mut found: Vec<tmdb::Candidate> = vec![];
+    let best = |found: &[tmdb::Candidate]| found.iter().map(|c| score::first(kind, local, c)).max().unwrap_or(0);
+    let add = |more: Vec<tmdb::Candidate>, found: &mut Vec<tmdb::Candidate>| {
+        for c in more {
+            if !found.iter().any(|f| f.id == c.id) {
+                found.push(c);
+            }
+        }
+    };
+    // With its year first; a file's year is often one off TMDB's, which a search by year never shows. Then its parts.
+    if local.year.is_some() {
+        add(ctx.tmdb.search(kind, &local.name, local.year)?, &mut found);
+    }
+    if best(&found) < score::AUTO {
+        add(ctx.tmdb.search(kind, &local.name, None)?, &mut found);
+    }
+    for part in &local.parts {
+        if best(&found) < score::LEAST {
+            add(ctx.tmdb.search(kind, part, local.year)?, &mut found);
         }
     }
-    Ok(None)
+    let mut ranked: Vec<(i32, &tmdb::Candidate)> = found.iter().map(|c| (score::first(kind, local, c), c)).filter(|(points, _)| *points > 0).collect();
+    ranked.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.popularity.total_cmp(&a.1.popularity)));
+    let Some(top) = ranked.first().map(|r| r.0) else { return Ok(None) };
+    // Details decide between those that are nearly as good (a film's length, a series' seasons).
+    let mut titles = vec![];
+    for (_, c) in ranked.into_iter().take_while(|(points, _)| points + 10 >= top).take(3) {
+        titles.extend(title(c.id)?);
+    }
+    Ok(score::best(kind, local, titles).map(|(t, s)| (t, Some(s))))
 }
 
-/// How a title is asked for: the ids it is known by, best first, and whether its name may be searched. `None` when
-/// the person said it has no match. Their own pick is used alone: it is never replaced by a search.
-fn known(ctx: &Ctx, kind: &str, key: &str, beside: Option<String>) -> Option<(Vec<String>, bool)> {
-    match chosen(ctx.conn, kind, key) {
-        Some((state, _)) if state == "removed" => None,
-        Some((_, id)) => Some((id.into_iter().collect(), false)),
-        None => Some((beside.into_iter().chain(matched_before(ctx.conn, kind, key)).collect(), true)),
-    }
+/// What a film's file says of itself: the name and year the person gave it, its `.nfo`'s, or its file's, never TMDB's.
+fn own_name(conn: &Connection, file_id: i64) -> Option<(String, Option<u16>)> {
+    type Row = (String, Option<String>, Option<String>, Option<u16>, Option<String>, Option<u16>);
+    let (path, place, own, own_year, beside, beside_year): Row = conn
+        .query_row(
+            "SELECT f.path, p.path, o.title, o.year, m.title, m.year FROM files f LEFT JOIN places p ON p.id = f.place_id LEFT JOIN overrides o ON o.file_id = f.id
+             LEFT JOIN metadata m ON m.file_id = f.id AND m.source IN ('nfo', 'sidecar') WHERE f.id = ?1",
+            [file_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+        )
+        .ok()?;
+    let parsed = crate::parse::parse(&crate::import::rel_of(place.as_deref().map(Path::new), Path::new(&path)));
+    Some((own.or(beside).unwrap_or(parsed.title), own_year.or(beside_year).or(parsed.year)))
 }
 
 /// Looks one film up and keeps what was found.
@@ -227,10 +379,14 @@ pub fn movie(ctx: &Ctx, file_id: i64, name: &str, year: Option<u16>) -> Result<K
         .ok()
         .flatten();
     let Some((ids, search)) = known(ctx, "movie", &key, beside) else { return Ok(Kept::Nothing) };
-    match resolve(ctx, Kind::Movie, &ids, search.then_some((name, year)))? {
-        Some(t) => keep_movie(ctx, file_id, &t, asked_at),
+    // A film that has a match is called by TMDB's name in the library: what its own file says is compared.
+    let (name, year) = if ids.iter().any(|(_, from)| *from == From::Before) { own_name(ctx.conn, file_id).unwrap_or((name.to_string(), year)) } else { (name.to_string(), year) };
+    let minutes: Option<f64> = ctx.conn.query_row("SELECT duration_ms FROM videos WHERE file_id = ?1", [file_id], |r| r.get::<_, Option<f64>>(0)).ok().flatten().map(|ms| ms / 60_000.0);
+    let local = Local { parts: score::parts(&name), name, year, minutes, seasons: vec![] };
+    match resolve(ctx, Kind::Movie, &ids, &local, search)? {
+        Some((t, score)) => keep_movie(ctx, file_id, &t, score, asked_at),
         None => {
-            note(ctx.conn, "movie", &key, "none", None, asked_at);
+            note(ctx.conn, "movie", &key, Note { state: "none", asked_at, ..Default::default() });
             Ok(Kept::Nothing)
         }
     }
@@ -241,8 +397,10 @@ fn stored(e: rusqlite::Error) -> Failure {
 }
 
 /// Ends a lookup: matched, and whether all of it came.
-fn matched(ctx: &Ctx, kind: &str, key: &str, external: &str, asked_at: i64, whole: bool) -> Kept {
-    note(ctx.conn, kind, key, "matched", Some(external), if whole { asked_at } else { 0 });
+fn matched(ctx: &Ctx, kind: &str, key: &str, t: &Title, score: Option<Score>, also: Option<&'static str>, asked_at: i64, whole: bool) -> Kept {
+    let external = format!("tmdb:{}", t.id);
+    let refresh_at = Some(refresh_at(t, db::now()));
+    note(ctx.conn, kind, key, Note { state: "matched", external: Some(&external), asked_at: if whole { asked_at } else { 0 }, score, also, refresh_at });
     if whole {
         Kept::Whole
     } else {
@@ -250,9 +408,11 @@ fn matched(ctx: &Ctx, kind: &str, key: &str, external: &str, asked_at: i64, whol
     }
 }
 
-fn keep_movie(ctx: &Ctx, file_id: i64, t: &Title, asked_at: i64) -> Result<Kept, Failure> {
+fn keep_movie(ctx: &Ctx, file_id: i64, t: &Title, score: Option<Score>, asked_at: i64) -> Result<Kept, Failure> {
     let external = format!("tmdb:{}", t.id);
     let genres = (!t.genres.is_empty()).then(|| t.genres.join(", "));
+    keep_doc(ctx, Kind::Movie, t.id, "", t);
+    let _ = crate::people::keep(ctx.conn, "movie", t);
     ctx.conn
         .execute(
             "INSERT OR REPLACE INTO metadata(file_id, source, external_id, title, original_title, year, overview, runtime_min, genres, rating, language, fetched_at)
@@ -268,49 +428,98 @@ fn keep_movie(ctx: &Ctx, file_id: i64, t: &Title, asked_at: i64) -> Result<Kept,
             }
         }
     }
-    if let Some(rating) = extras.rating(t.imdb_id.as_deref()) {
+    let known_at = ctx.conn.query_row("SELECT fetched_at FROM metadata WHERE file_id = ?1 AND source = 'omdb' AND external_id = ?2", params![file_id, t.imdb_id.as_ref().map(|i| format!("imdb:{i}"))], |r| r.get(0)).ok();
+    if let Some(rating) = extras.rating(t.imdb_id.as_deref(), known_at) {
         let _ = ctx.conn.execute("DELETE FROM metadata WHERE file_id = ?1 AND source = 'omdb'", [file_id]);
         if let Some((imdb, rating)) = rating {
             let _ = ctx.conn.execute("INSERT INTO metadata(file_id, source, external_id, rating, fetched_at) VALUES (?1, 'omdb', ?2, ?3, ?4)", params![file_id, imdb, rating, db::now()]);
         }
     }
-    Ok(matched(ctx, "movie", &file_id.to_string(), &external, asked_at, extras.whole))
+    Ok(matched(ctx, "movie", &file_id.to_string(), t, score, None, asked_at, extras.whole))
 }
 
-/// An episode of a series being looked up: its file, season and number.
-pub type EpisodeFile = (i64, u32, u32);
+/// A show's seasons, each asked for once.
+struct Seasons<'a, 'b> {
+    ctx: &'a Ctx<'b>,
+    show: u64,
+    asked: HashMap<u32, Vec<Episode>>,
+}
 
-/// A season's number and what TMDB lists in it.
-type Season = (u32, Vec<Episode>);
+impl numbering::Source for Seasons<'_, '_> {
+    fn season(&mut self, number: u32) -> Result<Vec<Episode>, Failure> {
+        if let Some(known) = self.asked.get(&number) {
+            return Ok(known.clone());
+        }
+        let episodes = self.ctx.tmdb.season(self.show, number)?;
+        self.asked.insert(number, episodes.clone());
+        Ok(episodes)
+    }
 
-/// The seasons the episodes are in, as TMDB lists them.
-fn seasons(ctx: &Ctx, show: u64, episodes: &[EpisodeFile]) -> Result<Vec<Season>, Failure> {
-    let mut numbers: Vec<u32> = episodes.iter().map(|e| e.1).collect();
-    numbers.sort_unstable();
-    numbers.dedup();
-    numbers.into_iter().map(|n| Ok((n, ctx.tmdb.season(show, n)?))).collect()
+    fn absolute(&mut self) -> Result<Vec<Episode>, Failure> {
+        self.ctx.tmdb.absolute_order(self.show)
+    }
+}
+
+/// Where each file belongs in a show, and the seasons they are in: all that has to be asked before anything is kept.
+struct Places {
+    placed: Vec<Placed>,
+    unplaced: Vec<i64>,
+    seasons: HashMap<u32, Vec<Episode>>,
+}
+
+fn places(ctx: &Ctx, t: &Title, episodes: &[File]) -> Result<Places, Failure> {
+    let mut source = Seasons { ctx, show: t.id, asked: HashMap::new() };
+    let (placed, unplaced) = numbering::place(episodes, t, &mut source)?;
+    let mut wanted: Vec<u32> = placed.iter().map(|p| p.season).collect();
+    wanted.sort_unstable();
+    wanted.dedup();
+    for season in wanted {
+        numbering::Source::season(&mut source, season)?;
+    }
+    Ok(Places { placed, unplaced, seasons: source.asked })
+}
+
+/// What a series' files say of it: its seasons here, each with its last episode.
+fn local_seasons(episodes: &[File]) -> Vec<(Option<u32>, u32)> {
+    let mut out: Vec<(Option<u32>, u32)> = vec![];
+    for e in episodes {
+        match out.iter_mut().find(|s| s.0 == e.season) {
+            Some(s) => s.1 = s.1.max(e.last.unwrap_or(e.number)),
+            None => out.push((e.season, e.last.unwrap_or(e.number))),
+        }
+    }
+    out
 }
 
 /// Looks one series up and keeps what was found, for the series and for each of its episodes.
-pub fn show(ctx: &Ctx, key: &str, name: &str, year: Option<u16>, episodes: &[EpisodeFile]) -> Result<Kept, Failure> {
+pub fn show(ctx: &Ctx, key: &str, name: &str, year: Option<u16>, episodes: &[File]) -> Result<Kept, Failure> {
     let asked_at = db::now();
     let beside: Option<String> = ctx.conn.query_row("SELECT external_id FROM shows WHERE key = ?1 AND source = 'nfo' AND external_id IS NOT NULL", [key], |r| r.get(0)).optional().ok().flatten();
     let Some((ids, search)) = known(ctx, "show", key, beside) else { return Ok(Kept::Nothing) };
-    match resolve(ctx, Kind::Show, &ids, search.then_some((name, year)))? {
-        Some(t) => {
-            let listed = seasons(ctx, t.id, episodes)?;
-            keep_show(ctx, key, &t, &listed, episodes, asked_at)
+    // A series that has a match is called by TMDB's name in the library: its key is what its files say.
+    let before = ids.iter().any(|(_, from)| *from == From::Before);
+    let (name, year) = if before { (key.to_string(), None) } else { (name.to_string(), year) };
+    let local = Local { parts: score::parts(&name), name, year, minutes: None, seasons: local_seasons(episodes) };
+    match resolve(ctx, Kind::Show, &ids, &local, search)? {
+        Some((t, score)) => {
+            let places = places(ctx, &t, episodes)?;
+            keep_show(ctx, key, &t, &places, episodes, score, asked_at)
         }
         None => {
-            note(ctx.conn, "show", key, "none", None, asked_at);
+            note(ctx.conn, "show", key, Note { state: "none", asked_at, ..Default::default() });
             Ok(Kept::Nothing)
         }
     }
 }
 
-fn keep_show(ctx: &Ctx, key: &str, t: &Title, listed: &[Season], episodes: &[EpisodeFile], asked_at: i64) -> Result<Kept, Failure> {
+fn keep_show(ctx: &Ctx, key: &str, t: &Title, places: &Places, episodes: &[File], score: Option<Score>, asked_at: i64) -> Result<Kept, Failure> {
     let external = format!("tmdb:{}", t.id);
     let mut extras = Extras::new(ctx);
+    keep_doc(ctx, Kind::Show, t.id, "", t);
+    let _ = crate::people::keep(ctx.conn, "tv", t);
+    for (season, listed) in &places.seasons {
+        keep_doc(ctx, Kind::Show, t.id, &format!("s{season}"), listed);
+    }
     // The pictures it has stay when the same title's can't be fetched now.
     let (poster_before, backdrop_before): (Option<String>, Option<String>) = ctx
         .conn
@@ -325,27 +534,40 @@ fn keep_show(ctx: &Ctx, key: &str, t: &Title, listed: &[Season], episodes: &[Epi
             params![key, external, t.title, t.year, t.overview, (!t.genres.is_empty()).then(|| t.genres.join(", ")), t.rating, poster, backdrop, ctx.tmdb.language, db::now()],
         )
         .map_err(stored)?;
-    if let Some(rating) = extras.rating(t.imdb_id.as_deref()) {
+    let known_at = ctx.conn.query_row("SELECT fetched_at FROM shows WHERE key = ?1 AND source = 'omdb' AND external_id = ?2", params![key, t.imdb_id.as_ref().map(|i| format!("imdb:{i}"))], |r| r.get(0)).ok();
+    if let Some(rating) = extras.rating(t.imdb_id.as_deref(), known_at) {
         let _ = ctx.conn.execute("DELETE FROM shows WHERE key = ?1 AND source = 'omdb'", [key]);
         if let Some((imdb, rating)) = rating {
             let _ = ctx.conn.execute("INSERT INTO shows(key, source, external_id, rating, fetched_at) VALUES (?1, 'omdb', ?2, ?3, ?4)", params![key, imdb, rating, db::now()]);
         }
     }
-    for (season, listed) in listed {
-        for (file_id, _, number) in episodes.iter().filter(|e| e.1 == *season) {
-            let Some(e) = listed.iter().find(|l| l.number == *number) else { continue };
-            let _ = ctx.conn.execute(
-                "INSERT OR REPLACE INTO metadata(file_id, source, external_id, title, overview, runtime_min, language, fetched_at) VALUES (?1, 'tmdb', ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![file_id, external, e.name, e.overview, e.runtime_min, ctx.tmdb.language, db::now()],
-            );
-            if replaceable(ctx.conn, *file_id, "still") {
-                if let Some(hash) = extras.picture(e.still_path.as_deref(), tmdb::STILL, "still") {
-                    let _ = ctx.conn.execute("UPDATE videos SET still = ?2 WHERE file_id = ?1", params![file_id, hash]);
-                }
+    for p in &places.placed {
+        let _ = match p.how {
+            How::Same => ctx.conn.execute("DELETE FROM episode_map WHERE file_id = ?1", [p.file]),
+            how => ctx.conn.execute("INSERT OR REPLACE INTO episode_map(file_id, season, number, how) VALUES (?1, ?2, ?3, ?4)", params![p.file, p.season, p.number, how.word()]),
+        };
+        let Some(listed) = places.seasons.get(&p.season) else { continue };
+        let Some(e) = listed.iter().find(|l| l.number == p.number) else { continue };
+        // A file of several episodes has all their names, and the first one's words and picture.
+        let more = episodes.iter().find(|f| f.id == p.file).and_then(|f| f.last.map(|last| last.saturating_sub(f.number))).unwrap_or(0);
+        let names: Vec<String> = (0..=more).filter_map(|n| listed.iter().find(|l| l.number == p.number + n)?.name.clone()).collect();
+        let name = (!names.is_empty()).then(|| names.join(" / "));
+        let _ = ctx.conn.execute(
+            "INSERT OR REPLACE INTO metadata(file_id, source, external_id, title, overview, runtime_min, rating, language, fetched_at) VALUES (?1, 'tmdb', ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![p.file, external, name, e.overview, e.runtime_min, e.rating, ctx.tmdb.language, db::now()],
+        );
+        if replaceable(ctx.conn, p.file, "still") {
+            if let Some(hash) = extras.picture(e.still_path.as_deref(), tmdb::STILL, "still") {
+                let _ = ctx.conn.execute("UPDATE videos SET still = ?2 WHERE file_id = ?1", params![p.file, hash]);
             }
         }
     }
-    Ok(matched(ctx, "show", key, &external, asked_at, extras.whole))
+    let also = (!places.unplaced.is_empty()).then_some("episodes-off");
+    let score = score.map(|mut s| {
+        s.reasons.retain(|r| Some(*r) != also);
+        s
+    });
+    Ok(matched(ctx, "show", key, t, score, also, asked_at, extras.whole))
 }
 
 /// A file that was looked up as a film and is an episode: what was found for the film goes, and its series is asked
@@ -371,7 +593,7 @@ pub fn now_a_film(conn: &Connection, file_id: i64) {
 /// What a person picked a title for: a film's file, or a series with its episodes.
 pub enum Target<'a> {
     Movie(i64),
-    Show(&'a str, &'a [EpisodeFile]),
+    Show(&'a str, &'a [File]),
 }
 
 impl Target<'_> {
@@ -385,7 +607,7 @@ impl Target<'_> {
     fn unmatch(&self, conn: &Connection) {
         match self {
             Target::Movie(id) => unmatch_movie(conn, *id),
-            Target::Show(key, episodes) => unmatch_show(conn, key, &episodes.iter().map(|e| e.0).collect::<Vec<_>>()),
+            Target::Show(key, episodes) => unmatch_show(conn, key, &episodes.iter().map(|e| e.id).collect::<Vec<_>>()),
         }
     }
 
@@ -402,15 +624,16 @@ impl Target<'_> {
 pub fn rematch(ctx: &Ctx, target: &Target, id: u64) -> Result<Kept, Failure> {
     let asked_at = db::now();
     let t = ctx.tmdb.title(target.kind(), id)?;
-    let listed = match target {
-        Target::Show(_, episodes) => seasons(ctx, id, episodes)?,
-        Target::Movie(_) => vec![],
+    let found = match target {
+        Target::Show(_, episodes) => Some(places(ctx, &t, episodes)?),
+        Target::Movie(_) => None,
     };
     target.unmatch(ctx.conn);
     target.choose(ctx.conn, Some(&format!("tmdb:{id}")))?;
-    match target {
-        Target::Movie(file_id) => keep_movie(ctx, *file_id, &t, asked_at),
-        Target::Show(key, episodes) => keep_show(ctx, key, &t, &listed, episodes, asked_at),
+    match (target, &found) {
+        (Target::Show(key, episodes), Some(places)) => keep_show(ctx, key, &t, places, episodes, None, asked_at),
+        (Target::Movie(file_id), _) => keep_movie(ctx, *file_id, &t, None, asked_at),
+        (Target::Show(..), None) => Ok(Kept::Nothing),
     }
 }
 
@@ -437,6 +660,7 @@ fn unmatch_show(conn: &Connection, key: &str, episodes: &[i64]) {
     let _ = conn.execute("DELETE FROM shows WHERE key = ?1 AND source IN ('tmdb', 'omdb')", [key]);
     for id in episodes {
         let _ = conn.execute("DELETE FROM metadata WHERE file_id = ?1 AND source = 'tmdb'", [id]);
+        let _ = conn.execute("DELETE FROM episode_map WHERE file_id = ?1", [id]);
         let _ = conn.execute("UPDATE videos SET still = NULL, frames_tried = 0 WHERE file_id = ?1 AND still IN (SELECT hash FROM images WHERE origin = 'tmdb')", [id]);
     }
 }
@@ -488,11 +712,11 @@ mod tests {
             ("/tv/70523", 200, br#"{"id":70523,"name":"Dark","original_name":"Dark","first_air_date":"2017-12-01","overview":"A town.","episode_run_time":[60],
                 "genres":[{"name":"Crime"},{"name":"Drama"}],"vote_average":8.4,"vote_count":5,"external_ids":{"imdb_id":"tt5753856"},"poster_path":"/d.jpg","backdrop_path":"/db.jpg"}"#.to_vec()),
             ("/tv/70523/season/1", 200, br#"{"episodes":[{"episode_number":1,"name":"Secrets","overview":"A boy.","still_path":"/s1.jpg","runtime":51},{"episode_number":2,"name":"Lies","overview":"","still_path":null}]}"#.to_vec()),
-            ("/img/w342/m.jpg", 200, jpeg(10)),
+            ("/img/w780/m.jpg", 200, jpeg(10)),
             ("/img/w1280/b.jpg", 200, jpeg(20)),
-            ("/img/w342/d.jpg", 200, jpeg(30)),
+            ("/img/w780/d.jpg", 200, jpeg(30)),
             ("/img/w1280/db.jpg", 200, jpeg(40)),
-            ("/img/w300/s1.jpg", 200, jpeg(50)),
+            ("/img/w780/s1.jpg", 200, jpeg(50)),
             ("/omdb/?i=tt0133093&apikey=o", 200, br#"{"imdbRating":"8.7","Response":"True"}"#.to_vec()),
             ("/omdb/?i=tt5753856&apikey=o", 200, br#"{"Response":"False","Error":"Incorrect IMDb ID."}"#.to_vec()),
         ])
@@ -534,7 +758,7 @@ mod tests {
         assert_eq!(state, "none");
 
         // The series, and each episode from its season
-        assert_eq!(show(&ctx, "dark", "Dark", None, &[(3, 1, 1), (4, 1, 2)]), Ok(Kept::Whole));
+        assert_eq!(show(&ctx, "dark", "Dark", None, &[File::new(3, 1, 1), File::new(4, 1, 2)]), Ok(Kept::Whole));
         let (year, genres, poster): (u16, String, String) = conn.query_row("SELECT year, genres, poster FROM shows WHERE key = 'dark' AND source = 'tmdb'", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
         assert_eq!((year, genres.as_str(), origin(&conn, &poster).as_str()), (2017, "Crime, Drama", "tmdb"));
         let none: i64 = conn.query_row("SELECT count(*) FROM shows WHERE key = 'dark' AND source = 'omdb'", [], |r| r.get(0)).unwrap();
@@ -578,14 +802,16 @@ mod tests {
         let ctx = Ctx { conn: &conn, cache: &cache, http: &http, tmdb: &tmdb, omdb: Some(&omdb) };
         let art = |id: i64| -> (Option<String>, Option<String>) { conn.query_row("SELECT poster, backdrop FROM videos WHERE file_id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap() };
 
-        fake.set("/img/w342/m.jpg", 502, vec![]);
+        fake.set("/img/w780/m.jpg", 502, vec![]);
         assert_eq!(movie(&ctx, 1, "The Matrix", Some(1999)), Ok(Kept::Partly));
         assert_eq!(state_of(&conn, "movie", "1"), ("matched".into(), Some("tmdb:603".into()), 0));
         assert!(art(1).0.is_none() && art(1).1.is_some(), "the backdrop came");
         // It is asked again by its id: the search is not repeated, so a wrong name now changes nothing.
-        fake.set("/img/w342/m.jpg", 200, jpeg(10));
+        fake.set("/img/w780/m.jpg", 200, jpeg(10));
         let asked = fake.asked().len();
         assert_eq!(movie(&ctx, 1, "Anything else", None), Ok(Kept::Whole));
+        let score: i64 = conn.query_row("SELECT score FROM lookups WHERE kind = 'movie' AND key = '1'", [], |r| r.get(0)).unwrap();
+        assert!(score >= 75, "its own file's name is compared, not what the library calls it");
         assert!(!fake.asked()[asked..].iter().any(|a| a.contains("/search/")));
         assert!(art(1).0.is_some() && state_of(&conn, "movie", "1").2 > 0);
 
@@ -594,16 +820,19 @@ mod tests {
         assert_eq!(movie(&ctx, 1, "The Matrix", None), Ok(Kept::Whole));
         // A rating that isn't answered leaves the one that is known.
         fake.set("/omdb/?i=tt0133093&apikey=o", 500, vec![]);
+        assert_eq!(movie(&ctx, 1, "The Matrix", None), Ok(Kept::Whole), "one asked for lately is not asked again");
+        conn.execute("UPDATE metadata SET fetched_at = 1 WHERE source = 'omdb'", []).unwrap();
         assert_eq!(movie(&ctx, 1, "The Matrix", None), Ok(Kept::Partly));
         let imdb: f64 = conn.query_row("SELECT rating FROM metadata WHERE file_id = 1 AND source = 'omdb'", [], |r| r.get(0)).unwrap();
         assert_eq!(imdb, 8.7);
 
         // A series keeps the poster it has when it can't be fetched again.
-        assert_eq!(show(&ctx, "dark", "Dark", None, &[(3, 1, 1)]), Ok(Kept::Whole));
+        assert_eq!(show(&ctx, "dark", "Dark", None, &[File::new(3, 1, 1)]), Ok(Kept::Whole));
         let poster = |conn: &Connection| -> Option<String> { conn.query_row("SELECT poster FROM shows WHERE key = 'dark' AND source = 'tmdb'", [], |r| r.get(0)).unwrap() };
         let before = poster(&conn);
-        fake.set("/img/w342/d.jpg", 500, vec![]);
-        assert_eq!(show(&ctx, "dark", "Dark", None, &[(3, 1, 1), (4, 1, 2)]), Ok(Kept::Partly));
+        fake.set("/img/w780/d.jpg", 500, vec![]);
+        conn.execute("UPDATE images SET remote = NULL", []).unwrap();
+        assert_eq!(show(&ctx, "dark", "Dark", None, &[File::new(3, 1, 1), File::new(4, 1, 2)]), Ok(Kept::Partly));
         assert!(before.is_some() && poster(&conn) == before);
         // The episode that came later has its name now
         let name: String = conn.query_row("SELECT title FROM metadata WHERE file_id = 4 AND source = 'tmdb'", [], |r| r.get(0)).unwrap();
@@ -632,7 +861,7 @@ mod tests {
         assert_eq!((title(1).as_deref(), state_of(&conn, "movie", "1").0.as_str()), (Some("The Matrix Reloaded"), "chosen"));
         // A season that can't be fetched leaves a series as it was, too.
         fake.set("/tv/70523/season/1", 500, vec![]);
-        assert_eq!(rematch(&ctx, &Target::Show("dark", &[(3, 1, 1)]), 70523), Err(Failure::Server(500)));
+        assert_eq!(rematch(&ctx, &Target::Show("dark", &[File::new(3, 1, 1)]), 70523), Err(Failure::Server(500)));
         assert_eq!(conn.query_row("SELECT count(*) FROM shows", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
         // TMDB took the picked title away: the pick stays, and no other title is searched for in its place.
         fake.set("/movie/604", 404, vec![]);
@@ -659,6 +888,54 @@ mod tests {
         conn.execute("UPDATE lookups SET tried_at = 9", []).unwrap();
         ask_lost_again(&conn);
         assert_eq!(tried(&conn), [9, 9, 9, 9]);
+        std::fs::remove_dir_all(cache).ok();
+    }
+
+    #[test]
+    fn a_refresh_asks_by_number_fetches_no_picture_twice_and_keeps_what_the_person_found_fine() {
+        let (conn, cache) = library("refresh");
+        let fake = services();
+        let http = Http::new();
+        let tmdb = Tmdb { http: &http, base: fake.url.clone(), images: format!("{}/img", fake.url), key: "k".into(), language: "en-US".into() };
+        let ctx = Ctx { conn: &conn, cache: &cache, http: &http, tmdb: &tmdb, omdb: None };
+        assert_eq!(show(&ctx, "dark", "Dark", None, &[File::new(3, 1, 1)]), Ok(Kept::Whole));
+        let row = |conn: &Connection| -> (i64, bool, bool, i64) { conn.query_row("SELECT score, look, seen_ok, refresh_at FROM lookups WHERE kind = 'show'", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap() };
+        let (score, look, _, refresh) = row(&conn);
+        assert!(score < 75 && look, "a name alone, with no year and no seasons to compare, is worth a look: {score}");
+        assert!(refresh > db::now() + 20 * DAY && refresh < db::now() + 35 * DAY);
+        assert_eq!(doc(&conn, Kind::Show, 70523).map(|t| t.title), Some("Dark".into()));
+        conn.execute("UPDATE lookups SET seen_ok = 1", []).unwrap();
+        let asked = fake.asked().len();
+        assert_eq!(show(&ctx, "dark", "Dark (as TMDB calls it)", None, &[File::new(3, 1, 1)]), Ok(Kept::Whole));
+        let since = fake.asked()[asked..].to_vec();
+        assert!(!since.iter().any(|a| a.contains("/search/") || a.contains("/img/")), "{since:?}");
+        assert!(row(&conn).2, "the person said it is right");
+
+        // Six months on, with no way to ask: TMDB's words and pictures go, the number stays, and it is asked again
+        assert_eq!(purge(&conn, db::now() + 100 * DAY), 0);
+        assert!(purge(&conn, db::now() + 190 * DAY) > 0);
+        let left: i64 = conn.query_row("SELECT (SELECT count(*) FROM tmdb_docs) + (SELECT count(*) FROM metadata WHERE source = 'tmdb') + (SELECT count(*) FROM shows WHERE source = 'tmdb')", [], |r| r.get(0)).unwrap();
+        assert_eq!(left, 0);
+        assert_eq!(state_of(&conn, "show", "dark"), ("matched".into(), Some("tmdb:70523".into()), 0));
+        std::fs::remove_dir_all(cache).ok();
+    }
+
+    #[test]
+    fn a_running_number_and_a_double_episode_get_their_names() {
+        let (conn, cache) = library("numbers");
+        let fake = services();
+        fake.set("/tv/70523", 200, br#"{"id":70523,"name":"Dark","first_air_date":"2017-12-01","seasons":[{"season_number":1,"episode_count":2},{"season_number":2,"episode_count":2}]}"#.to_vec());
+        fake.set("/tv/70523/season/1", 200, br#"{"episodes":[{"episode_number":1,"name":"Secrets"},{"episode_number":2,"name":"Lies"}]}"#.to_vec());
+        fake.set("/tv/70523/season/2", 200, br#"{"episodes":[{"episode_number":1,"name":"Beginnings"},{"episode_number":2,"name":"Dark matter"}]}"#.to_vec());
+        let http = Http::new();
+        let tmdb = Tmdb { http: &http, base: fake.url.clone(), images: String::new(), key: "k".into(), language: "en-US".into() };
+        let ctx = Ctx { conn: &conn, cache: &cache, http: &http, tmdb: &tmdb, omdb: None };
+        let files = [File { last: Some(2), ..File::new(3, 1, 1) }, File { season: None, ..File::new(4, 1, 3) }];
+        assert_eq!(show(&ctx, "dark", "Dark", Some(2017), &files), Ok(Kept::Whole));
+        let name = |id: i64| -> String { conn.query_row("SELECT title FROM metadata WHERE file_id = ?1 AND source = 'tmdb'", [id], |r| r.get(0)).unwrap() };
+        assert_eq!((name(3).as_str(), name(4).as_str()), ("Secrets / Lies", "Beginnings"));
+        let map: (i64, u32, u32, String) = conn.query_row("SELECT file_id, season, number, how FROM episode_map", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap();
+        assert_eq!(map, (4, 2, 1, "counted".into()));
         std::fs::remove_dir_all(cache).ok();
     }
 }

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { applyTheme, createThemeStore, useThemeSync, type AccentId, type ThemeMode } from '@pastel-studio/react';
 
 /**
@@ -13,6 +13,28 @@ const cachedMode = (): ThemeMode => themeStore.getMode() ?? 'system';
 /** Paints a window in the remembered look before React renders anything. */
 export function paintCachedTheme(doc: Document = document) {
   applyTheme(cachedMode(), themeStore.getAccent(), doc);
+}
+
+const darkNow = (doc: Document) => {
+  const set = doc.documentElement.dataset.theme;
+  return set ? set === 'dark' : !(doc.defaultView?.matchMedia?.('(prefers-color-scheme: light)').matches ?? false);
+};
+
+/** Whether the page is dark now; follows a change of theme. */
+export function useDark(): boolean {
+  const [dark, setDark] = useState(() => darkNow(document));
+  useEffect(() => {
+    const look = () => setDark(darkNow(document));
+    const seen = new MutationObserver(look);
+    seen.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    const system = window.matchMedia?.('(prefers-color-scheme: light)');
+    system?.addEventListener?.('change', look);
+    return () => {
+      seen.disconnect();
+      system?.removeEventListener?.('change', look);
+    };
+  }, []);
+  return dark;
 }
 
 /** The theme and accent the app shows, kept on the page and remembered on the device. */

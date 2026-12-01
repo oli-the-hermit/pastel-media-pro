@@ -1,5 +1,7 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import { shortcutFor, type KeyLike } from './shortcuts';
+import { renderHook } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { Playback } from '../media/playback';
+import { shortcutFor, usePlayerShortcuts, type KeyLike } from './shortcuts';
 
 afterEach(() => {
   document.body.innerHTML = '';
@@ -40,5 +42,22 @@ describe('shortcutFor', () => {
     expect(shortcutFor(key('ArrowRight', button))).toBeNull();
     expect(shortcutFor(key('k', button))).toBe('toggle');
     expect(shortcutFor(key('ArrowLeft', el('<div tabindex="0" data-t></div>')))).toBeNull();
+  });
+});
+
+describe('The shortcuts on the window', () => {
+  it('leave a key the video player already took', () => {
+    const toggle = vi.fn();
+    const playback = { current: null, video: {}, engine: { toggle } } as unknown as Playback;
+    renderHook(() => usePlayerShortcuts(playback));
+    const press = (taken: boolean) => {
+      const e = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true });
+      if (taken) e.preventDefault();
+      document.body.dispatchEvent(e);
+    };
+    press(true);
+    expect(toggle).not.toHaveBeenCalled();
+    press(false);
+    expect(toggle).toHaveBeenCalledTimes(1);
   });
 });
