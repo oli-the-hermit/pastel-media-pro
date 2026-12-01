@@ -667,10 +667,41 @@ export const strings = {
     apart: 'Not a copy of this film',
     apartDone: 'It is a title of its own now.',
   },
-  /** The gear on a title page: what a file is, and a series' own words. */
+  /** The gear on a title page, and Edit details: what is shown of a title, as the person wants it. */
+  edit: {
+    /** The gear's own name, and what it holds. */
+    menu: 'Edit',
+    details: 'Edit details…',
+    what: 'What is this?…',
+    refresh: 'Refresh from TMDB',
+    refreshing: 'Asking TMDB again.',
+    title: 'Edit details',
+    fields: {
+      title: 'Title',
+      original_title: 'Original title',
+      year: 'Year',
+      tagline: 'Tagline',
+      overview: 'Description',
+      certification: 'Age rating',
+      episode_name: 'Episode name',
+      episode_overview: 'Description',
+    },
+    categories: 'Categories',
+    categoriesSearch: 'Find a category',
+    own: 'Edited by you',
+    useAutomatic: 'Use automatic',
+    allAutomatic: 'Use automatic for all',
+    automatic: (text: string) => `Automatic: ${text}`,
+    automaticNone: 'Automatic: nothing.',
+    yearError: 'A year has four digits, like 1999.',
+    reading: 'Reading…',
+    failed: "This title's details could not be read.",
+    save: 'Save',
+    saved: 'Saved.',
+  },
+  /** What a file is: a film, an episode or a clip. */
   mark: {
     title: 'What is this?',
-    editSeries: 'Edit series',
     kind: 'What this file is',
     kinds: { movie: 'Film', episode: 'Episode', clip: 'Clip' },
     series: 'Series',

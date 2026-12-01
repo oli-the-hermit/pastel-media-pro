@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Play } from './history';
 import type { LibSeries, LibVersion, LibVideo } from './library';
 import {
-  buildHome, episodesOf, keep, nextEpisode, searchStreaming, seriesState, shelve, sortSeries, sortVideos, suggestStreaming, videoState, withPeople,
+  buildHome, episodesOf, genresOf, keep, nextEpisode, searchStreaming, seriesState, shelve, sortSeries, sortVideos, suggestStreaming, videoState, withPeople,
 } from './streaming';
 
 let n = 0;
@@ -194,4 +194,12 @@ describe('Home', () => {
   it('makes a row for a genre several films share', () => {
     expect(buildHome(shelves, none).genres).toEqual([{ genre: 'Crime', films: [heat, ronin] }]);
   });
+});
+
+it('shows a title’s genres as they were found, or the categories the person chose for it, by name', () => {
+  expect(genresOf(heat)).toEqual(['Crime', 'Thriller']);
+  expect(genresOf({ genres: ['Crimen'], categories: ['crime'] })).toEqual(['Crimen']);
+  // Chosen in Edit details: the found words are left out, the categories say it
+  expect(genresOf({ genres: [], categories: ['science-fiction', 'anime', 'made-up'] })).toEqual(['Sci-fi', 'Anime', 'made-up']);
+  expect(genresOf({})).toEqual([]);
 });

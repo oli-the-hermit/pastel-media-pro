@@ -88,6 +88,8 @@ export interface LibVideo {
   marked?: boolean;
   /** The files of one film, the best first, when there are several (this one among them). */
   versions?: LibVersion[];
+  /** Its name and year from before the person's own: what it is still looked for by. */
+  said?: Said | null;
 }
 
 /** One file of a film that has several. */
@@ -110,11 +112,10 @@ export interface LibVersion {
   edition: string | null;
 }
 
-/** What a person wrote about a series; nothing where they left it as it was found. */
-export interface SeriesWords {
-  title: string | null;
+/** What a title was called before the person gave it a name or a year of their own (Edit details). */
+export interface Said {
+  title: string;
   year: number | null;
-  overview: string | null;
 }
 
 export interface LibSeries {
@@ -135,8 +136,8 @@ export interface LibSeries {
   ratingSource?: string | null;
   /** TMDB knows this series. */
   matched?: boolean;
-  /** What the person wrote about it themselves. */
-  own?: SeriesWords | null;
+  /** Its name and year from before the person's own: what it is still looked for by. */
+  said?: Said | null;
   episodes: LibVideo[];
 }
 

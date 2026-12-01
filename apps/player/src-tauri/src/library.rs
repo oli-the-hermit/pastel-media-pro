@@ -117,6 +117,9 @@ pub struct LibVideo {
     pub file_title: Option<String>,
     /// The files of one film, the best first, when there are several (this one among them); empty for a single file.
     pub versions: Vec<LibVersion>,
+    /// Its name and year from before the person's own, when they gave it one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub said: Option<Said>,
 }
 
 /// One file of a film that has several.
@@ -141,13 +144,13 @@ pub struct LibVersion {
     pub edition: Option<String>,
 }
 
-/// What a person wrote about a series; nothing where they left it as it was found.
+/// What a title was called before the person gave it a name or a year of their own in Edit details (`edits.rs`):
+/// what it is still looked for by, in Find online and "What is this?".
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub struct SeriesWords {
-    pub title: Option<String>,
+pub struct Said {
+    pub title: String,
     pub year: Option<u16>,
-    pub overview: Option<String>,
 }
 
 #[derive(Serialize, Clone, Default)]
@@ -171,8 +174,9 @@ pub struct LibSeries {
     pub rating_source: Option<String>,
     /// TMDB knows this series.
     pub matched: bool,
-    /// What the person wrote about it themselves (`corrections.rs`), over what was found.
-    pub own: Option<SeriesWords>,
+    /// Its name and year from before the person's own, when they gave it one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub said: Option<Said>,
     pub episodes: Vec<LibVideo>,
     /// A frame was asked for its backdrop already and gave none; not for the pages.
     #[serde(skip)]
@@ -893,6 +897,7 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
                     marked: over_kind.is_some() || over_title.is_some(),
                     file_title: parsed.episode_title.clone(),
                     versions: vec![],
+                    said: None,
                 },
                 kind,
                 // A person's own name for the show is over its folder's.

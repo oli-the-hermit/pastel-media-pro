@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import {
   Button, EpisodeCard, IconBookmark, IconButton, IconCheck, IconCopy, IconFileVideo, IconInfo, IconMonitor, IconPlay, IconPlaylistAdd, IconSearch, IconSettings,
-  IconViewList, IconViewTiles, IconWarning, iconButtonClass, ListRow, MediaBadge, MediaRow, Menu, PersonCard, Select, TextButton, TitleGrid, TitleHeader, TitleTile, formatBytes, formatDuration, formatTime, formatTimeLeft,
-  type TitleTileShape,
+  IconEdit, IconRefresh, IconViewList, IconViewTiles, IconWarning, iconButtonClass, ListRow, MediaBadge, MediaRow, Menu, PersonCard, Select, TextButton, TitleGrid, TitleHeader, TitleTile, formatBytes, formatDuration, formatTime, formatTimeLeft,
+  type MenuItem, type TitleTileShape,
 } from '@pastel-studio/react';
 import { isDesktop } from '@pastel-studio/desktop';
 import { strings } from '../strings';
@@ -11,11 +11,12 @@ import { useNotify } from '../shell/notify';
 import { useFocuses } from './focus';
 import { markPlays, progressOf, resumePoint, useHistory, type Play } from './history';
 import { DetailsDialog } from './DetailsDialog';
+import { EditDialog, type EditTarget } from './EditDialog';
 import { usePoster, usePosters, wantFrames, type LibSeries, type LibVersion, type LibVideo } from './library';
-import { MarkDialog, SeriesDialog } from './MarkDialog';
+import { MarkDialog } from './MarkDialog';
 import { MatchDialog, type MatchTarget } from './MatchDialog';
 import { useMissing } from './missing';
-import { lookOk, useOnline, useTitleInfo, type Credit, type TitleInfo } from './online';
+import { lookOk, refreshTitle, useOnline, useTitleInfo, type Credit, type TitleInfo } from './online';
 import { usePlayback } from './playback';
 import { languagesOf, quality, versionText } from './quality';
 import { useRemembered } from './remember';
@@ -23,7 +24,7 @@ import { filmSaved, isSaved, saveFilm, seriesKey, setSaved, useSaved } from './s
 import { VersionsDialog } from './VersionsDialog';
 import { itemOfFilm, itemOfSeries, type WatchItem } from './watchlists';
 import { useWatchlistItems } from './WatchlistActions';
-import { asVersion, isClip, leftOf, nextEpisode, seriesProgress, seriesState, videoName, videoState } from './streaming';
+import { asVersion, genresOf, isClip, leftOf, nextEpisode, seriesProgress, seriesState, videoName, videoState } from './streaming';
 
 type History = ReadonlyMap<string, Play>;
 /** What a tile passes on to its button: a row of Home gives it the tab stop. */
@@ -34,9 +35,11 @@ type TileRest = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'title'>;
  * name and its facts, the synopsis, Play), then what it holds. The pictures and words come from the art and `.nfo`
  * beside the files; a title with no backdrop of its own gets a frame of its video.
  */
-function TitlePage({ kind, title, facts, badges, languages, keep, onVersions, icon, poster, backdrop, overview, rating, match, info, onPerson, onDetails, edit, play, also, note, onBack, backLabel, children }: {
+function TitlePage({ kind, title, named, facts, badges, languages, keep, onVersions, icon, poster, backdrop, overview, rating, match, info, onPerson, onDetails, gear, play, also, note, onBack, backLabel, children }: {
   kind: string;
   title: string;
+  /** The name is the person's own (Edit details): TMDB's drawing of the name it had is not shown in its place. */
+  named?: boolean;
   facts: string[];
   /** After the facts: the picture, HDR, the sound. */
   badges?: string[];
@@ -61,8 +64,8 @@ function TitlePage({ kind, title, facts, badges, languages, keep, onVersions, ic
   onPerson?: (person: Credit) => void;
   /** Opens the file's name and what is in it. */
   onDetails?: () => void;
-  /** What the gear does: says what the file is, or writes about a series. */
-  edit?: { label: string; onClick: () => void };
+  /** What the gear's menu holds, in ux.md's order: Edit details, Choose pictures, What is this? Refresh joins them here. */
+  gear?: MenuItem[];
   play: { label: string; icon?: ReactNode; onClick: () => void } | null;
   /** Beside Play: "Start over", which version. */
   also?: ReactNode;
@@ -80,15 +83,22 @@ function TitlePage({ kind, title, facts, badges, languages, keep, onVersions, ic
   const lists = useWatchlistItems();
   // A logo only where it can be seen: a white one needs the dark theme.
   const dark = useDark();
-  const logo = info?.logoTone === (dark ? 'dark' : 'light') ? undefined : drawn;
+  const logo = named || info?.logoTone === (dark ? 'dark' : 'light') ? undefined : drawn;
   const online = useOnline();
+  const notify = useNotify();
   const [matching, setMatching] = useState(false);
   const [seen, setSeen] = useState(false);
   const score = rating ? rating.value.toFixed(1) : '';
   const finds = !!match && !!online?.tmdbKey;
+  // TMDB is asked again about a title it knows: what the person wrote or picked themselves stays as it is.
+  const refresh: MenuItem[] =
+    match?.matched && finds
+      ? [{ key: 'refresh', label: strings.edit.refresh, icon: <IconRefresh size={16} />, onSelect: () => void refreshTitle(match.kind, match.key).then(() => notify(strings.edit.refreshing, 'info'), (e) => notify(strings.match.failed(String(e)), 'error')) }]
+      : [];
+  const menu = [...(gear ?? []), ...refresh];
   // What can be done about the title itself, in the header's top right corner (ux.md §6).
   const tools =
-    keep || (isDesktop() && (onDetails || finds || edit)) ? (
+    keep || (isDesktop() && (onDetails || finds || menu.length > 0)) ? (
       <>
         {keep ? (
           <>
@@ -123,10 +133,8 @@ function TitlePage({ kind, title, facts, badges, languages, keep, onVersions, ic
             <IconSearch size={18} />
           </IconButton>
         ) : undefined}
-        {isDesktop() && edit ? (
-          <IconButton surface="overlay" label={edit.label} onClick={edit.onClick}>
-            <IconSettings size={18} />
-          </IconButton>
+        {isDesktop() && menu.length > 0 ? (
+          <Menu align="end" ariaLabel={strings.edit.menu} items={menu} trigger={<IconSettings size={18} />} triggerClassName={iconButtonClass({ surface: 'overlay' })} surface="overlay" />
         ) : undefined}
       </>
     ) : undefined;
@@ -151,8 +159,8 @@ function TitlePage({ kind, title, facts, badges, languages, keep, onVersions, ic
         // With a backdrop and no poster, the picture is the backdrop: no empty poster beside the name.
         icon={behind ? undefined : icon}
         aside={
-          (info && (info.tagline || info.crew.length > 0 || info.studios.length > 0)) || (languages && languages.audio.length + languages.subtitles.length > 0) ? (
-            <Credits info={info ?? null} languages={languages} onPerson={onPerson} />
+          (info && (info.tagline || originalOf(info, title) || info.crew.length > 0 || info.studios.length > 0)) || (languages && languages.audio.length + languages.subtitles.length > 0) ? (
+            <Credits info={info ?? null} title={title} languages={languages} onPerson={onPerson} />
           ) : undefined
         }
         tools={tools}
@@ -190,8 +198,11 @@ function languageLine(names: string[]): string {
   return names.length > FEW + 1 ? `${names.slice(0, FEW).join(', ')} ${strings.videos.andMore(names.length - FEW)}` : names.join(', ');
 }
 
-/** Who made it, by name, each to open, and what it can be heard and read in; its tagline over them. */
-function Credits({ info, languages, onPerson }: { info: TitleInfo | null; languages?: { audio: string[]; subtitles: string[] }; onPerson?: (person: Credit) => void }) {
+/** A title's original name, when it is another than the one it is shown by. */
+const originalOf = (info: TitleInfo | null | undefined, title: string) => (info?.originalTitle && info.originalTitle.trim().toLocaleLowerCase() !== title.trim().toLocaleLowerCase() ? info.originalTitle : '');
+
+/** Who made it, by name, each to open, and what it can be heard and read in; its tagline and its original name over them. */
+function Credits({ info, title, languages, onPerson }: { info: TitleInfo | null; title: string; languages?: { audio: string[]; subtitles: string[] }; onPerson?: (person: Credit) => void }) {
   const crew = (jobs: string[]) => (info?.crew ?? []).filter((p, i, all) => !!p.role && jobs.includes(p.role) && all.findIndex((x) => x.id === p.id && !!x.role && jobs.includes(x.role)) === i).slice(0, 3);
   const lines: [string, Credit[]][] = [
     [strings.videos.director, crew(['Director'])],
@@ -200,6 +211,7 @@ function Credits({ info, languages, onPerson }: { info: TitleInfo | null; langua
     [strings.videos.composer, crew(['Original Music Composer']).slice(0, 1)],
   ];
   const texts: [string, string][] = [
+    [strings.edit.fields.original_title, originalOf(info, title)],
     [strings.videos.studio, (info?.studios ?? []).slice(0, 2).join(', ')],
     [strings.details.audio, languageLine(languages?.audio ?? [])],
     [strings.details.subtitles, languageLine(languages?.subtitles ?? [])],
@@ -292,7 +304,7 @@ export const lengthOf = (v: LibVideo) => (v.duration ? (v.duration < 60 ? format
 /** A film's facts: year, length, genres. Its file's name only while nothing else says what it is (Details has it). */
 function movieFacts(v: LibVideo): string[] {
   const known = v.matched || v.overview || v.year;
-  return [v.year ? String(v.year) : '', lengthOf(v), (v.genres ?? []).join(', '), known ? '' : v.fileName].filter(Boolean);
+  return [v.year ? String(v.year) : '', lengthOf(v), genresOf(v).join(', '), known ? '' : v.fileName].filter(Boolean);
 }
 
 /** A film's picture and sound, as badges. */
@@ -425,6 +437,7 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, backLab
   const [asked, setAsked] = useState<string | null>(null);
   const [details, setDetails] = useState(false);
   const [marking, setMarking] = useState(false);
+  const [editing, setEditing] = useState<EditTarget | null>(null);
   const [filing, setFiling] = useState(false);
   const saved = useSaved();
   const trying = useTrying();
@@ -443,6 +456,7 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, backLab
     <TitlePage
       kind={isClip(video) ? strings.videos.clip : strings.videos.film}
       title={videoName(video)}
+      named={!!title.said && title.said.title !== title.title}
       facts={movieFacts(video)}
       badges={movieBadges(video)}
       languages={{ audio: languagesOf(video.audio), subtitles: languagesOf(video.subtitles) }}
@@ -459,7 +473,8 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, backLab
       backdrop={video.backdrop}
       overview={video.overview}
       rating={video.rating ? { value: video.rating, source: video.ratingSource } : null}
-      match={video.missing ? undefined : { kind: 'movie', key: video.path, keys: versions.length > 1 ? versions.map((v) => v.path) : undefined, name: videoName(video), year: video.year, matched: !!video.matched }}
+      // Looked for by what it was called before the person's own name for it (Edit details).
+      match={video.missing ? undefined : { kind: 'movie', key: video.path, keys: versions.length > 1 ? versions.map((v) => v.path) : undefined, name: title.said?.title ?? videoName(video), year: (title.said ?? video).year, matched: !!video.matched }}
       play={
         video.missing
           ? { label: strings.missing.find, icon: <IconSearch />, onClick: () => missing.find({ path: video.path, name: videoName(video) }) }
@@ -488,12 +503,16 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, backLab
       info={info}
       onPerson={onPerson}
       onDetails={() => setDetails(true)}
-      edit={{ label: strings.mark.title, onClick: () => setMarking(true) }}
+      gear={[
+        { key: 'edit', label: strings.edit.details, icon: <IconEdit size={16} />, onSelect: () => setEditing({ kind: 'movie', key: title.path, name: videoName(title) }) },
+        { key: 'mark', label: strings.edit.what, icon: <IconFileVideo size={16} />, onSelect: () => setMarking(true) },
+      ]}
       onBack={onBack}
       backLabel={backLabel}
     >
       <DetailsDialog video={details ? video : null} onClose={() => setDetails(false)} />
       <MarkDialog video={marking ? video : null} onClose={() => setMarking(false)} onDone={onMarked} />
+      <EditDialog target={editing} onClose={() => setEditing(null)} />
       <VersionsDialog film={filing ? title : null} onClose={() => setFiling(false)} />
       {info && onOpen ? (
         <>
@@ -550,7 +569,7 @@ export function SeriesTitle({ series, backLabel, onBack, onPerson }: { series: L
   const playback = usePlayback();
   const history = useHistory();
   const missing = useMissing();
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState<EditTarget | null>(null);
   /** An episode whose file's details are shown, or that is being marked as something else. */
   const [asking, setAsking] = useState<{ about: 'details' | 'mark'; episode: LibVideo } | null>(null);
   const info = useTitleInfo('show', series.key, series);
@@ -590,11 +609,12 @@ export function SeriesTitle({ series, backLabel, onBack, onPerson }: { series: L
     <TitlePage
       kind={strings.videos.series}
       title={series.title || strings.videos.unknownSeries}
+      named={!!series.said && series.said.title !== series.title}
       facts={[
         series.year ? String(series.year) : '',
         realSeasons > 1 ? strings.videos.seasons(realSeasons) : '',
         strings.videos.episodes(series.episodes.length),
-        (series.genres ?? []).join(', '),
+        genresOf(series).join(', '),
       ].filter(Boolean)}
       languages={{ audio: languagesOf(...series.episodes.map((e) => e.audio)), subtitles: languagesOf(...series.episodes.map((e) => e.subtitles)) }}
       keep={{
@@ -609,7 +629,7 @@ export function SeriesTitle({ series, backLabel, onBack, onPerson }: { series: L
       backdrop={series.backdrop}
       overview={series.overview}
       rating={series.rating ? { value: series.rating, source: series.ratingSource } : null}
-      match={series.key ? { kind: 'show', key: series.key, name: series.title, year: series.year, matched: !!series.matched } : undefined}
+      match={series.key ? { kind: 'show', key: series.key, name: series.said?.title ?? series.title, year: (series.said ?? series).year, matched: !!series.matched } : undefined}
       play={
         first
           ? { label: (resumes ? strings.videos.resumeFrom : strings.videos.playFrom)(first.season, first.episode), onClick: () => playback.playVideo(first, { source: { series } }) }
@@ -617,7 +637,7 @@ export function SeriesTitle({ series, backLabel, onBack, onPerson }: { series: L
       }
       info={info}
       onPerson={onPerson}
-      edit={series.key ? { label: strings.mark.editSeries, onClick: () => setEditing(true) } : undefined}
+      gear={series.key ? [{ key: 'edit', label: strings.edit.details, icon: <IconEdit size={16} />, onSelect: () => setEditing({ kind: 'show', key: series.key ?? '', name: series.title }) }] : undefined}
       onBack={onBack}
       backLabel={backLabel}
     >
@@ -674,7 +694,8 @@ export function SeriesTitle({ series, backLabel, onBack, onPerson }: { series: L
                     items={[
                       { key: 'watched', label: watched ? strings.mine.markUnwatched : strings.mine.markWatched, icon: <IconCheck size={16} />, onSelect: () => trying(markPlays([e.path], !watched)) },
                       { key: 'details', label: strings.videos.details, icon: <IconInfo size={16} />, onSelect: () => setAsking({ about: 'details', episode: e }) },
-                      { key: 'mark', label: strings.mark.title, icon: <IconSettings size={16} />, onSelect: () => setAsking({ about: 'mark', episode: e }) },
+                      { key: 'edit', label: strings.edit.details, icon: <IconEdit size={16} />, onSelect: () => setEditing({ kind: 'episode', key: e.path, name: strings.videos.episodeRow(e.episode, e.episodeTitle, e.lastEpisode) }) },
+                      { key: 'mark', label: strings.edit.what, icon: <IconSettings size={16} />, onSelect: () => setAsking({ about: 'mark', episode: e }) },
                     ]}
                   />
                 ) : undefined}
@@ -685,7 +706,7 @@ export function SeriesTitle({ series, backLabel, onBack, onPerson }: { series: L
         )}
       </section>
       {info ? <Cast info={info} onOpen={onPerson} /> : undefined}
-      <SeriesDialog series={editing ? series : null} onClose={() => setEditing(false)} />
+      <EditDialog target={editing} onClose={() => setEditing(null)} />
       <DetailsDialog video={asking?.about === 'details' ? asking.episode : null} onClose={() => setAsking(null)} />
       <MarkDialog video={asking?.about === 'mark' ? asking.episode : null} series={series} onClose={() => setAsking(null)} />
     </TitlePage>

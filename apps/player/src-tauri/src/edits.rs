@@ -9,7 +9,7 @@
 //! its key, with one of its episodes as an anchor to find it again when the key changes (`settle`).
 
 use crate::db::{self, Db};
-use crate::library::{self, LibSeries, LibVideo, Library, SeriesWords};
+use crate::library::{self, LibSeries, LibVideo, Library, Said};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -268,7 +268,22 @@ fn film(m: &mut LibVideo, edits: &Edits, kept: &HashSet<String>) -> Was {
     categories(edits, &mut m.categories, &mut m.genres, &mut was);
     picture(edits, "poster", kept, &mut m.poster, &mut was);
     picture(edits, "backdrop", kept, &mut m.backdrop, &mut was);
+    m.said = before(&was, &m.title, m.year);
     was
+}
+
+/// What a title was called and its year before the person's own, when they gave it either.
+fn before(was: &Was, title: &str, year: Option<u16>) -> Option<Said> {
+    if !was.contains_key("title") && !was.contains_key("year") {
+        return None;
+    }
+    Some(Said {
+        title: was.get("title").and_then(|t| t.clone()).unwrap_or_else(|| title.to_string()),
+        year: match was.get("year") {
+            Some(y) => y.as_deref().and_then(year_of),
+            None => year,
+        },
+    })
 }
 
 fn series(s: &mut LibSeries, edits: &Edits, kept: &HashSet<String>) -> Was {
@@ -284,9 +299,7 @@ fn series(s: &mut LibSeries, edits: &Edits, kept: &HashSet<String>) -> Was {
     categories(edits, &mut s.categories, &mut s.genres, &mut was);
     picture(edits, "poster", kept, &mut s.poster, &mut was);
     picture(edits, "backdrop", kept, &mut s.backdrop, &mut was);
-    // Until the window reads `edit_get`: what "Edit series" shows as the person's own.
-    let own = SeriesWords { title: words(edits, "title").map(String::from), year: words(edits, "year").and_then(year_of), overview: words(edits, "overview").map(String::from) };
-    s.own = (own != SeriesWords::default()).then_some(own);
+    s.said = before(&was, &s.title, s.year);
     was
 }
 
@@ -350,13 +363,10 @@ pub fn apply(conn: &Connection, lib: &mut Library) -> rusqlite::Result<()> {
 
 /// What a title was called before the person's edits, and its year: what TMDB is asked by.
 pub fn said(lib: &Library, key: &str, title: &str, year: Option<u16>) -> (String, Option<u16>) {
-    let was = lib.automatic.get(key);
-    let name = was.and_then(|w| w.get("title")).and_then(|t| t.clone()).unwrap_or_else(|| title.to_string());
-    let year = match was.and_then(|w| w.get("year")) {
-        Some(y) => y.as_deref().and_then(year_of),
-        None => year,
-    };
-    (name, year)
+    match lib.automatic.get(key).and_then(|was| before(was, title, year)) {
+        Some(Said { title, year }) => (title, year),
+        None => (title.to_string(), year),
+    }
 }
 
 /// A title as the window names it: "movie" or "episode" with its file's path, "show" with the series' key.
@@ -702,7 +712,7 @@ mod tests {
         let lib = read(&conn);
         let s = &lib.series[0];
         assert_eq!((s.title.as_str(), s.year, s.overview.as_deref(), s.categories.join(" ")), ("Dark (Netflix)", Some(2018), Some("A town."), "mystery".to_string()));
-        assert_eq!(s.own, Some(SeriesWords { title: Some("Dark (Netflix)".into()), year: Some(2018), overview: None }));
+        assert_eq!(s.said, Some(Said { title: "Dark".into(), year: Some(2017) }));
         let e = &s.episodes[0];
         assert_eq!((e.title.as_str(), e.episode_title.as_deref(), e.overview.as_deref()), ("Dark (Netflix)", Some("Geheimnisse"), Some("Mine.")));
         assert_eq!(s.episodes[1].title, "Dark (Netflix)");

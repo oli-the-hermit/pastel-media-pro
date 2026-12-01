@@ -15,7 +15,7 @@ import { usePlaylists } from './playlists';
 import { usePlayback } from './playback';
 import { useRemembered } from './remember';
 import { albumKey, savedOf, seriesKey, setSaved, useSaved } from './saved';
-import { asVersion, continueWatching, hiddenOf, hideKey, shelve, videoName, type HomePick, type Shelves } from './streaming';
+import { asVersion, continueWatching, genresOf, hiddenOf, hideKey, shelve, videoName, type HomePick, type Shelves } from './streaming';
 import { useTitles } from './useTitles';
 import { leftLabel, SeriesTile, VideoTile } from './VideoPages';
 import { addToWatchlist, itemOfFilm, itemOfSeries, setWatchItems, titlesOf, useWatchlists, type Watchlist, type WatchTitle } from './watchlists';
@@ -88,7 +88,7 @@ const titleName = (t: WatchTitle) => (t.film ? videoName(t.film) : t.series.titl
 function WatchRow({ title, onOpen, menu }: { title: WatchTitle; onOpen: () => void; menu: MenuItem[] }) {
   const poster = usePoster(title.film ? (title.film.poster ?? title.film.backdrop) : (title.series.poster ?? title.series.backdrop), 'tile');
   const facts = title.film
-    ? [title.film.year ? String(title.film.year) : '', (title.film.genres ?? []).slice(0, 3).join(', ')]
+    ? [title.film.year ? String(title.film.year) : '', genresOf(title.film).slice(0, 3).join(', ')]
     : [title.series.year ? String(title.series.year) : '', strings.videos.episodes(title.series.episodes.length)];
   return (
     <div role="listitem" className="mp-episode-row">

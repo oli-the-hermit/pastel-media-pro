@@ -137,6 +137,15 @@ export function inCategory<T extends { categories?: string[] }>(titles: T[], cat
   return category === 'all' ? titles : titles.filter((t) => t.categories?.includes(category));
 }
 
+/** A category's name, or its key when it has none here. */
+export const categoryName = (key: string) => (strings.streaming.categories as Record<string, string>)[key] ?? key;
+
+/**
+ * A title's genres as they are shown: the words found for it, or, once the person chose its categories themselves
+ * (Edit details; the found words are left out then), those by name.
+ */
+export const genresOf = (t: { genres?: string[]; categories?: string[] }): string[] => (t.genres?.length ? t.genres : (t.categories ?? []).map(categoryName));
+
 const seriesName = (s: LibSeries) => s.title;
 const newestOf = (s: LibSeries) => s.episodes.reduce((m, e) => Math.max(m, e.addedAt ?? 0), 0);
 const lastWatched = (v: LibVideo, history: History) => history.get(v.path)?.lastPlayedAt ?? 0;
@@ -167,8 +176,8 @@ export function sortSeries(series: LibSeries[], sort: VideoSort, history: Histor
 export function searchStreaming(shelves: Shelves, query: string): Shelves {
   const match = matcher(query);
   if (!match) return shelves;
-  const video = (v: LibVideo) => match(`${videoName(v)} ${v.year ?? ''} ${(v.genres ?? []).join(' ')}`);
-  return { films: shelves.films.filter(video), clips: shelves.clips.filter(video), series: shelves.series.filter((s) => match(`${s.title} ${s.year ?? ''} ${(s.genres ?? []).join(' ')}`) || s.episodes.some((e) => !!e.episodeTitle && match(e.episodeTitle))) };
+  const video = (v: LibVideo) => match(`${videoName(v)} ${v.year ?? ''} ${genresOf(v).join(' ')}`);
+  return { films: shelves.films.filter(video), clips: shelves.clips.filter(video), series: shelves.series.filter((s) => match(`${s.title} ${s.year ?? ''} ${genresOf(s).join(' ')}`) || s.episodes.some((e) => !!e.episodeTitle && match(e.episodeTitle))) };
 }
 
 /** What a search found, and the titles of the people it found, after them. */
@@ -290,7 +299,7 @@ export function buildHome(all: Shelves, history: History, hidden: ReadonlyMap<st
   ].sort((a, b) => added(a) - added(b) || byName(name)(a, b));
 
   const byGenre = new Map<string, LibVideo[]>();
-  for (const v of shelves.films) for (const g of v.genres ?? []) byGenre.set(g, [...(byGenre.get(g) ?? []), v]);
+  for (const v of shelves.films) for (const g of genresOf(v)) byGenre.set(g, [...(byGenre.get(g) ?? []), v]);
   const genres = [...byGenre]
     .filter(([, films]) => films.length >= 2)
     .sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))

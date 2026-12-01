@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Button, Checkbox, Field, FormActions, ListPickerPanel, Modal, SegmentedControl, TextArea, TextInput } from '@pastel-studio/react';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
-import { describeSeries, folderOf, guessNumbers, markVideos, unmarkVideo, type MarkKind, type MarkedFile } from './corrections';
+import { editSave, folderOf, guessNumbers, markVideos, unmarkVideo, type EditChange, type MarkKind, type MarkedFile } from './corrections';
 import { useLibrary, type LibSeries, type LibVideo } from './library';
 import { isClip } from './streaming';
 
@@ -38,8 +38,10 @@ function MarkForm({ video, series, chosen: picked, onClose, onDone }: {
   const notify = useNotify();
   const library = useLibrary(true);
   const [kind, setKind] = useState<MarkKind>(series || picked ? 'episode' : isClip(video) ? 'clip' : 'movie');
-  const [title, setTitle] = useState(video.marked && !series ? video.title : '');
-  const [year, setYear] = useState(video.marked && !series ? textOf(video.year) : '');
+  // What it is taken for, not what Edit details shows it as: a name written there never becomes what it is looked up by.
+  const called = video.said ?? video;
+  const [title, setTitle] = useState(video.marked && !series ? called.title : '');
+  const [year, setYear] = useState(video.marked && !series ? textOf(called.year) : '');
   const [into, setInto] = useState<Into | null>(series?.key ? { key: series.key, name: series.title } : null);
   const [about, setAbout] = useState('');
   const guess = useMemo(() => guessNumbers(video.fileName), [video.fileName]);
@@ -91,7 +93,11 @@ function MarkForm({ video, series, chosen: picked, onClose, onDone }: {
       const files: MarkedFile[] = [{ path: video.path, season: numberOf(season), episode: numberOf(episode) }];
       if (withOthers) for (const o of others) if (o.checked) files.push({ path: o.path, season: numberOf(season), episode: numberOf(o.episode) });
       const key = await markVideos(files, { kind, title: into.name, year: null, series: into.key });
-      if (key && into.key === null && (numberOf(year) != null || about.trim())) await describeSeries(key, '', numberOf(year), about);
+      // A new series' year and description are the person's own words about it (Edit details has them from now on).
+      const own: EditChange[] = [];
+      if (/^(18[7-9]\d|19\d\d|20\d\d|2100)$/.test(year.trim())) own.push({ field: 'year', value: year.trim() });
+      if (about.trim()) own.push({ field: 'overview', value: about.trim() });
+      if (key && into.key === null && own.length > 0) await editSave({ kind: 'show', key }, own);
       return key;
     };
     void work()
@@ -183,10 +189,10 @@ function MarkForm({ video, series, chosen: picked, onClose, onDone }: {
       ) : (
         <>
           <Field label={strings.mark.name} labelHint={strings.mark.optional} hint={strings.mark.nameHint}>
-            <TextInput value={title} onChange={(e) => setTitle(e.target.value)} placeholder={video.title} maxLength={200} />
+            <TextInput value={title} onChange={(e) => setTitle(e.target.value)} placeholder={called.title} maxLength={200} />
           </Field>
           <Field label={strings.mark.year} labelHint={strings.mark.optional}>
-            <TextInput value={year} onChange={(e) => setYear(e.target.value)} placeholder={textOf(video.year)} inputMode="numeric" maxLength={4} />
+            <TextInput value={year} onChange={(e) => setYear(e.target.value)} placeholder={textOf(called.year)} inputMode="numeric" maxLength={4} />
           </Field>
         </>
       )}
@@ -227,49 +233,3 @@ export function MarkDialog({ video, series, others, onClose, onDone }: {
   );
 }
 
-function SeriesForm({ series, onClose }: { series: LibSeries; onClose: () => void }) {
-  const notify = useNotify();
-  const own = series.own;
-  const [title, setTitle] = useState(own?.title ?? '');
-  const [year, setYear] = useState(textOf(own?.year));
-  const [about, setAbout] = useState(own?.overview ?? '');
-  const [busy, setBusy] = useState(false);
-  const dirty = title !== (own?.title ?? '') || year !== textOf(own?.year) || about !== (own?.overview ?? '');
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    if (!series.key) return;
-    setBusy(true);
-    void describeSeries(series.key, title, numberOf(year), about)
-      .then(
-        () => {
-          notify(strings.mark.saved, 'success');
-          onClose();
-        },
-        (x) => notify(strings.match.failed(String(x)), 'error'),
-      )
-      .finally(() => setBusy(false));
-  };
-  return (
-    <form className="mp-form" onSubmit={submit}>
-      <Field label={strings.mark.name} hint={strings.mark.nameHint}>
-        <TextInput value={title} onChange={(e) => setTitle(e.target.value)} placeholder={series.title} maxLength={200} />
-      </Field>
-      <Field label={strings.mark.year}>
-        <TextInput value={year} onChange={(e) => setYear(e.target.value)} placeholder={textOf(series.year)} inputMode="numeric" maxLength={4} />
-      </Field>
-      <Field label={strings.mark.about}>
-        <TextArea value={about} onChange={(e) => setAbout(e.target.value)} placeholder={series.overview ?? ''} rows={5} maxLength={2000} />
-      </Field>
-      <FormActions dirty={dirty} onCancel={onClose} primaryLabel={strings.mark.save} primaryDisabled={busy || !dirty} />
-    </form>
-  );
-}
-
-/** A series' own words, over what was found: its name, year and description. */
-export function SeriesDialog({ series, onClose }: { series: LibSeries | null; onClose: () => void }) {
-  return (
-    <Modal isOpen={series !== null} title={strings.mark.editSeries} onClose={onClose}>
-      {series ? <SeriesForm key={series.key} series={series} onClose={onClose} /> : undefined}
-    </Modal>
-  );
-}

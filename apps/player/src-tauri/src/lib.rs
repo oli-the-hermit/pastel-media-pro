@@ -144,7 +144,6 @@ pub fn run() {
             corrections::video_mark,
             corrections::video_unmark,
             corrections::video_stand_alone,
-            corrections::series_describe,
             edits::edit_get,
             edits::edit_save,
             details::video_details,

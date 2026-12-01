@@ -1,0 +1,93 @@
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { strings } from '../strings';
+import type { EditState } from './corrections';
+import { EMPTY_LIBRARY, type LibVideo, type Library } from './library';
+import { PlaybackProvider } from './playback';
+import { StreamingPage } from './StreamingPage';
+
+// The dock's gear is the desktop app's: the page is given a stand-in for it, which answers every command with nothing.
+const EDIT: EditState = { fields: { title: { value: 'Heat', automatic: 'Heat', own: false } }, categories: null };
+const invoke = vi.fn(async (cmd?: string, _args?: Record<string, unknown>): Promise<unknown> => {
+  if (cmd === 'online_status') return { tmdbKey: true };
+  // The engine plays nothing
+  if (cmd === 'engine_status') return { idle: 'yes' };
+  if (cmd === 'edit_get') return EDIT;
+  if (cmd?.endsWith('_list') || cmd === 'people_find') return [];
+  if (cmd === 'image_focus') return {};
+  return null;
+});
+type Internals = { __TAURI_INTERNALS__?: unknown };
+beforeAll(() => {
+  (window as Internals).__TAURI_INTERNALS__ = { invoke, transformCallback: () => 1, unregisterCallback: () => {}, metadata: { currentWindow: { label: 'main' }, currentWebview: { windowLabel: 'main', label: 'main' } } };
+});
+afterAll(() => {
+  delete (window as Internals).__TAURI_INTERNALS__;
+});
+beforeEach(() => invoke.mockClear());
+
+const video = (id: string, title: string, more: Partial<LibVideo> = {}): LibVideo => ({
+  id,
+  title,
+  year: null,
+  season: null,
+  episode: null,
+  episodeTitle: null,
+  fileName: `${title}.mkv`,
+  path: `D:\\Videos\\${id}.mkv`,
+  ...more,
+});
+
+const LIBRARY: Library = {
+  ...EMPTY_LIBRARY,
+  roots: ['D:\\Videos'],
+  movies: [video('v1', 'Heat', { year: 1995, matched: true, duration: 10000 }), video('v2', 'Home video', { duration: 10000 })],
+  series: [{ id: 's0', key: 'dark', title: 'Dark', episodes: [video('v3', 'Dark', { season: 1, episode: 1, episodeTitle: 'Secrets' })] }],
+};
+
+async function open(view: 'movies' | 'series', tile: RegExp) {
+  const user = userEvent.setup();
+  render(
+    <PlaybackProvider>
+      <StreamingPage library={LIBRARY} />
+    </PlaybackProvider>,
+  );
+  await user.click(screen.getByRole('radio', { name: strings.streaming.views[view].label }));
+  await user.click(within(screen.getByRole('list', { name: strings.streaming.views[view].label })).getByRole('button', { name: tile }));
+  return user;
+}
+
+const items = () => screen.getAllByRole('menuitem').map((i) => i.textContent);
+/** What a command was last called with. */
+const asked = (cmd: string) => invoke.mock.calls.filter(([c]) => c === cmd).at(-1)?.[1];
+
+describe('The gear on a title page', () => {
+  it('is a menu on a film: Edit details, What is this?, and Refresh for one TMDB knows', async () => {
+    const user = await open('movies', /Heat/);
+    await user.click(await screen.findByRole('button', { name: strings.edit.menu }));
+    expect(items()).toEqual([strings.edit.details, strings.edit.what, strings.edit.refresh]);
+    await user.click(screen.getByRole('menuitem', { name: strings.edit.refresh }));
+    expect(asked('title_refresh')).toEqual({ kind: 'movie', key: 'D:\\Videos\\v1.mkv' });
+  });
+
+  it('opens Edit details for the film, and has no Refresh for a title TMDB doesn’t know', async () => {
+    const user = await open('movies', /Home video/);
+    await user.click(await screen.findByRole('button', { name: strings.edit.menu }));
+    expect(items()).toEqual([strings.edit.details, strings.edit.what]);
+    await user.click(screen.getByRole('menuitem', { name: strings.edit.details }));
+    expect(await screen.findByRole('dialog', { name: strings.edit.title })).toBeTruthy();
+    expect(asked('edit_get')).toEqual({ what: { kind: 'movie', key: 'D:\\Videos\\v2.mkv' } });
+  });
+
+  it('edits a series, and an episode from its row', async () => {
+    const user = await open('series', /Dark/);
+    await user.click(await screen.findByRole('button', { name: strings.edit.menu }));
+    expect(items()).toEqual([strings.edit.details]);
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('button', { name: strings.videos.episodeMenu(strings.videos.episodeRow(1, 'Secrets')) }));
+    await user.click(screen.getByRole('menuitem', { name: strings.edit.details }));
+    expect(await screen.findByRole('dialog', { name: strings.edit.title })).toBeTruthy();
+    expect(asked('edit_get')).toEqual({ what: { kind: 'episode', key: 'D:\\Videos\\v3.mkv' } });
+  });
+});
