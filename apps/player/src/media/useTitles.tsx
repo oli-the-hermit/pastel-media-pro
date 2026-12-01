@@ -1,18 +1,23 @@
 import { useCallback, useState, type ReactNode } from 'react';
+import { EpisodeTitle } from './EpisodePage';
 import type { Play } from './history';
 import type { LibVideo, Library } from './library';
 import { PersonPage, type PersonRef } from './PersonPage';
 import { seriesKey } from './saved';
 import type { Shelves } from './streaming';
 import { strings } from '../strings';
-import { SeriesTitle, VideoTitle } from './VideoPages';
+import { SeriesTitle, VideoTitle, seasonOf } from './VideoPages';
 
-/** A title open on its own page: a film or a clip by its id, a series by its key (its id changes with the library). */
-export type Opened = { kind: 'video' | 'series'; id: string };
+/**
+ * A title open on its own page: a film or a clip by its id, a series by its key (its id changes with the library).
+ * A series may have one of its episodes open on a page of its own (by its file's path), or be come back to from
+ * one, on that episode's season.
+ */
+export type Opened = { kind: 'video' | 'series'; id: string; episode?: string; season?: number };
 
 /**
  * Titles and people opened on pages of their own, over the page that opened them: a film's, a clip's or a series'
- * page, and someone's page over that. `view` is what is open, or nothing.
+ * page, an episode's over its series', and someone's page over that. `view` is what is open, or nothing.
  */
 export function useTitles({ library, shelves, history, backLabel }: { library: Library | null; shelves: Shelves; history: ReadonlyMap<string, Play>; backLabel: string }) {
   const [opened, setOpened] = useState<Opened | null>(null);
@@ -61,7 +66,24 @@ export function useTitles({ library, shelves, history, backLabel }: { library: L
     }
   } else if (library && opened?.kind === 'series') {
     const show = library.series.find((s) => seriesKey(s) === opened.id);
-    if (show) view = <SeriesTitle key={opened.id} series={show} backLabel={backLabel} onBack={close} onPerson={openPerson} />;
+    const episode = opened.episode ? show?.episodes.find((e) => e.path === opened.episode) : undefined;
+    const openEpisode = (e: LibVideo) => setOpened({ kind: 'series', id: opened.id, episode: e.path });
+    if (show && episode) {
+      view = (
+        <EpisodeTitle
+          key={episode.path}
+          series={show}
+          episode={episode}
+          onOpen={openEpisode}
+          onPerson={openPerson}
+          onBack={() => setOpened({ kind: 'series', id: opened.id, season: seasonOf(episode) })}
+          // Marked as something else: back to its series, which may have lost it.
+          onMarked={() => setOpened({ kind: 'series', id: opened.id })}
+        />
+      );
+    } else if (show) {
+      view = <SeriesTitle key={opened.id} series={show} season={opened.season} backLabel={backLabel} onBack={close} onPerson={openPerson} onEpisode={openEpisode} />;
+    }
   }
   return { opened, open: setOpened, openPerson, view };
 }

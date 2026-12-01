@@ -643,6 +643,14 @@ export const strings = {
     /** The choice between a film's files. */
     versions: (n: number) => `Version: ${n} to choose from`,
     episodeMenu: (name: string) => `More for ${name}`,
+    /** An episode's own page: over its name, when it aired, the episodes beside it, and who is only in this one. */
+    episodeOf: (series: string, season: string, episode: string) => [series, season, episode].filter(Boolean).join(' · '),
+    aired: (date: string) => `Aired ${date}`,
+    previousEpisode: 'Previous',
+    nextEpisode: 'Next',
+    guests: 'Guests',
+    /** The rest of its season, on an episode's page. */
+    moreOf: (season: string) => `More of ${season}`,
   },
   /** "Details": a video's file and what is in it. */
   details: {

@@ -20,7 +20,7 @@ const video = (title: string, more: Partial<LibVideo> = {}): LibVideo => ({
 });
 
 const ep = (season: number, episode: number, episodeTitle: string | null = null) =>
-  video('Dark', { season, episode, episodeTitle, fileName: `Dark.S0${season}E0${episode}.mkv` });
+  video('Dark', { season, episode, episodeTitle, fileName: `Dark.S0${season}E0${episode}.mkv`, path: `D:\\Videos\\Dark\\Dark.S0${season}E0${episode}.mkv` });
 
 const LIBRARY: Library = {
   ...EMPTY_LIBRARY,
@@ -122,5 +122,43 @@ describe('Streaming title pages', () => {
     expect(cards[1].textContent).toContain(strings.videos.episodeNumber(2));
     expect(screen.queryAllByRole('listitem').filter((li) => li.closest('.mp-episodes'))).toHaveLength(0);
     expect(window.localStorage.getItem('pastelmedia_episode_view')).toBe('"row"');
+  });
+  it('opens an episode on its own page from its row, with Play and the episodes beside it', async () => {
+    const user = await open('series');
+    await user.click(within(screen.getByRole('list', { name: strings.streaming.views.series.label })).getAllByRole('button')[0]);
+    await user.click(screen.getByRole('button', { name: new RegExp(strings.videos.episodeRow(1, 'Secrets')) }));
+    // Its name, over its series, its season and its number; Back is its series
+    expect(screen.getByRole('heading', { name: 'Secrets' })).toBeTruthy();
+    expect(screen.getByText(strings.videos.episodeOf('Dark', strings.videos.season(1), strings.videos.episodeNumber(1)))).toBeTruthy();
+    expect(screen.getByRole('button', { name: strings.videos.play })).toBeTruthy();
+    // The first of its season: nothing before it (a special is not), the second after it
+    expect(screen.getByRole('button', { name: strings.videos.previousEpisode })).toHaveProperty('disabled', true);
+    await user.click(screen.getByRole('button', { name: strings.videos.nextEpisode }));
+    // An episode with no name of its own is called by its number
+    expect(screen.getByRole('heading', { name: strings.videos.episodeNumber(2) })).toBeTruthy();
+    // The rest of its season is a row under it, this one marked; another opens from there
+    const row = screen.getByRole('region', { name: strings.videos.moreOf(strings.videos.season(1)) });
+    const cards = within(row).getAllByRole('button').filter((b) => b.className.includes('ps-episode-card'));
+    expect(cards.map((c) => c.getAttribute('aria-current'))).toEqual([null, 'true']);
+    await user.click(cards[0]);
+    expect(screen.getByRole('heading', { name: 'Secrets' })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: strings.videos.nextEpisode }));
+    await user.click(screen.getByRole('button', { name: strings.videos.nextEpisode }));
+    expect(screen.getByRole('heading', { name: 'Beginnings and Endings' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: strings.videos.nextEpisode })).toHaveProperty('disabled', true);
+    // Back is the series, on the season of the episode that was open
+    await user.click(screen.getByRole('button', { name: 'Dark' }));
+    expect(screen.getByRole('heading', { name: 'Dark' })).toBeTruthy();
+    expect(screen.getByRole('combobox', { name: strings.videos.seasonLabel }).textContent).toContain(strings.videos.season(2));
+  });
+
+  it('opens an episode from the row of pictures too', async () => {
+    window.localStorage.setItem('pastelmedia_episode_view', '"row"');
+    const user = await open('series');
+    await user.click(within(screen.getByRole('list', { name: strings.streaming.views.series.label })).getAllByRole('button')[0]);
+    const cards = within(screen.getByRole('region', { name: strings.videos.season(1) })).getAllByRole('button').filter((b) => b.className.includes('ps-episode-card'));
+    await user.click(cards[0]);
+    expect(screen.getByRole('heading', { name: 'Secrets' })).toBeTruthy();
+    window.localStorage.removeItem('pastelmedia_episode_view');
   });
 });

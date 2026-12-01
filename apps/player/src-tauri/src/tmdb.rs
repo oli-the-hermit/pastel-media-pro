@@ -132,9 +132,15 @@ pub struct Episode {
     pub runtime_min: Option<u32>,
     pub air_date: Option<String>,
     pub rating: Option<f64>,
+    /// Who is in this episode and not in every one, and who directed and wrote it. A season kept before these were
+    /// read has neither in its JSON (`look::episode` asks for it again then).
+    pub guests: Vec<Person>,
+    pub crew: Vec<Person>,
 }
 
 /// How many of each are kept of an answer.
+const GUESTS: usize = 12;
+const EPISODE_JOBS: [&str; 4] = ["Director", "Writer", "Teleplay", "Story"];
 const CAST: usize = 24;
 const CREW: usize = 12;
 const ARTS: usize = 24;
@@ -301,7 +307,13 @@ fn also_called(v: &Value) -> Vec<String> {
 
 fn episode(e: &Value, season: u32) -> Option<Episode> {
     let votes = e.get("vote_count").and_then(Value::as_u64).unwrap_or(0);
+    let person = |p: &Value, role: Option<String>| Some(Person { id: p.get("id")?.as_u64()?, name: text(p, "name")?, role, photo: text(p, "profile_path") });
+    let mut crew: Vec<Person> = list(e, "crew").filter_map(|p| person(p, text(p, "job").filter(|j| EPISODE_JOBS.contains(&j.as_str()))).filter(|p| p.role.is_some())).collect();
+    crew.sort_by_key(|p| EPISODE_JOBS.iter().position(|j| p.role.as_deref() == Some(j)));
+    crew.truncate(GUESTS / 2);
     Some(Episode {
+        guests: list(e, "guest_stars").filter_map(|p| person(p, text(p, "character"))).take(GUESTS).collect(),
+        crew,
         season,
         number: e.get("episode_number")?.as_u64()? as u32,
         name: text(e, "name"),
@@ -557,7 +569,9 @@ mod tests {
                 "genres":[{"id":28,"name":"Action"},{"id":878,"name":"Science Fiction"}],"vote_average":8.2,"vote_count":25000,"imdb_id":"tt0133093","poster_path":"/m.jpg","backdrop_path":"/b.jpg"}"#.to_vec()),
             ("/tv/70523", 200, br#"{"id":70523,"name":"Dark","original_name":"Dark","first_air_date":"2017-12-01","overview":"","episode_run_time":[60],
                 "genres":[{"id":80,"name":"Crime"}],"vote_average":0.0,"vote_count":0,"external_ids":{"imdb_id":"tt5753856"},"poster_path":"/d.jpg","backdrop_path":null}"#.to_vec()),
-            ("/tv/70523/season/1", 200, br#"{"episodes":[{"episode_number":1,"name":"Secrets","overview":"A boy.","still_path":"/s1.jpg","runtime":51},{"episode_number":2,"name":"","overview":"","still_path":null,"runtime":null}]}"#.to_vec()),
+            ("/tv/70523/season/1", 200, br#"{"episodes":[{"episode_number":1,"name":"Secrets","overview":"A boy.","still_path":"/s1.jpg","runtime":51,
+                "guest_stars":[{"id":31,"name":"A Guest","character":"The stranger","profile_path":"/g.jpg"},{"id":32,"name":"Another","character":""},{"name":"Nobody"}],
+                "crew":[{"id":41,"name":"A Writer","job":"Writer"},{"id":42,"name":"A Grip","job":"Grip"},{"id":43,"name":"B. Odar","job":"Director"}]},{"episode_number":2,"name":"","overview":"","still_path":null,"runtime":null}]}"#.to_vec()),
             ("/find/tt0133093", 200, br#"{"movie_results":[{"id":603,"title":"The Matrix","release_date":"1999-03-31"}],"tv_results":[]}"#.to_vec()),
             ("/img/w780/m.jpg", 200, b"JPEG".to_vec()),
             ("/configuration", 401, b"{}".to_vec()),
@@ -578,6 +592,11 @@ mod tests {
         assert_eq!(season.len(), 2);
         assert_eq!((season[0].number, season[0].name.as_deref(), season[0].still_path.as_deref(), season[0].runtime_min), (1, Some("Secrets"), Some("/s1.jpg"), Some(51)));
         assert_eq!((season[1].name.clone(), season[1].still_path.clone()), (None, None));
+        // Who is in an episode, and who directed and wrote it: the director first, no other jobs
+        let guests: Vec<(u64, &str, Option<&str>, Option<&str>)> = season[0].guests.iter().map(|p| (p.id, p.name.as_str(), p.role.as_deref(), p.photo.as_deref())).collect();
+        assert_eq!(guests, [(31, "A Guest", Some("The stranger"), Some("/g.jpg")), (32, "Another", None, None)]);
+        assert_eq!(season[0].crew.iter().map(|p| (p.name.as_str(), p.role.as_deref())).collect::<Vec<_>>(), [("B. Odar", Some("Director")), ("A Writer", Some("Writer"))]);
+        assert!(season[1].guests.is_empty() && serde_json::to_string(&season[1]).unwrap().contains("\"guests\":[]"), "kept even when nobody was in it");
         assert_eq!(t.season(70523, 9).unwrap(), vec![], "a season TMDB doesn't list has no episodes");
         assert_eq!(t.find_imdb("tt0133093", Kind::Movie).unwrap().map(|c| c.id), Some(603));
         assert_eq!(t.find_imdb("tt0133093", Kind::Show).unwrap(), None);

@@ -36,7 +36,7 @@ type TileRest = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'title'>;
  * name and its facts, the synopsis, Play), then what it holds. The pictures and words come from the art and `.nfo`
  * beside the files; a title with no backdrop of its own gets a frame of its video.
  */
-function TitlePage({ kind, title, named, facts, badges, languages, keep, onVersions, icon, poster, backdrop, overview, rating, match, info, onPerson, onDetails, gear, play, also, note, onBack, backLabel, children }: {
+export function TitlePage({ kind, title, named, facts, badges, languages, keep, onVersions, icon, poster, backdrop, overview, rating, match, info, onPerson, onDetails, gear, play, also, note, onBack, backLabel, children }: {
   kind: string;
   title: string;
   /** The name is the person's own (Edit details): TMDB's drawing of the name it had is not shown in its place. */
@@ -47,7 +47,7 @@ function TitlePage({ kind, title, named, facts, badges, languages, keep, onVersi
   /** What it can be heard and read in. */
   languages?: { audio: string[]; subtitles: string[] };
   /** What a person can do with it in their Library. */
-  keep?: { saved: boolean; onSave: () => void; item: WatchItem; watched: boolean; onWatched: () => void };
+  keep?: { watched: boolean; onWatched: () => void; saved?: boolean; onSave?: () => void; item?: WatchItem };
   /** Opens the title's files. */
   onVersions?: () => void;
   icon: ReactNode;
@@ -106,17 +106,21 @@ function TitlePage({ kind, title, named, facts, badges, languages, keep, onVersi
             <IconButton surface="overlay" label={keep.watched ? strings.mine.markUnwatched : strings.mine.markWatched} pressed={keep.watched} onClick={keep.onWatched}>
               <IconCheck size={18} />
             </IconButton>
-            <IconButton surface="overlay" label={keep.saved ? strings.mine.unsave : strings.mine.save} pressed={keep.saved} onClick={keep.onSave}>
-              <IconBookmark size={18} />
-            </IconButton>
-            <Menu
-              align="end"
-              ariaLabel={strings.watchlists.addTo}
-              items={lists(keep.item)}
-              trigger={<IconPlaylistAdd size={18} />}
-              triggerClassName={iconButtonClass({ surface: 'overlay' })}
-              surface="overlay"
-            />
+            {keep.onSave ? (
+              <IconButton surface="overlay" label={keep.saved ? strings.mine.unsave : strings.mine.save} pressed={!!keep.saved} onClick={keep.onSave}>
+                <IconBookmark size={18} />
+              </IconButton>
+            ) : undefined}
+            {keep.item ? (
+              <Menu
+                align="end"
+                ariaLabel={strings.watchlists.addTo}
+                items={lists(keep.item)}
+                trigger={<IconPlaylistAdd size={18} />}
+                triggerClassName={iconButtonClass({ surface: 'overlay' })}
+                surface="overlay"
+              />
+            ) : undefined}
           </>
         ) : undefined}
         {isDesktop() && onDetails ? (
@@ -309,7 +313,7 @@ function movieFacts(v: LibVideo): string[] {
 }
 
 /** A film's picture and sound, as badges. */
-const movieBadges = (v: LibVideo): string[] => [quality(v)?.short ?? '', v.hdr ?? '', v.channels ?? ''].filter(Boolean);
+export const movieBadges = (v: LibVideo): string[] => [quality(v)?.short ?? '', v.hdr ?? '', v.channels ?? ''].filter(Boolean);
 
 /** A version of a film, to choose by: its badge, what the person calls it (or its lines and cut), its size. */
 function versionOption(v: LibVersion) {
@@ -329,7 +333,7 @@ function versionOption(v: LibVersion) {
 }
 
 /** Watched and saved, as a title's page offers them, with a word when it could not be kept. */
-function useTrying(): (work: Promise<void>) => void {
+export function useTrying(): (work: Promise<void>) => void {
   const notify = useNotify();
   return (work) => void work.catch((e) => notify(strings.playlists.failed(String(e)), 'error'));
 }
@@ -569,7 +573,16 @@ export function seasonsOf(series: LibSeries): number[] {
  * A series' title page: its seasons and episodes, each with what was watched of it. Once the series was started,
  * Play goes on with it (the episode left part-way, or the next one) and the page opens on that episode's season.
  */
-export function SeriesTitle({ series, backLabel, onBack, onPerson }: { series: LibSeries; backLabel: string; onBack: () => void; onPerson?: (person: Credit) => void }) {
+export function SeriesTitle({ series, season: asked, backLabel, onBack, onPerson, onEpisode }: {
+  series: LibSeries;
+  /** The season it opens on, when it is come back to from one of its episodes. */
+  season?: number;
+  backLabel: string;
+  onBack: () => void;
+  onPerson?: (person: Credit) => void;
+  /** Opens an episode's own page (ux.md §6); without it, an episode plays. */
+  onEpisode?: (episode: LibVideo) => void;
+}) {
   const playback = usePlayback();
   const history = useHistory();
   const missing = useMissing();
@@ -585,7 +598,7 @@ export function SeriesTitle({ series, backLabel, onBack, onPerson }: { series: L
   const started = seriesState(series, history) !== 'unwatched';
   const next = started ? nextEpisode(series, history) : null;
   // Specials (season 0) are listed but a series opens on its first real season, or on the one it goes on with.
-  const [pickedSeason, setSeason] = useState(() => (next ? seasonOf(next) : (seasons.find((s) => s > 0) ?? seasons[0] ?? NO_SEASON)));
+  const [pickedSeason, setSeason] = useState(() => asked ?? (next ? seasonOf(next) : (seasons.find((s) => s > 0) ?? seasons[0] ?? NO_SEASON)));
   // An episode that was the only one of its season may be marked as something else: the season is gone then.
   const season = seasons.includes(pickedSeason) ? pickedSeason : (seasons.find((s) => s > 0) ?? seasons[0] ?? NO_SEASON);
   const episodes = series.episodes.filter((e) => seasonOf(e) === season);
@@ -600,7 +613,7 @@ export function SeriesTitle({ series, backLabel, onBack, onPerson }: { series: L
     const card = document.querySelector<HTMLElement>(`[data-episode-id="${CSS.escape(goesOn)}"]`);
     card?.scrollIntoView?.({ inline: 'start', block: 'nearest' });
   }, [view, goesOn, season]);
-  const open = (e: LibVideo) => (e.missing ? missing.find({ path: e.path, name: e.fileName }) : playback.playVideo(e, { source: { series } }));
+  const open = (e: LibVideo) => (onEpisode ? onEpisode(e) : e.missing ? missing.find({ path: e.path, name: e.fileName }) : playback.playVideo(e, { source: { series } }));
   // The pictures the season shown lacks (and the series' backdrop) are made first, from the episodes themselves.
   const lacking = episodes.filter((e) => !e.still && !e.missing).map((e) => e.path).join('\n');
   const anyEpisode = episodes.find((e) => !e.missing)?.path ?? '';
@@ -691,7 +704,8 @@ export function SeriesTitle({ series, backLabel, onBack, onPerson }: { series: L
               <div role="listitem" key={e.id} className="mp-episode-row">
                 <ListRow
                   className={e.missing ? 'is-missing' : undefined}
-                  icon={e.missing ? <IconWarning size={18} /> : watched ? <IconCheck size={18} /> : <IconPlay size={18} />}
+                  // A click opens the episode's page: the mark says how it stands, not what a click does.
+                  icon={e.missing ? <IconWarning size={18} /> : watched ? <IconCheck size={18} /> : onEpisode ? <IconFileVideo size={18} /> : <IconPlay size={18} />}
                   title={strings.videos.episodeRow(e.episode, e.episodeTitle, e.lastEpisode)}
                   description={[lengthOf(e), e.missing ? strings.missing.short : watched ? strings.videos.watched : leftLabel(e, history), e.episode == null ? e.fileName : '']
                     .filter(Boolean)

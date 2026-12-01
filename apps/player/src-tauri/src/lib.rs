@@ -156,6 +156,7 @@ pub fn run() {
             look::look_list,
             look::look_ok,
             look::title_get,
+            look::episode_get,
             people::person_get,
             people::person_about,
             people::people_find,

@@ -267,6 +267,31 @@ export function useTitleInfo(kind: TitleKind, key: string | undefined, stamp: un
   return info;
 }
 
+/** What is known of one episode beyond its row: when it aired, who is in it, who made it. */
+export interface EpisodeInfo {
+  /** "2017-12-01". */
+  airDate: string | null;
+  guests: Credit[];
+  /** Its director and writers. */
+  crew: Credit[];
+  seasonName: string | null;
+}
+
+/** An episode's facts for its page (`path` is its file's); nothing for a series TMDB doesn't know, or outside the desktop app. */
+export function useEpisodeInfo(path: string | undefined, stamp: unknown): EpisodeInfo | null {
+  const [info, setInfo] = useState<EpisodeInfo | null>(null);
+  const pictures = useArts();
+  useEffect(() => {
+    if (!path || !isDesktop()) return;
+    let alive = true;
+    void invoke<EpisodeInfo | null>('episode_get', { path }).then((i) => alive && setInfo(i), () => {});
+    return () => {
+      alive = false;
+    };
+  }, [path, stamp, pictures]);
+  return info;
+}
+
 /** For tests. */
 export function resetOnline(next: OnlineStatus | null = null): void {
   status = next;

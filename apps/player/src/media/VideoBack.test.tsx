@@ -66,14 +66,19 @@ describe('The video’s Back button', () => {
     expect(screen.getByRole('button', { name: strings.videos.allMovies })).toBeTruthy();
   });
 
-  it('returns to the series’ page an episode was played from', async () => {
+  it('returns to the episode’s page it was played from, and from there to its series', async () => {
     const user = await openStreaming('series');
     await user.click(screen.getByText('Dark'));
+    // A click on an episode opens its own page; Play is there
     await user.click(screen.getByText(strings.videos.episodeRow(1, 'Secrets')));
+    expect(heading()).toBe(strings.pages.streaming.label);
+    await user.click(screen.getByRole('button', { name: strings.videos.play }));
     expect(heading()).toBe(strings.pages.player.label);
 
     await user.click(within(player()!).getByRole('button', { name: 'Back' }));
     expect(heading()).toBe(strings.pages.streaming.label);
+    expect(screen.getByRole('heading', { name: 'Secrets' })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Dark' }));
     expect(screen.getByRole('button', { name: strings.videos.allSeries })).toBeTruthy();
     expect(screen.getByText(strings.videos.episodeRow(1, 'Secrets'))).toBeTruthy();
   });

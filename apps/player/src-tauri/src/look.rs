@@ -278,6 +278,87 @@ pub async fn title_get(app: AppHandle, kind: String, key: String) -> Result<Opti
     }))
 }
 
+/// What is known of one episode beyond its row: when it aired, who is in it, who made it, and what its season is called.
+#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct EpisodeInfo {
+    /// "2017-12-01", as TMDB writes it.
+    pub air_date: Option<String>,
+    pub guests: Vec<Credit>,
+    /// Its director and writers.
+    pub crew: Vec<Credit>,
+    pub season_name: Option<String>,
+}
+
+/// One episode as TMDB lists it in its season, the faces still to fetch, and whether the season was kept before
+/// guests were read (it is asked again then, once). `season` and `number` are the file's own; where TMDB counts them
+/// otherwise the place it was given is used (`episode_map`).
+pub fn episode(conn: &Connection, key: &str, file_id: i64, season: Option<u32>, number: Option<u32>) -> rusqlite::Result<Option<(EpisodeInfo, Vec<Want>, bool)>> {
+    let external: Option<String> = conn.query_row("SELECT external_id FROM lookups WHERE kind = 'show' AND key = ?1 AND state IN ('matched', 'chosen')", [key], |r| r.get(0)).optional()?.flatten();
+    let Some(show) = external.as_deref().and_then(|e| e.strip_prefix("tmdb:")?.parse::<u64>().ok()) else { return Ok(None) };
+    let placed: Option<(u32, u32)> = conn.query_row("SELECT season, number FROM episode_map WHERE file_id = ?1", [file_id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+    let Some((season, number)) = placed.or_else(|| Some((season.unwrap_or(1), number?))) else { return Ok(None) };
+    let json: Option<String> = conn.query_row("SELECT json FROM tmdb_docs WHERE kind = 'tv' AND id = ?1 AND sub = ?2", params![show as i64, format!("s{season}")], |r| r.get(0)).optional()?;
+    let Some(json) = json else { return Ok(None) };
+    let listed: Vec<crate::tmdb::Episode> = serde_json::from_str(&json).unwrap_or_default();
+    let Some(e) = listed.into_iter().find(|e| e.number == number) else { return Ok(None) };
+    let mut wants = vec![];
+    let guests = e
+        .guests
+        .iter()
+        .map(|p| {
+            let face = art::kept(conn, "person", p.id, "face");
+            if let (None, Some(path)) = (&face, &p.photo) {
+                wants.push(Want { kind: "person", id: p.id, role: "face", path: path.clone() });
+            }
+            Credit { id: p.id, name: p.name.clone(), role: p.role.clone(), face }
+        })
+        .collect();
+    let season_name = lookup::doc(conn, Kind::Show, show).and_then(|t| t.seasons.into_iter().find(|s| s.number == season)?.name);
+    let info = EpisodeInfo { air_date: e.air_date, guests, crew: e.crew.iter().map(|p| Credit { id: p.id, name: p.name.clone(), role: p.role.clone(), face: None }).collect(), season_name };
+    Ok(Some((info, wants, !json.contains("\"guests\""))))
+}
+
+/// The series whose seasons were asked for again this session, for their guests.
+static ASKED_AGAIN: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// What an episode's page shows beyond its row (`path` is its file's); nothing for a series TMDB doesn't know.
+#[tauri::command]
+pub async fn episode_get(app: AppHandle, path: String) -> Result<Option<EpisodeInfo>, String> {
+    let lib = library::library_get(app.clone()).await?;
+    let Some((key, e)) = lib.series.iter().find_map(|s| Some((s.key.clone(), s.episodes.iter().find(|e| e.path == path)?))) else { return Ok(None) };
+    let Some(file_id) = edits::file_id(&e.id) else { return Ok(None) };
+    let (found, old) = {
+        let db = app.state::<Db>();
+        let conn = db.conn()?;
+        match episode(&conn, &key, file_id, e.season, e.episode).map_err(|e| e.to_string())? {
+            Some((info, wants, old)) => {
+                // A season kept before guests were read is asked for again, by the series' number: once a session,
+                // since the page asks here again each time the library changes, and an answer may be a while.
+                let old = old && {
+                    let mut asked = ASKED_AGAIN.lock().unwrap_or_else(|e| e.into_inner());
+                    !asked.contains(&key) && {
+                        asked.push(key.clone());
+                        true
+                    }
+                };
+                if old {
+                    lookup::ask_again(&conn, "show", &key);
+                }
+                (Some((info, wants)), old)
+            }
+            None => (None, false),
+        }
+    };
+    if old {
+        online_work::restart(&app);
+    }
+    Ok(found.map(|(info, wants)| {
+        art::want(&app, wants);
+        info
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -334,5 +415,33 @@ mod tests {
         assert_eq!(wanted(&conn), [("movie", "backdrop")]);
         let (of, _) = info(&conn, "movie", "1").unwrap().unwrap();
         assert_eq!((of.logo.as_deref(), of.cast[0].face.as_deref(), of.backdrop), (Some("hl"), Some("hf"), None));
+    }
+
+    #[test]
+    fn an_episode_knows_when_it_aired_and_who_is_in_it() {
+        let conn = library();
+        conn.execute_batch(
+            r#"UPDATE lookups SET state = 'matched', external_id = 'tmdb:70' WHERE kind = 'show';
+               INSERT INTO tmdb_docs(kind, id, sub, lang, json, fetched_at) VALUES
+                 ('tv', 70, '', 'en-US', '{"id":70,"title":"Dark","seasons":[{"number":1,"name":"Season One"},{"number":2,"name":"The second cycle"}]}', 1),
+                 ('tv', 70, 's1', 'en-US', '[{"season":1,"number":1,"name":"Secrets","airDate":"2017-12-01","guests":[{"id":5,"name":"A Guest","role":"The stranger","photo":"/g.jpg"},{"id":6,"name":"Another"}],"crew":[{"id":7,"name":"B. Odar","role":"Director"}]},{"season":1,"number":2,"name":"Lies","guests":[],"crew":[]}]', 1),
+                 ('tv', 70, 's2', 'en-US', '[{"season":2,"number":3,"name":"Ghosts","airDate":"2019-06-21"}]', 1);
+               INSERT INTO art(kind, id, role, hash) VALUES ('person', 6, 'face', 'hf');"#,
+        )
+        .unwrap();
+        let (of, wants, old) = episode(&conn, "dark", 3, Some(1), Some(1)).unwrap().unwrap();
+        assert_eq!((of.air_date.as_deref(), of.season_name.as_deref(), old), (Some("2017-12-01"), Some("Season One"), false));
+        assert_eq!(of.guests, [Credit { id: 5, name: "A Guest".into(), role: Some("The stranger".into()), face: None }, Credit { id: 6, name: "Another".into(), role: None, face: Some("hf".into()) }]);
+        assert_eq!(of.crew, [Credit { id: 7, name: "B. Odar".into(), role: Some("Director".into()), face: None }]);
+        assert_eq!(wants, [Want { kind: "person", id: 5, role: "face", path: "/g.jpg".into() }], "the face that is not here is fetched");
+        // A file with no season in its name is taken for the first; one TMDB counts otherwise is where it was put
+        assert_eq!(episode(&conn, "dark", 3, None, Some(2)).unwrap().unwrap().0.guests.len(), 0);
+        conn.execute("INSERT INTO episode_map(file_id, season, number, how) VALUES (4, 2, 3, 'counted')", []).unwrap();
+        let (of, _, old) = episode(&conn, "dark", 4, None, Some(15)).unwrap().unwrap();
+        assert_eq!((of.air_date.as_deref(), of.season_name.as_deref(), old), (Some("2019-06-21"), Some("The second cycle"), true), "kept before guests were read");
+        // Nothing for an episode TMDB doesn't list, a season that was not fetched, or a series it doesn't know
+        assert_eq!(episode(&conn, "dark", 3, Some(1), Some(9)).unwrap(), None);
+        assert_eq!(episode(&conn, "dark", 3, Some(5), Some(1)).unwrap(), None);
+        assert_eq!(episode(&conn, "other", 3, Some(1), Some(1)).unwrap(), None);
     }
 }
