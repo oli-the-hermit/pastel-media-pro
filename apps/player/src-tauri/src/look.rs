@@ -156,6 +156,8 @@ pub struct TitleInfo {
     pub logo: Option<String>,
     /// light, dark or mixed: where it can be seen.
     pub logo_tone: Option<String>,
+    /// The logo is one the person picked themselves (Choose pictures): it shows even over a name of their own.
+    pub logo_own: bool,
     pub backdrop: Option<String>,
     pub backdrop_of: Option<String>,
     /// Its match wants a person's look, and why.
@@ -208,6 +210,7 @@ pub fn info(conn: &Connection, kind: &str, key: &str) -> rusqlite::Result<Option
     let title = TitleInfo {
         logo,
         logo_tone,
+        logo_own: false,
         backdrop,
         backdrop_of,
         similar: t.similar.iter().filter_map(|id| here.get(id)).flatten().cloned().collect(),
@@ -245,7 +248,7 @@ pub fn own(conn: &Connection, found: Option<(TitleInfo, Vec<Want>)>, edits: &Edi
         }
     }
     if let Some((hash, tone)) = logo {
-        (t.logo, t.logo_tone) = (Some(hash), tone);
+        (t.logo, t.logo_tone, t.logo_own) = (Some(hash), tone, true);
         wants.retain(|w| w.role != "logo");
     }
     Some((t, wants))

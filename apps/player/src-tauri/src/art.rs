@@ -147,7 +147,7 @@ pub fn kept(conn: &Connection, kind: &str, id: u64, role: &str) -> Option<String
 }
 
 /// Whether a see-through picture is light or dark: a white logo can't be seen on a light page, nor a black one on a dark.
-fn tone(img: &DynamicImage) -> &'static str {
+pub(crate) fn tone(img: &DynamicImage) -> &'static str {
     let (mut sum, mut count) = (0f64, 0f64);
     for p in img.to_rgba8().pixels().filter(|p| p[3] > 128) {
         sum += 0.2126 * p[0] as f64 + 0.7152 * p[1] as f64 + 0.0722 * p[2] as f64;

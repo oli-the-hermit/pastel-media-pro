@@ -29,6 +29,7 @@ mod numbering;
 mod open;
 pub mod parse;
 mod people;
+pub mod picks;
 pub mod probe;
 pub mod relink;
 mod saved;
@@ -146,6 +147,11 @@ pub fn run() {
             corrections::video_stand_alone,
             edits::edit_get,
             edits::edit_save,
+            picks::pictures_get,
+            picks::picture_preview,
+            picks::picture_frames,
+            picks::picture_open,
+            picks::picture_pick,
             details::video_details,
             look::look_list,
             look::look_ok,

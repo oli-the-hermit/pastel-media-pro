@@ -411,13 +411,26 @@ pub struct Change {
     pub value: Option<serde_json::Value>,
 }
 
-enum Target<'a> {
+/// The title a `What` names, as the library has it: a film with its files, a series, or an episode with its file.
+pub(crate) enum Target<'a> {
     Film(&'a LibVideo, Vec<i64>),
     Series(&'a LibSeries),
     Episode(&'a LibVideo, i64),
 }
 
-fn target<'a>(lib: &'a Library, what: &What) -> Result<Target<'a>, String> {
+/// Writes one field of a title, or lets go of it (`None`).
+pub(crate) fn write(conn: &Connection, target: &Target, field: &str, edit: Option<&Edit>) -> rusqlite::Result<()> {
+    match (target, edit) {
+        (Target::Film(_, ids), Some(e)) => set_files(conn, ids, field, e),
+        (Target::Film(_, ids), None) => clear_files(conn, ids, field),
+        (Target::Series(s), Some(e)) => set_series(conn, &s.key, field, e),
+        (Target::Series(s), None) => clear_series(conn, &s.key, field),
+        (Target::Episode(_, id), Some(e)) => set_files(conn, &[*id], field, e),
+        (Target::Episode(_, id), None) => clear_files(conn, &[*id], field),
+    }
+}
+
+pub(crate) fn target<'a>(lib: &'a Library, what: &What) -> Result<Target<'a>, String> {
     match what.kind.as_str() {
         "movie" => lib.movies.iter().find(|m| m.path == what.key || m.versions.iter().any(|v| v.path == what.key)).map(|m| Target::Film(m, film_files(m))),
         "show" => lib.series.iter().find(|s| s.key == what.key).map(Target::Series),
@@ -536,15 +549,7 @@ pub fn save(conn: &Connection, lib: &Library, what: &What, changes: &[Change]) -
             Target::Episode(..) => kept(field, &c.value, &EPISODE_WORDS, None),
         }?
         .map(|v| Edit { value: Some(v), ..Default::default() });
-        match (&target, value) {
-            (Target::Film(_, ids), Some(e)) => set_files(conn, ids, field, &e),
-            (Target::Film(_, ids), None) => clear_files(conn, ids, field),
-            (Target::Series(s), Some(e)) => set_series(conn, &s.key, field, &e),
-            (Target::Series(s), None) => clear_series(conn, &s.key, field),
-            (Target::Episode(_, id), Some(e)) => set_files(conn, &[*id], field, &e),
-            (Target::Episode(_, id), None) => clear_files(conn, &[*id], field),
-        }
-        .map_err(|e| e.to_string())?;
+        write(conn, &target, field, value.as_ref()).map_err(|e| e.to_string())?;
     }
     Ok(())
 }
