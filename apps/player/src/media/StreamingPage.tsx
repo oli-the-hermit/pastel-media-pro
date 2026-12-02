@@ -10,12 +10,13 @@ import { useRemembered } from './remember';
 import { SortMenu } from './SortMenu';
 import { FILTER_KEYS, NO_FILTERS, anyFilter, filterOptions, narrow, offered, type FilterKey, type Filters } from './browse';
 import {
-  SERIES_SORTS, STREAMING_SECTIONS, VIDEO_SORTS, WATCH_FILTERS, categoriesIn, inCategory, keep, searchStreaming, seriesState, shelve, sortSeries, sortVideos,
-  suggestStreaming, videoState, withPeople, type Category, type StreamingSection, type VideoSort, type Watch,
+  SERIES_SORTS, STREAMING_SECTIONS, VIDEO_SORTS, WATCH_FILTERS, categoriesIn, inCategory, keep, searchEpisodes, searchStreaming, seriesState, shelve, sortSeries,
+  sortVideos, suggestStreaming, videoState, withPeople, type Category, type StreamingSection, type VideoSort, type Watch,
 } from './streaming';
 import { StreamingHome, type OpenTitle } from './StreamingHome';
 import { useTitles } from './useTitles';
-import { CastCard, SeriesGrid, VideoGrid } from './VideoPages';
+import { seriesKey } from './saved';
+import { CastCard, EpisodeTile, SeriesGrid, VideoGrid } from './VideoPages';
 
 type Shelf = Exclude<StreamingSection, 'home'>;
 
@@ -58,7 +59,7 @@ function LookButton() {
  * shelves. Controls as on every media page (ux.md §6): the sections, a segmented control, above; the search, a
  * field across the page, with Add a folder / Add files as bare icons at its end; and on a shelf, what was watched
  * as chips with the sort, a quiet menu, at the end. Movies and Series have their categories as tabs under the sections. The search looks through all three shelves: on Home it lists
- * what it finds of each, on a shelf it narrows that shelf.
+ * what it finds of each (and the episodes it finds by their own name), on a shelf it narrows that shelf.
  */
 export function StreamingPage({ library }: { library: Library | null }) {
   const [section, setSection] = useState<StreamingSection>('home');
@@ -114,7 +115,7 @@ export function StreamingPage({ library }: { library: Library | null }) {
   const suggestions = useMemo<ComboboxOption[]>(
     () => [
       ...titles.map((s, i) => ({
-        id: `${s.kind}:${s.id}`,
+        id: s.kind === 'episode' ? `episode:${s.series}\n${s.id}` : `${s.kind}:${s.id}`,
         label: s.label || strings.videos.unknownSeries,
         detail: s.detail || undefined,
         group: strings.streaming.kinds[s.kind],
@@ -158,8 +159,15 @@ export function StreamingPage({ library }: { library: Library | null }) {
       openPerson(someone);
       return;
     }
+    if (option.id.startsWith('episode:')) {
+      // An episode opens on its own page, over its series'.
+      const [series, episode] = id.split('\n');
+      setOpened({ kind: 'series', id: series, episode });
+      return;
+    }
     setOpened(option.id.slice(0, at) === 'series' ? { kind: 'series', id: keyOf(id) } : { kind: 'video', id });
   };
+  const episodes = useMemo(() => (section === 'home' ? searchEpisodes(shelves, query) : []), [section, shelves, query]);
 
   if (!library) return <EmptyState>{strings.library.reading}</EmptyState>;
 
@@ -209,16 +217,33 @@ export function StreamingPage({ library }: { library: Library | null }) {
         ))}
       </MediaRow>
     );
-    content = parts.some((p) => p.count > 0)
-      ? [faces, ...parts
-          .filter((p) => p.count > 0)
-          .map((p) => (
-            <section key={p.key} className="mp-section" aria-label={strings.streaming.kinds[p.key]}>
-              <h2 className="mp-heading-sm">{strings.streaming.kinds[p.key]}</h2>
-              {p.grid}
-            </section>
-          ))]
-      : nothing;
+    const named = episodes.length > 0 && (
+      <MediaRow key="episodes" title={strings.streaming.kinds.episode}>
+        {episodes.map(({ series: show, episode }) => (
+          <EpisodeTile
+            key={episode.path}
+            episode={episode}
+            history={history}
+            current={false}
+            of={show.title || strings.videos.unknownSeries}
+            data-tile-id={`episode:${episode.id}`}
+            onOpen={() => {
+              returnTo.current = `episode:${episode.id}`;
+              setOpened({ kind: 'series', id: seriesKey(show), episode: episode.path });
+            }}
+          />
+        ))}
+      </MediaRow>
+    );
+    const block = (p: (typeof parts)[number]) => (
+      <section key={p.key} className="mp-section" aria-label={strings.streaming.kinds[p.key]}>
+        <h2 className="mp-heading-sm">{strings.streaming.kinds[p.key]}</h2>
+        {p.grid}
+      </section>
+    );
+    // Films and series, then the episodes found by their own name, then clips.
+    const [filmsAndSeries, clipsOnly] = [parts.filter((p) => p.count > 0 && p.key !== 'clip'), parts.filter((p) => p.count > 0 && p.key === 'clip')];
+    content = parts.some((p) => p.count > 0) || episodes.length > 0 ? [faces, ...filmsAndSeries.map(block), named, ...clipsOnly.map(block)] : nothing;
   } else {
     const [all, count, grid] =
       section === 'movies' ? [shelves.films.length, films.length, filmsGrid] : section === 'series' ? [shelves.series.length, series.length, seriesGrid] : [shelves.clips.length, clips.length, clipsGrid];

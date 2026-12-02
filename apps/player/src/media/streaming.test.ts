@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Play } from './history';
 import type { LibSeries, LibVersion, LibVideo } from './library';
 import {
-  buildHome, sagasOf, episodesOf, genresOf, keep, nextEpisode, searchStreaming, seriesState, shelve, sortSeries, sortVideos, suggestStreaming, videoState, withPeople,
+  buildHome, sagasOf, episodesOf, genresOf, keep, nextEpisode, searchEpisodes, searchStreaming, seriesState, shelve, sortSeries, sortVideos, suggestStreaming, videoState, withPeople,
 } from './streaming';
 
 let n = 0;
@@ -156,6 +156,42 @@ describe('the search', () => {
       ['film', 'Home video', ''],
     ]);
     expect(suggestStreaming(shelves, '  ')).toEqual([]);
+  });
+
+  it('finds a title by its name where it was made, and by what it was called before the person named it', () => {
+    const spirited = video('Spirited Away', { year: 2001, duration: 7500, originalTitle: 'Sen to Chihiro no Kamikakushi' });
+    const mine = video('Friday film', { duration: 7000, said: { title: 'Le Samouraï', year: 1967 } });
+    const heist: LibSeries = { id: 's5', title: 'Money Heist', originalTitle: 'La casa de papel', episodes: [ep(1, 1)] };
+    const all = { films: [spirited, mine, heat], clips: [], series: [heist, dark] };
+    expect(searchStreaming(all, 'chihiro').films).toEqual([spirited]);
+    expect(searchStreaming(all, 'samourai').films).toEqual([mine]);
+    expect(searchStreaming(all, 'casa papel').series).toEqual([heist]);
+    expect(suggestStreaming(all, 'sen to').map((s) => s.label)).toEqual(['Spirited Away']);
+  });
+
+  it('finds episodes by their own name, the ones that start with what was typed first', () => {
+    const named = (season: number, episode: number, episodeTitle: string) => video('Dark', { season, episode, episodeTitle, still: `still-${season}-${episode}` });
+    const [secrets, lies, double, special] = [named(1, 1, 'Secrets'), named(1, 2, 'Lies and Secrets'), named(2, 1, 'Double Lives'), named(0, 1, 'Secret origins')];
+    const show: LibSeries = { id: 's7', key: 'dark', title: 'Dark', poster: 'dark-poster', episodes: [special, secrets, lies, double] };
+    const other: LibSeries = { id: 's8', key: 'lost', title: 'Lost', episodes: [video('Lost', { season: 1, episode: 4, episodeTitle: 'Walkabout secret' })] };
+    const all = { films: [heat], clips: [], series: [show, other] };
+
+    // In the order they are watched (a special after the seasons), those that start with it first
+    expect(searchEpisodes(all, 'secret').map((f) => [f.series.title, f.episode.episodeTitle])).toEqual([
+      ['Dark', 'Secrets'],
+      ['Dark', 'Secret origins'],
+      ['Dark', 'Lies and Secrets'],
+      ['Lost', 'Walkabout secret'],
+    ]);
+    expect(searchEpisodes(all, 'secret', 2)).toHaveLength(2);
+    expect(searchEpisodes(all, 'dark')).toEqual([]); // the series' name is not an episode's
+    expect(searchEpisodes(all, ' ')).toEqual([]);
+
+    // Among the suggestions: after the series, with its series and number, opened by its file
+    expect(suggestStreaming(all, 'double').map((s) => [s.kind, s.label, s.detail, s.series, s.id, s.picture])).toEqual([
+      ['series', 'Dark', '', undefined, 's7', 'dark-poster'],
+      ['episode', 'Double Lives', 'Dark · S2 E1', 'dark', double.path, 'still-2-1'],
+    ]);
   });
 });
 

@@ -32,9 +32,9 @@ export const strings = {
     },
     /** The people a search finds. */
     people: 'People',
-    search: 'Search films, series, clips, people',
+    search: 'Search films, series, episodes, clips, people',
     /** The headings in the search's suggestions, and over what a search finds on Home. */
-    kinds: { film: 'Films', series: 'Series', clip: 'Clips' },
+    kinds: { film: 'Films', series: 'Series', episode: 'Episodes', clip: 'Clips' },
     watchLabel: 'Show',
     watch: { all: 'All', unwatched: 'Not watched', progress: 'In progress', watched: 'Watched' },
     /** The tabs of Movies and Series. TMDB pairs some genres of series (the last three). */

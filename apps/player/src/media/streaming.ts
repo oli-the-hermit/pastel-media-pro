@@ -6,7 +6,7 @@
 import { progressOf, resumePoint, type Play } from './history';
 import type { LibSeries, LibVersion, LibVideo, Library } from './library';
 import { strings } from '../strings';
-import { byName, firstFew, latestFirst, matcher } from './listing';
+import { byName, firstFew, fold, latestFirst, matcher } from './listing';
 import { filesOf, partsOf, playFor } from './parts';
 
 export type StreamingSection = 'home' | 'movies' | 'series' | 'clips';
@@ -181,12 +181,47 @@ export function sortSeries(series: LibSeries[], sort: VideoSort, history: Histor
   return out;
 }
 
-/** What a search finds: films, clips and series by title, year or genre, and series by an episode's name. An empty search finds everything. */
+/**
+ * What a title is found by beside its name: its name where it was made ("Sen to Chihiro no Kamikakushi"), and what
+ * it was called before the person gave it a name of their own.
+ */
+const otherNames = (t: { originalTitle?: string | null; said?: { title: string } | null }) => `${t.originalTitle ?? ''} ${t.said?.title ?? ''}`;
+
+/**
+ * What a search finds: films, clips and series by title, original title, year or genre, and series by an episode's
+ * name. An empty search finds everything.
+ */
 export function searchStreaming(shelves: Shelves, query: string): Shelves {
   const match = matcher(query);
   if (!match) return shelves;
-  const video = (v: LibVideo) => match(`${videoName(v)} ${v.year ?? ''} ${genresOf(v).join(' ')}`);
-  return { films: shelves.films.filter(video), clips: shelves.clips.filter(video), series: shelves.series.filter((s) => match(`${s.title} ${s.year ?? ''} ${genresOf(s).join(' ')}`) || s.episodes.some((e) => !!e.episodeTitle && match(e.episodeTitle))) };
+  const video = (v: LibVideo) => match(`${videoName(v)} ${otherNames(v)} ${v.year ?? ''} ${genresOf(v).join(' ')}`);
+  return {
+    films: shelves.films.filter(video),
+    clips: shelves.clips.filter(video),
+    series: shelves.series.filter((s) => match(`${s.title} ${otherNames(s)} ${s.year ?? ''} ${genresOf(s).join(' ')}`) || s.episodes.some((e) => !!e.episodeTitle && match(e.episodeTitle))),
+  };
+}
+
+/** An episode a search found by its name, with its series. */
+export interface FoundEpisode {
+  series: LibSeries;
+  episode: LibVideo;
+}
+
+/** How many episodes a search lists. */
+export const EPISODES_MAX = 24;
+
+/** The episodes whose own name has what was typed: names that start with it first, then by series, in the order they are watched. */
+export function searchEpisodes(shelves: Shelves, query: string, most = EPISODES_MAX): FoundEpisode[] {
+  const match = matcher(query);
+  if (!match) return [];
+  const typed = fold(query);
+  return shelves.series
+    .flatMap((series) => episodesOf(series).filter((e) => !!e.episodeTitle && match(e.episodeTitle)).map((episode) => ({ series, episode })))
+    .map((found, at) => ({ found, at, late: fold(found.episode.episodeTitle ?? '').startsWith(typed) ? 0 : 1 }))
+    .sort((a, b) => a.late - b.late || a.at - b.at)
+    .slice(0, most)
+    .map((x) => x.found);
 }
 
 /** What a search found, and the titles of the people it found, after them. */
@@ -204,11 +239,14 @@ export function withPeople(found: Shelves, all: Shelves, people: { films: string
 }
 
 export interface StreamingSuggestion {
-  kind: 'film' | 'series' | 'clip';
+  kind: 'film' | 'series' | 'episode' | 'clip';
+  /** The title's id; an episode's is its file's path. */
   id: string;
   label: string;
-  /** Its year. */
+  /** Its year; an episode's series and number. */
   detail: string;
+  /** An episode's series, by its key. */
+  series?: string;
   /** The hash of its poster, or of another picture of it. */
   picture: string | null;
 }
@@ -221,6 +259,14 @@ export function suggestStreaming(shelves: Shelves, query: string, each = 4): Str
   return [
     ...firstFew(found.films, query, videoName, each).map(video('film')),
     ...firstFew(found.series, query, seriesName, each).map((s): StreamingSuggestion => ({ kind: 'series', id: s.id, label: s.title, detail: s.year ? String(s.year) : '', picture: s.poster ?? s.backdrop ?? null })),
+    ...searchEpisodes(shelves, query, each).map(({ series, episode }): StreamingSuggestion => ({
+      kind: 'episode',
+      id: episode.path,
+      label: episode.episodeTitle ?? '',
+      detail: [series.title, strings.videos.episodeShort(episode.season, episode.episode)].filter(Boolean).join(' · '),
+      series: series.key ?? series.id,
+      picture: episode.still ?? series.poster ?? series.backdrop ?? null,
+    })),
     ...firstFew(found.clips, query, videoName, each).map(video('clip')),
   ];
 }

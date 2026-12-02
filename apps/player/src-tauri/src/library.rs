@@ -88,6 +88,10 @@ pub struct LibVideo {
     /// The saga a film is of (what TMDB calls its collection), when it is of one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub saga: Option<LibSaga>,
+    /// Its name where it was made, when that is another than its title: TMDB's, or the person's own. The search finds
+    /// a title by it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub original_title: Option<String>,
     /// Images (`library_image`): the art beside the file, or for a backdrop that has none, a frame of the video.
     pub poster: Option<String>,
     pub backdrop: Option<String>,
@@ -240,6 +244,9 @@ pub struct LibSeries {
     /// Its age rating, as a film's.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub certification: Option<String>,
+    /// Its name where it was made, as a film's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub original_title: Option<String>,
     pub rating: Option<f64>,
     /// "IMDb" (through OMDb), "TMDB", or nothing for a rating from `tvshow.nfo`.
     pub rating_source: Option<String>,
@@ -971,6 +978,7 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
                     parts: vec![],
                     certification: None,
                     saga: None,
+                    original_title: None,
                     said: None,
                 },
                 kind,

@@ -579,15 +579,18 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, onSaga,
   );
 }
 
-/** One episode as a card of the row: its picture (a frame of the video), number, name, length and how far it was watched. */
-export function EpisodeTile({ episode, history, current, onOpen, ...rest }: TileRest & { episode: LibVideo; history: History; current: boolean; onOpen: () => void }) {
+/**
+ * One episode as a card of the row: its picture (a frame of the video), number, name, length and how far it was
+ * watched. Away from its series (what a search found), `of` says which series it is of, before its number.
+ */
+export function EpisodeTile({ episode, history, current, onOpen, of, ...rest }: TileRest & { episode: LibVideo; history: History; current: boolean; onOpen: () => void; of?: string }) {
   const image = usePoster(episode.still ?? episode.backdrop);
   const play = history.get(episode.path);
   const number = strings.videos.episodeNumber(episode.episode, episode.lastEpisode);
   return (
     <EpisodeCard
       title={episode.episodeTitle || number}
-      overline={episode.episodeTitle ? number : undefined}
+      overline={of ? [of, strings.videos.episodeShort(episode.season, episode.episode)].filter(Boolean).join(' · ') : episode.episodeTitle ? number : undefined}
       length={lengthOf(episode) || undefined}
       summary={episode.overview ?? undefined}
       image={image}

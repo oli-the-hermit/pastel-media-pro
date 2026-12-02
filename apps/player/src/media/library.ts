@@ -64,6 +64,8 @@ export interface LibVideo {
   certification?: string | null;
   /** The saga a film is of (TMDB's): its number and name. */
   saga?: LibSaga | null;
+  /** Its name where it was made, when that is another than its title. */
+  originalTitle?: string | null;
   /** Images in the library's cache (`usePoster`): the art beside the file, or for a backdrop that has none, a frame of the video. */
   poster?: string | null;
   backdrop?: string | null;
@@ -163,6 +165,8 @@ export interface LibSeries {
   categories?: string[];
   /** Its age rating, as a film's. */
   certification?: string | null;
+  /** Its name where it was made, as a film's. */
+  originalTitle?: string | null;
   rating?: number | null;
   ratingSource?: string | null;
   /** TMDB knows this series. */
