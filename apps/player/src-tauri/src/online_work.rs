@@ -108,8 +108,8 @@ fn pending(conn: &Connection, lib: &Library) -> Vec<Job> {
             if only_refresh { &mut later } else { &mut jobs }.push(Job::Movie { file_id: id, name: name.clone(), year });
         }
         // The film's other files: each has a lookup of its own.
-        for v in m.versions.iter().filter(|v| v.id != m.id && !v.missing) {
-            let Some(id) = file_id(&v.id).filter(|id| allowed.contains_key(id)) else { continue };
+        for v in m.files().iter().filter(|v| v.id != m.id && !v.missing) {
+            let Some(id) = file_id(v.id).filter(|id| allowed.contains_key(id)) else { continue };
             if open("movie", &id.to_string(), -1).is_some() {
                 later.push(Job::Movie { file_id: id, name: name.clone(), year });
             }

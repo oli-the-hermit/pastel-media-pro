@@ -153,6 +153,7 @@ fn dispatch(app: &AppHandle, queue: &Arc<Queue>, cmd: &str, args: &Value) -> Res
         "files_split" => to_value(block(crate::versions::files_split(app.clone(), arg(args, "paths")?, arg(args, "together")?, arg(args, "name")?, arg(args, "year")?))?),
         "files_join" => to_value(block(crate::versions::files_join(app.clone(), arg(args, "host")?, arg(args, "paths")?))?),
         "version_label" => to_value(block(crate::versions::version_label(app.clone(), arg(args, "path")?, arg(args, "text")?))?),
+        "files_parts" => to_value(block(crate::versions::files_parts(app.clone(), arg(args, "paths")?, arg(args, "parts")?))?),
         "image_focus" => to_value(block(crate::focus::image_focus(app.clone(), arg(args, "hashes")?))?),
         "history_get" => to_value(block(crate::history::history_get(app.clone(), arg(args, "path")?))?),
         "playlists_list" => to_value(block(crate::playlists::playlists_list(app.clone()))?),
