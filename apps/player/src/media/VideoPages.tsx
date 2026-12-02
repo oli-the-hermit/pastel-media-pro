@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import {
   Button, EpisodeCard, IconBookmark, IconButton, IconCheck, IconCopy, IconFileVideo, IconInfo, IconMonitor, IconPlay, IconPlaylistAdd, IconSearch, IconSettings,
   IconEdit, IconFileImage, IconRefresh, IconViewList, IconViewTiles, IconWarning, iconButtonClass, ListRow, MediaBadge, MediaRow, Menu, PersonCard, Select, TextButton, TitleGrid, TitleHeader, TitleTile, formatBytes, formatDuration, formatTime, formatTimeLeft,
@@ -11,6 +11,7 @@ import { useNotify } from '../shell/notify';
 import { useFocuses } from './focus';
 import { markPlays, progressOf, resumePoint, useHistory, type Play } from './history';
 import { copyPaths, filesOf, partsOf, playFor } from './parts';
+import { QuickMenu, QuickPlay, type OpenAt, type QuickTitle } from './TileQuick';
 import { DetailsDialog } from './DetailsDialog';
 import { EditDialog, type EditTarget } from './EditDialog';
 import { usePoster, usePosters, wantFrames, type LibSeries, type LibVersion, type LibVideo } from './library';
@@ -348,10 +349,35 @@ export function leftLabel(v: LibVideo, history: History): string {
 }
 
 /**
+ * What a tile offers over its picture: Play and a menu (ux.md §6). `onHide` adds "Remove from Continue watching";
+ * `series` says an episode's tile stands for its series (the one it goes on with), so the actions are the series'.
+ */
+export type Quick = boolean | { onHide?: () => void; series?: LibSeries };
+
+/**
+ * A tile's quick actions: Play over the picture and a menu at its corner, which a right-click opens too. They are
+ * made once the pointer or the focus reaches the tile, so a shelf of a thousand tiles draws none of them.
+ */
+function useQuick(title: QuickTitle, history: History, quick: Quick | undefined, playable: boolean) {
+  const [reached, setReached] = useState(false);
+  const openAt: OpenAt = useRef(null);
+  if (!quick || !playable) return {};
+  const reach = () => setReached(true);
+  return {
+    action: reached ? <QuickPlay title={title} history={history} /> : <></>,
+    menu: reached ? <QuickMenu title={title} history={history} onHide={typeof quick === 'object' ? quick.onHide : undefined} openAt={openAt} /> : <></>,
+    onPointerEnter: reach,
+    onFocus: reach,
+    onContextMenu: (e: React.MouseEvent) => openAt.current?.(e),
+  };
+}
+
+/**
  * A film, a clip or an episode as a tile: its poster (a frame for the `wide` shape), how far it was watched and the
  * mark of one watched to its end. `id` is the tile's own, which the focus returns to after its page closes.
+ * `quick` gives it its quick actions: for a film or a clip, not for an episode.
  */
-export function VideoTile({ video, history, id, shape = 'poster', title, subtitle, current = false, ...rest }: TileRest & {
+export function VideoTile({ video, history, id, shape = 'poster', title, subtitle, current = false, quick, ...rest }: TileRest & {
   video: LibVideo;
   history: History;
   id?: string;
@@ -359,12 +385,15 @@ export function VideoTile({ video, history, id, shape = 'poster', title, subtitl
   title?: string;
   subtitle?: string;
   current?: boolean;
+  quick?: Quick;
 }) {
   // A film with no poster of its own shows the middle of its backdrop (a frame of the video) rather than nothing.
   const image = usePoster(shape === 'wide' ? (video.backdrop ?? video.still ?? video.poster) : (video.poster ?? video.backdrop ?? video.still));
   const play = playFor(video, history);
+  const over = useQuick(typeof quick === 'object' && quick.series ? { series: quick.series } : { video }, history, quick, !video.missing);
   return (
     <TitleTile
+      {...over}
       shape={shape}
       title={title ?? videoName(video)}
       subtitle={subtitle ?? (video.year ? String(video.year) : undefined)}
@@ -381,11 +410,13 @@ export function VideoTile({ video, history, id, shape = 'poster', title, subtitl
 }
 
 /** A series as a tile: its poster, how much of it was watched, and the mark once every episode was. */
-export function SeriesTile({ series, history, id, ...rest }: TileRest & { series: LibSeries; history: History; id?: string }) {
+export function SeriesTile({ series, history, id, quick, ...rest }: TileRest & { series: LibSeries; history: History; id?: string; quick?: Quick }) {
   const poster = usePoster(series.poster ?? series.backdrop);
   const state = seriesState(series, history);
+  const over = useQuick({ series }, history, quick, series.episodes.some((e) => !e.missing));
   return (
     <TitleTile
+      {...over}
       shape="poster"
       title={series.title || strings.videos.unknownSeries}
       subtitle={strings.videos.episodes(series.episodes.length)}
@@ -406,7 +437,7 @@ export function VideoGrid({ videos, history, label, onOpen }: { videos: LibVideo
   return (
     <TitleGrid shape="poster" aria-label={label}>
       {videos.map((v) => (
-        <VideoTile key={v.id} video={v} history={history} current={playing === v.id} onClick={() => onOpen(v)} />
+        <VideoTile key={v.id} video={v} history={history} current={playing === v.id} quick onClick={() => onOpen(v)} />
       ))}
     </TitleGrid>
   );
@@ -417,7 +448,7 @@ export function SeriesGrid({ series, history, label, onOpen }: { series: LibSeri
   return (
     <TitleGrid shape="poster" aria-label={label}>
       {series.map((s) => (
-        <SeriesTile key={s.id} series={s} history={history} onClick={() => onOpen(s)} />
+        <SeriesTile key={s.id} series={s} history={history} quick onClick={() => onOpen(s)} />
       ))}
     </TitleGrid>
   );

@@ -5,8 +5,8 @@ import type { Play } from './history';
 import { useFocuses } from './focus';
 import { usePosters, type LibSeries, type LibVideo } from './library';
 import { usePlayback } from './playback';
-import { useSaved } from './saved';
-import { buildHome, genresOf, hiddenOf, videoName, videoState, type HomePick, type Shelves, type StreamingSection, type VideoSort } from './streaming';
+import { setSaved, useSaved } from './saved';
+import { buildHome, genresOf, hiddenOf, hideKey, videoName, videoState, type HomePick, type Shelves, type StreamingSection, type VideoSort } from './streaming';
 import { SeriesTile, VideoTile, leftLabel, lengthOf } from './VideoPages';
 
 type History = ReadonlyMap<string, Play>;
@@ -75,11 +75,11 @@ export function StreamingHome({ shelves, history, hero, onHero, onOpen, onSeeAll
 
   const film = (row: string) => (v: LibVideo) => {
     const id = `${row}:${v.id}`;
-    return <VideoTile key={v.id} video={v} history={history} id={id} onClick={() => onOpen({ kind: 'video', id: v.id }, id)} />;
+    return <VideoTile key={v.id} video={v} history={history} id={id} quick onClick={() => onOpen({ kind: 'video', id: v.id }, id)} />;
   };
   const show = (row: string) => (s: LibSeries) => {
     const id = `${row}:${s.id}`;
-    return <SeriesTile key={s.id} series={s} history={history} id={id} onClick={() => onOpen({ kind: 'series', id: s.id }, id)} />;
+    return <SeriesTile key={s.id} series={s} history={history} id={id} quick onClick={() => onOpen({ kind: 'series', id: s.id }, id)} />;
   };
 
   return (
@@ -96,6 +96,7 @@ export function StreamingHome({ shelves, history, hero, onHero, onOpen, onSeeAll
               id={`continue:${p.id}`}
               title={nameOf(p)}
               subtitle={[p.series ? strings.videos.episodeShort(p.video.season, p.video.episode) : '', leftLabel(p.video, history)].filter(Boolean).join(' · ') || undefined}
+              quick={{ series: p.series, onHide: () => void setSaved('hide', hideKey(p), true).catch(() => {}) }}
               onClick={() => playback.playVideo(p.video, { source: p.series && { series: p.series } })}
             />
           ))}

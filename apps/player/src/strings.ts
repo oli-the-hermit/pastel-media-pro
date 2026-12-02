@@ -663,6 +663,8 @@ export const strings = {
     parts: (n: number) => `${n} parts`,
     partOf: (n: number, of: number) => `Part ${n} of ${of}`,
     previousPart: 'Previous part',
+    /** A tile's Play, named by its title: several tiles have one. */
+    playTitle: (name: string) => `Play ${name}`,
     episodeMenu: (name: string) => `More for ${name}`,
     /** An episode's own page: over its name, when it aired, the episodes beside it, and who is only in this one. */
     episodeOf: (series: string, season: string, episode: string) => [series, season, episode].filter(Boolean).join(' · '),

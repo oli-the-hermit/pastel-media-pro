@@ -154,6 +154,36 @@ describe('Streaming', () => {
     expect(films()).toEqual(['Heat', 'Ronin']);
   });
 
+  it('gives a tile Play and a menu once the pointer is on it, beside the tile’s own button', async () => {
+    const user = open();
+    await section(user, 'movies');
+    const grid = screen.getByRole('list', { name: strings.streaming.views.movies.label });
+    const tile = within(grid).getByRole('button', { name: /^Heat/ });
+    // Nothing of them is made before the pointer or the focus reaches the tile
+    expect(within(grid).queryByRole('button', { name: strings.videos.playTitle('Heat') })).toBeNull();
+    await user.hover(tile);
+    const play = within(grid).getByRole('button', { name: strings.videos.playTitle('Heat') });
+    expect(tile.contains(play)).toBe(false);
+    expect(within(grid).queryByRole('button', { name: strings.videos.playTitle('Ronin') })).toBeNull();
+
+    // The menu: watched, saved, a watchlist. Marking it watched shows on the tile, and the page stays the shelf
+    await user.click(within(grid).getByRole('button', { name: strings.videos.episodeMenu('Heat') }));
+    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual([strings.videos.play, strings.mine.markWatched, strings.mine.save, strings.watchlists.addTo]);
+    await user.click(screen.getByRole('menuitem', { name: strings.mine.markWatched }));
+    expect(await within(grid).findByRole('img', { name: 'Watched' })).toBeTruthy();
+    expect(screen.getByRole('list', { name: strings.streaming.views.movies.label })).toBeTruthy();
+    await user.click(within(grid).getByRole('button', { name: strings.videos.episodeMenu('Heat') }));
+    expect(screen.getByRole('menuitem', { name: strings.mine.markUnwatched })).toBeTruthy();
+    await user.keyboard('{Escape}');
+
+    // A series' tile plays the episode it goes on with
+    await section(user, 'series');
+    const dark = within(screen.getByRole('list', { name: strings.streaming.views.series.label })).getByRole('button', { name: /^Dark/ });
+    await user.hover(dark);
+    expect(screen.getByRole('button', { name: strings.videos.playTitle('Dark') })).toBeTruthy();
+    expect(screen.getByRole('button', { name: strings.videos.episodeMenu('Dark') })).toBeTruthy();
+  });
+
   it('searches every shelf from Home, and one shelf from its own section', async () => {
     const user = open();
     await user.type(screen.getByRole('combobox', { name: strings.streaming.search }), 'co');
