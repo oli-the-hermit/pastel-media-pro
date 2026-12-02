@@ -60,6 +60,10 @@ export interface LibVideo {
   genres?: string[];
   /** What it is grouped by (the desktop app's `categories.rs`): "anime", "drama"… */
   categories?: string[];
+  /** Its age rating, as TMDB has it for the country of the app's language ("R", "12"), or the person's own. */
+  certification?: string | null;
+  /** The collection a film is of (TMDB's): its number and name. */
+  collection?: LibCollection | null;
   /** Images in the library's cache (`usePoster`): the art beside the file, or for a backdrop that has none, a frame of the video. */
   poster?: string | null;
   backdrop?: string | null;
@@ -97,6 +101,12 @@ export interface LibVideo {
   part?: { index: number; of: number };
   /** Its name and year from before the person's own: what it is still looked for by. */
   said?: Said | null;
+}
+
+/** A collection of films, as TMDB has it. */
+export interface LibCollection {
+  id: number;
+  name: string;
 }
 
 /** One file of a film that is in several. */
@@ -151,6 +161,8 @@ export interface LibSeries {
   genres?: string[];
   /** What it is grouped by, as a film is. */
   categories?: string[];
+  /** Its age rating, as a film's. */
+  certification?: string | null;
   rating?: number | null;
   ratingSource?: string | null;
   /** TMDB knows this series. */

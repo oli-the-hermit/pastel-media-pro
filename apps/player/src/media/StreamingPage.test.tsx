@@ -20,8 +20,8 @@ const video = (title: string, more: Partial<LibVideo> = {}): LibVideo => ({
   ...more,
 });
 
-const heat = video('Heat', { year: 1995, duration: 10200, addedAt: 30, categories: ['crime', 'drama'] });
-const ronin = video('Ronin', { year: 1998, duration: 7300, addedAt: 20, categories: ['action', 'crime'] });
+const heat = video('Heat', { year: 1995, duration: 10200, addedAt: 30, categories: ['crime', 'drama'], rating: 8.3, certification: 'R', width: 1920, height: 1080 });
+const ronin = video('Ronin', { year: 1998, duration: 7300, addedAt: 20, categories: ['action', 'crime'], rating: 7.2, certification: 'R', width: 3840, height: 2160 });
 const jamboo = video('Coco Jamboo', { year: 1996, duration: 215, addedAt: 10 });
 const [e1, e2, e3] = [1, 2, 3].map((e) => video('Dark', { season: e < 3 ? 1 : 2, episode: e < 3 ? e : 1, duration: 3000, addedAt: 5 }));
 const LIBRARY: Library = {
@@ -105,6 +105,53 @@ describe('Streaming', () => {
     await user.click(screen.getByRole('button', { name: strings.lists.sortedBy(strings.streaming.sorts.az) }));
     await user.click(screen.getByRole('menuitemradio', { name: strings.streaming.sorts.year }));
     expect(films()).toEqual(['Ronin', 'Heat']);
+  });
+
+  it('narrows a shelf by a chip for each further filter, several values at once, and clears them', async () => {
+    const user = open();
+    await section(user, 'movies');
+    const films = () => titles(screen.getByRole('list', { name: strings.streaming.views.movies.label }));
+    const tick = (name: string) => user.click(screen.getByRole('menuitemcheckbox', { name: new RegExp(`^${name}`) }));
+    // Both films are of the 1990s and rated R: those two filters have nothing to choose from
+    expect(screen.queryByRole('button', { name: strings.browse.filters.decade })).toBeNull();
+    expect(screen.queryByRole('button', { name: strings.browse.filters.age })).toBeNull();
+    expect(screen.queryByRole('button', { name: strings.browse.clearFilters })).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: strings.browse.filters.picture }));
+    await tick(strings.browse.pictures['4k']);
+    expect(films()).toEqual(['Ronin']);
+    // Another value of the same filter: either
+    await tick(strings.browse.pictures.fhd);
+    expect(films()).toEqual(['Heat', 'Ronin']);
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('button', { name: `${strings.browse.filters.picture}: 4K, Full HD` })).toBeTruthy();
+    // Another filter: both
+    await user.click(screen.getByRole('button', { name: strings.browse.filters.score }));
+    await tick(strings.browse.scores['8']);
+    expect(films()).toEqual(['Heat']);
+    await user.keyboard('{Escape}');
+
+    await user.click(screen.getByRole('button', { name: strings.browse.clearFilters }));
+    expect(films()).toEqual(['Heat', 'Ronin']);
+    expect(screen.getByRole('button', { name: strings.browse.filters.picture })).toBeTruthy();
+    // One series: nothing to narrow it by
+    await section(user, 'series');
+    expect(screen.queryByRole('button', { name: strings.browse.filters.score })).toBeNull();
+  });
+
+  it('sorts films by their score and by their length', async () => {
+    const user = open();
+    await section(user, 'movies');
+    const films = () => titles(screen.getByRole('list', { name: strings.streaming.views.movies.label }));
+    await user.click(screen.getByRole('button', { name: strings.lists.sortedBy(strings.streaming.sorts.az) }));
+    await user.click(screen.getByRole('menuitemradio', { name: strings.streaming.sorts.year }));
+    expect(films()).toEqual(['Ronin', 'Heat']);
+    await user.click(screen.getByRole('button', { name: strings.lists.sortedBy(strings.streaming.sorts.year) }));
+    await user.click(screen.getByRole('menuitemradio', { name: strings.streaming.sorts.rating }));
+    expect(films()).toEqual(['Heat', 'Ronin']);
+    await user.click(screen.getByRole('button', { name: strings.lists.sortedBy(strings.streaming.sorts.rating) }));
+    await user.click(screen.getByRole('menuitemradio', { name: strings.streaming.sorts.length }));
+    expect(films()).toEqual(['Heat', 'Ronin']);
   });
 
   it('searches every shelf from Home, and one shelf from its own section', async () => {

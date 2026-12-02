@@ -17,10 +17,10 @@ export type WatchState = 'unwatched' | 'progress' | 'watched';
 export type Watch = 'all' | WatchState;
 export const WATCH_FILTERS: Watch[] = ['all', 'unwatched', 'progress', 'watched'];
 
-export type VideoSort = 'added' | 'watched' | 'az' | 'za' | 'year';
-/** Films and clips; a series has no year of its own, so it has no Year order. */
-export const VIDEO_SORTS: VideoSort[] = ['added', 'watched', 'az', 'za', 'year'];
-export const SERIES_SORTS: VideoSort[] = ['added', 'watched', 'az', 'za'];
+export type VideoSort = 'added' | 'watched' | 'az' | 'za' | 'year' | 'rating' | 'length';
+/** Films and clips; a series has no year of its own, so it has no Year order, and no length. */
+export const VIDEO_SORTS: VideoSort[] = ['added', 'watched', 'az', 'za', 'year', 'rating', 'length'];
+export const SERIES_SORTS: VideoSort[] = ['added', 'watched', 'az', 'za', 'rating'];
 
 /** A video that is not an episode and is shorter than this (seconds) is a clip, not a film (open question O19). */
 export const CLIP_MAX = 20 * 60;
@@ -159,6 +159,9 @@ export function sortVideos(videos: LibVideo[], sort: VideoSort, history: History
   if (sort === 'added') out.sort(latestFirst((v) => v.addedAt ?? 0, videoName));
   else if (sort === 'watched') out.sort(latestFirst((v) => lastWatched(v, history), videoName));
   else if (sort === 'year') out.sort(latestFirst((v) => v.year ?? 0, videoName));
+  // The best and the longest first; what has no score, or no known length, last.
+  else if (sort === 'rating') out.sort(latestFirst((v) => v.rating ?? 0, videoName));
+  else if (sort === 'length') out.sort(latestFirst((v) => v.duration ?? 0, videoName));
   else out.sort(sort === 'za' ? (a, b) => az(b, a) : az);
   return out;
 }
@@ -169,6 +172,7 @@ export function sortSeries(series: LibSeries[], sort: VideoSort, history: Histor
   const out = [...series];
   if (sort === 'added') out.sort(latestFirst(newestOf, seriesName));
   else if (sort === 'watched') out.sort(latestFirst((s) => seriesWatched(s, history), seriesName));
+  else if (sort === 'rating') out.sort(latestFirst((s) => s.rating ?? 0, seriesName));
   else out.sort(sort === 'za' ? (a, b) => az(b, a) : az);
   return out;
 }

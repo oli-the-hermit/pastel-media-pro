@@ -901,6 +901,16 @@ body {
   justify-content: space-between;
   gap: var(--ps-space-12);
 }
+/* What a shelf is narrowed by: the chips that choose one, then a chip for each further filter. They wrap together. */
+.mp-filters {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ps-space-8);
+  min-width: 0;
+}
+
 .mp-page-head > .mp-search {
   flex: 1 1 240px;
   min-width: 0;
