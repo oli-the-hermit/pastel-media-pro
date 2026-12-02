@@ -7,6 +7,7 @@ import { seriesKey } from './saved';
 import type { Shelves } from './streaming';
 import { strings } from '../strings';
 import { SeriesTitle, VideoTitle, seasonOf } from './VideoPages';
+import { hasFile } from './parts';
 
 /**
  * A title open on its own page: a film or a clip by its id, a series by its key (its id changes with the library).
@@ -46,7 +47,7 @@ export function useTitles({ library, shelves, history, backLabel }: { library: L
     );
   } else if (library && opened?.kind === 'video') {
     // The same film, even when another of its files is the best one now.
-    const is = (v: LibVideo) => v.id === opened.id || !!v.versions?.some((x) => x.id === opened.id);
+    const is = (v: LibVideo) => v.id === opened.id || hasFile(v, { id: opened.id });
     const video = shelves.films.find(is) ?? shelves.clips.find(is);
     // Marked as an episode: its series is what is open now, once the library has it.
     const marked = (key: string | null) => key && setOpened({ kind: 'series', id: key });

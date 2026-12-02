@@ -20,6 +20,7 @@ import { useTitles } from './useTitles';
 import { leftLabel, SeriesTile, VideoTile } from './VideoPages';
 import { addToWatchlist, itemOfFilm, itemOfSeries, setWatchItems, titlesOf, useWatchlists, type Watchlist, type WatchTitle } from './watchlists';
 import { useWatchlistDialogs } from './WatchlistActions';
+import { copyPaths, partsOf, playFor } from './parts';
 
 type History = ReadonlyMap<string, Play>;
 type Section = 'overview' | 'watchlists' | 'playlists' | 'saved' | 'history';
@@ -195,12 +196,15 @@ type Played = { play: Play; video?: LibVideo; series?: LibSeries; song?: LibTrac
 
 function playedOf(library: Library, history: History, kind: 'videos' | 'songs'): Played[] {
   const videos = new Map<string, { video: LibVideo; series?: LibSeries }>();
+  // Every file of a film, also each part of one that is in several: the film is what was played.
   for (const m of library.movies) {
-    videos.set(m.path, { video: m });
-    for (const v of m.versions ?? []) videos.set(v.path, { video: asVersion(m, v) });
+    for (const path of copyPaths(m)) videos.set(path, { video: m });
+    for (const v of m.versions ?? []) for (const path of copyPaths(asVersion(m, v))) videos.set(path, { video: asVersion(m, v) });
   }
   for (const series of library.series) for (const e of series.episodes) videos.set(e.path, { video: e, series });
   const songs = new Map(library.tracks.map((t) => [t.path, t]));
+  // A film in parts is listed once, by its part played last, with what was watched of the whole film.
+  const listed = new Set<string>();
   return [...history.values()]
     .filter((p) => p.lastPlayedAt > 0)
     .sort((a, b) => b.lastPlayedAt - a.lastPlayedAt)
@@ -210,7 +214,11 @@ function playedOf(library: Library, history: History, kind: 'videos' | 'songs'):
         return song ? [{ play, song }] : [];
       }
       const v = videos.get(play.path);
-      return v ? [{ play, ...v }] : [];
+      if (!v) return [];
+      if (!partsOf(v.video)) return [{ play, ...v }];
+      if (listed.has(v.video.path)) return [];
+      listed.add(v.video.path);
+      return [{ play: playFor(v.video, history) ?? play, ...v }];
     });
 }
 
@@ -251,9 +259,9 @@ function PlayedRow({ played, history, onOpen }: { played: Played; history: Histo
         items={[
           { key: 'play', label: strings.videos.play, icon: <IconPlay size={16} />, onSelect: start },
           ...(video
-            ? [{ key: 'watched', label: play.finished ? strings.mine.markUnwatched : strings.mine.markWatched, icon: <IconCheck size={16} />, onSelect: () => void markPlays([play.path], !play.finished).catch(failed) }]
+            ? [{ key: 'watched', label: play.finished ? strings.mine.markUnwatched : strings.mine.markWatched, icon: <IconCheck size={16} />, onSelect: () => void markPlays(video ? copyPaths(video) : [play.path], !play.finished).catch(failed) }]
             : []),
-          { key: 'forget', label: strings.mine.forget, icon: <IconTrash size={16} />, onSelect: () => void forgetPlays([play.path]).catch(failed) },
+          { key: 'forget', label: strings.mine.forget, icon: <IconTrash size={16} />, onSelect: () => void forgetPlays(video ? copyPaths(video) : [play.path]).catch(failed) },
         ]}
       />
     </div>

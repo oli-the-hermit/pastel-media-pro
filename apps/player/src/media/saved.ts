@@ -6,6 +6,7 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { isDesktop } from '@pastel-studio/desktop';
 import type { LibSeries, LibVideo } from './library';
+import { filesOf } from './parts';
 
 export type SavedKind = 'song' | 'album' | 'film' | 'series' | 'hide';
 
@@ -109,7 +110,7 @@ export const seriesKey = (series: LibSeries) => series.key ?? series.id;
 
 /** Any of a film's files may be the one that was kept: the best of them, which names it, can change. */
 export function filmKeys(film: LibVideo): string[] {
-  return [film.id, ...(film.versions ?? []).map((v) => v.id).filter((id) => id !== film.id)];
+  return [film.id, ...filesOf(film).map((f) => f.id).filter((id) => id !== film.id)];
 }
 
 /** Whether a film is saved, whichever of its files it was saved by. */

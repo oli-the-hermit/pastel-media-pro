@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, IconSkip, IconViewList, isBlockingOverlayOpen, PlayerControl, VideoPlayer } from '@pastel-studio/react';
+import { Button, IconPrevious, IconSkip, IconViewList, isBlockingOverlayOpen, PlayerControl, VideoPlayer } from '@pastel-studio/react';
 import { isDesktop } from '@pastel-studio/desktop';
 import { strings } from '../strings';
 import { engine } from './engine';
@@ -10,6 +10,7 @@ import { useTracks } from './useTracks';
 import { useUpNext } from './useUpNext';
 import { EndScreen, EpisodesPanel, UpNext } from './VideoExtras';
 import { shownChapters, SKIP_SHOWN, skipsOf } from './watching';
+import { asPart } from './parts';
 
 /** A CSS color as #rrggbb, for mpv's background (the bars beside the picture). */
 function hex(cssColor: string): string {
@@ -129,11 +130,20 @@ export function VideoView({ library = null, onBack }: VideoViewProps) {
   const fullscreen = useFullScreen();
   const tracks = useTracks(playback);
   const series = playback.source?.series;
-  const { source, nextVideo, playVideo, stop } = playback;
+  const { source, nextVideo, previousVideo, playVideo, stop } = playback;
   const leave = onBack ?? stop;
+  // A film in several files goes on with its next part by itself, with no card: it is one film.
+  const following = video?.part && nextVideo?.part ? nextVideo : null;
+  const ended = playback.engine.ended;
+  const followed = useRef('');
+  useEffect(() => {
+    if (!ready || !ended || !following || !video || followed.current === video.path) return;
+    followed.current = video.path;
+    playVideo(following, { source: source ?? undefined, fromStart: true });
+  }, [ready, ended, following, video, source, playVideo]);
   const upNext = useUpNext({
     video,
-    next: nextVideo,
+    next: following ? null : nextVideo,
     ready,
     media: playback.engine,
     chapters: tracks.chapters,
@@ -208,7 +218,7 @@ export function VideoView({ library = null, onBack }: VideoViewProps) {
         className={idle ? 'mp-video-player is-idle' : 'mp-video-player'}
         ref={player}
         title={series ? video.episodeTitle || strings.videos.episodeNumber(video.episode, video.lastEpisode) : videoName(video)}
-        overline={[series?.title, number].filter(Boolean).join(' · ') || undefined}
+        overline={[series?.title, number].filter(Boolean).join(' · ') || (video.part ? strings.videos.partOf(video.part.index + 1, video.part.of) : undefined)}
         chapters={chapters.length > 0 ? chapters : undefined}
         captions={tracks.captions}
         settings={tracks.settings}
@@ -220,10 +230,15 @@ export function VideoView({ library = null, onBack }: VideoViewProps) {
             <PlayerControl variant="ghost" size="sm" surface="overlay" label={strings.watch.episodes} pressed={episodes} onClick={() => setEpisodes(!episodes)}>
               <IconViewList size={18} />
             </PlayerControl>
+          ) : video.part && previousVideo?.part ? (
+            // A film in parts: the way back to the part before this one (the dock's own Next goes on to the next).
+            <PlayerControl variant="ghost" size="sm" surface="overlay" label={strings.videos.previousPart} onClick={playback.previous}>
+              <IconPrevious size={18} />
+            </PlayerControl>
           ) : undefined
         }
         corner={
-          upNext.shown && nextVideo && !episodes ? (
+          upNext.shown && nextVideo && !following && !episodes ? (
             <UpNext next={nextVideo} series={series} state={upNext} />
           ) : skip && !episodes ? (
             <Button size="lg" icon={<IconSkip size={18} />} onClick={() => media.seek(skip.to)}>
@@ -233,13 +248,14 @@ export function VideoView({ library = null, onBack }: VideoViewProps) {
         }
         panel={episodes && series ? <EpisodesPanel series={series} current={video} onPlay={(e) => playVideo(e, { source: { series } })} onClose={() => setEpisodes(false)} /> : undefined}
         ending={
-          ready && media.ended && !upNext.shown ? (
+          ready && media.ended && !upNext.shown && !following ? (
             <EndScreen
               video={video}
               next={nextVideo}
               library={library}
               onNext={upNext.playNow}
-              onAgain={() => playVideo(video, { fromStart: true, source: source ?? undefined })}
+              // A film in parts starts over at its first part.
+              onAgain={() => playVideo(video.part ? asPart(video, 0) : video, { fromStart: true, source: source ?? undefined })}
               onPlay={(v) => playVideo(v)}
             />
           ) : undefined

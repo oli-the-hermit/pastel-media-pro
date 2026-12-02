@@ -88,11 +88,28 @@ export interface LibVideo {
   marked?: boolean;
   /** The files of one film, the best first, when there are several (this one among them). */
   versions?: LibVersion[];
+  /**
+   * The files of a film that is in several (CD 1, CD 2), in the order they play. This one is then the first of them,
+   * with the length and the size of them all.
+   */
+  parts?: LibPart[];
+  /** Which of its film's parts this is, from 0, when it is one of them as it plays (parts.ts `asPart`). */
+  part?: { index: number; of: number };
   /** Its name and year from before the person's own: what it is still looked for by. */
   said?: Said | null;
 }
 
-/** One file of a film that has several. */
+/** One file of a film that is in several. */
+export interface LibPart {
+  id: string;
+  path: string;
+  fileName: string;
+  duration: number | null;
+  size: number;
+  missing: boolean;
+}
+
+/** One copy of a film that has several. */
 export interface LibVersion {
   id: string;
   path: string;
@@ -110,6 +127,8 @@ export interface LibVersion {
   label?: string | null;
   /** What its name says it is ("Director's cut"), when it does. */
   edition: string | null;
+  /** Its files, when this copy is in several: as `LibVideo.parts`. */
+  parts?: LibPart[];
 }
 
 /** What a title was called before the person gave it a name or a year of their own (Edit details). */
