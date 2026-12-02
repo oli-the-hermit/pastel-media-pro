@@ -248,7 +248,7 @@ describe('Streaming', () => {
 
     // The menu: watched, saved, a watchlist. Marking it watched shows on the tile, and the page stays the shelf
     await user.click(within(grid).getByRole('button', { name: strings.videos.episodeMenu('Heat') }));
-    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual([strings.videos.play, strings.mine.markWatched, strings.mine.save, strings.watchlists.addTo]);
+    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual([strings.videos.play, strings.mine.markWatched, strings.mine.save, strings.watchlists.addTo, strings.organise.labelsMenu, strings.organise.collectionsMenu]);
     await user.click(screen.getByRole('menuitem', { name: strings.mine.markWatched }));
     expect(await within(grid).findByRole('img', { name: 'Watched' })).toBeTruthy();
     expect(screen.getByRole('list', { name: strings.streaming.views.movies.label })).toBeTruthy();
@@ -271,7 +271,7 @@ describe('Streaming', () => {
     await user.hover(within(continuing()).getByRole('button', { name: /^Dark/ }));
     await user.click(within(continuing()).getByRole('button', { name: strings.videos.episodeMenu('Dark') }));
     expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual([
-      strings.videos.resumeShort, strings.mine.openTitle, strings.mine.markWatched, strings.mine.save, strings.watchlists.addTo, strings.mine.hide,
+      strings.videos.resumeShort, strings.mine.openTitle, strings.mine.markWatched, strings.mine.save, strings.watchlists.addTo, strings.organise.labelsMenu, strings.organise.collectionsMenu, strings.mine.hide,
     ]);
     // Watched is the episode's: the series goes on with the next one
     await user.click(screen.getByRole('menuitem', { name: strings.mine.markWatched }));

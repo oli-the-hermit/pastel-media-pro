@@ -493,6 +493,34 @@ body {
   display: contents;
 }
 
+/* A title's own labels and collections, under its header: a small icon, then each as a quiet button. */
+.mp-organised {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ps-space-8) var(--ps-space-24);
+}
+
+.mp-organised-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ps-space-4);
+  color: var(--ps-text-2);
+}
+
+/* The name of a label's or a collection's page, with what acts on it beside it. */
+.mp-organised-head {
+  display: flex;
+  align-items: center;
+  gap: var(--ps-space-8);
+}
+
+/* A menu among a selection bar's actions: the sort's quiet trigger, in its place in the row. */
+.mp-bar-menu {
+  margin-inline-start: 0;
+  color: var(--ps-text-1);
+}
+
 /* A saga's page: what it is, its name, and what there is of it here. */
 .mp-saga {
   display: flex;

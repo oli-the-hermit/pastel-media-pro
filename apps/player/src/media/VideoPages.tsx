@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import {
   Button, EpisodeCard, IconBookmark, IconButton, IconCheck, IconCopy, IconFileVideo, IconInfo, IconMonitor, IconPlay, IconPlaylistAdd, IconSearch, IconSettings,
-  IconEdit, IconFileImage, IconRefresh, IconViewList, IconViewTiles, IconWarning, iconButtonClass, ListRow, MediaBadge, MediaRow, Menu, PersonCard, Select, TextButton, TitleGrid, TitleHeader, TitleTile, formatBytes, formatDuration, formatTime, formatTimeLeft,
+  IconEdit, IconFileImage, IconLayers, IconRefresh, IconTag, IconViewList, IconViewTiles, IconWarning, iconButtonClass, ListRow, MediaBadge, MediaRow, Menu, PersonCard, Select, TextButton, TitleGrid, TitleHeader, TitleTile, formatBytes, formatDuration, formatTime, formatTimeLeft,
   type MenuItem, type TitleTileShape,
 } from '@pastel-studio/react';
 import { isDesktop } from '@pastel-studio/desktop';
@@ -17,6 +17,9 @@ import { EditDialog, type EditTarget } from './EditDialog';
 import { usePoster, usePosters, wantFrames, type LibSeries, type LibVersion, type LibVideo } from './library';
 import { MarkDialog } from './MarkDialog';
 import { MatchDialog, type MatchTarget } from './MatchDialog';
+import type { OrgTitle } from './organise';
+import { OrganisedChips, useOrganiseDialogs } from './OrganiseDialogs';
+import type { Selecting } from './Selecting';
 import { PicturesDialog } from './PicturesDialog';
 import { useMissing } from './missing';
 import { lookOk, refreshTitle, useOnline, useTitleInfo, type Credit, type TitleInfo } from './online';
@@ -38,7 +41,7 @@ type TileRest = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'title'>;
  * name and its facts, the synopsis, Play), then what it holds. The pictures and words come from the art and `.nfo`
  * beside the files; a title with no backdrop of its own gets a frame of its video.
  */
-export function TitlePage({ kind, title, named, facts, badges, languages, keep, onVersions, icon, poster, backdrop, overview, rating, match, info, onPerson, onDetails, gear, play, also, note, onBack, backLabel, children }: {
+export function TitlePage({ kind, title, named, facts, badges, languages, keep, onVersions, icon, poster, backdrop, overview, rating, match, info, onPerson, onDetails, gear, organised, onLabel, onCollection, play, also, note, onBack, backLabel, children }: {
   kind: string;
   title: string;
   /** The name is the person's own (Edit details): TMDB's drawing of the name it had is not shown in its place. */
@@ -67,8 +70,13 @@ export function TitlePage({ kind, title, named, facts, badges, languages, keep, 
   onPerson?: (person: Credit) => void;
   /** Opens the file's name and what is in it. */
   onDetails?: () => void;
-  /** What the gear's menu holds, in ux.md's order: Edit details, Choose pictures, What is this? Refresh joins them here. */
+  /** What the gear's menu holds, in ux.md's order: Edit details, Choose pictures, What is this? Labels, collections and Refresh join them here. */
   gear?: MenuItem[];
+  /** The title as its labels and collections know it: they show under the header, and the gear's menu opens their pickers. */
+  organised?: OrgTitle;
+  /** Opens the page of one of its labels, and of one of its collections. */
+  onLabel?: (name: string) => void;
+  onCollection?: (id: number) => void;
   play: { label: string; icon?: ReactNode; onClick: () => void } | null;
   /** Beside Play: "Start over", which version. */
   also?: ReactNode;
@@ -98,7 +106,16 @@ export function TitlePage({ kind, title, named, facts, badges, languages, keep, 
     match?.matched && finds
       ? [{ key: 'refresh', label: strings.edit.refresh, icon: <IconRefresh size={16} />, onSelect: () => void refreshTitle(match.kind, match.key).then(() => notify(strings.edit.refreshing, 'info'), (e) => notify(strings.match.failed(String(e)), 'error')) }]
       : [];
-  const menu = [...(gear ?? []), ...refresh];
+  const organise = useOrganiseDialogs();
+  const own: MenuItem[] = organised
+    ? [
+        { key: 'labels', label: strings.organise.labelsMenu, icon: <IconTag size={16} />, onSelect: () => organise.labels([organised]) },
+        { key: 'collections', label: strings.organise.collectionsMenu, icon: <IconLayers size={16} />, onSelect: () => organise.collections([organised]) },
+      ]
+    : [];
+  // After Choose pictures, before what changes what the title is.
+  const after = (gear ?? []).findIndex((g) => g.key === 'pictures') + 1;
+  const menu = [...(gear ?? []).slice(0, after), ...own, ...(gear ?? []).slice(after), ...refresh];
   // What can be done about the title itself, in the header's top right corner (ux.md §6).
   const tools =
     keep || (isDesktop() && (onDetails || finds || menu.length > 0)) ? (
@@ -194,6 +211,7 @@ export function TitlePage({ kind, title, named, facts, badges, languages, keep, 
         />
       ) : undefined}
       {match ? <MatchDialog target={matching ? match : null} onClose={() => setMatching(false)} /> : undefined}
+      {organised ? <OrganisedChips title={organised} onLabel={onLabel} onCollection={onCollection} /> : undefined}
       {children}
     </div>
   );
@@ -379,7 +397,7 @@ function useQuick(title: QuickTitle, history: History, quick: Quick | undefined,
  * mark of one watched to its end. `id` is the tile's own, which the focus returns to after its page closes.
  * `quick` gives it its quick actions: for a film or a clip, not for an episode.
  */
-export function VideoTile({ video, history, id, shape = 'poster', title, subtitle, current = false, quick, ...rest }: TileRest & {
+export function VideoTile({ video, history, id, shape = 'poster', title, subtitle, current = false, quick, selected, ...rest }: TileRest & {
   video: LibVideo;
   history: History;
   id?: string;
@@ -388,6 +406,8 @@ export function VideoTile({ video, history, id, shape = 'poster', title, subtitl
   subtitle?: string;
   current?: boolean;
   quick?: Quick;
+  /** While several titles are chosen: whether this one is ticked. */
+  selected?: boolean;
 }) {
   // A film with no poster of its own shows the middle of its backdrop (a frame of the video) rather than nothing.
   const image = usePoster(shape === 'wide' ? (video.backdrop ?? video.still ?? video.poster) : (video.poster ?? video.backdrop ?? video.still));
@@ -404,6 +424,7 @@ export function VideoTile({ video, history, id, shape = 'poster', title, subtitl
       progress={videoState(video, history) === 'progress' ? progressOf(play) : undefined}
       watched={play?.finished ?? false}
       current={current}
+      selected={selected}
       unavailable={video.missing ? strings.missing.short : undefined}
       data-tile-id={id ?? video.id}
       {...rest}
@@ -412,7 +433,7 @@ export function VideoTile({ video, history, id, shape = 'poster', title, subtitl
 }
 
 /** A series as a tile: its poster, how much of it was watched, and the mark once every episode was. */
-export function SeriesTile({ series, history, id, quick, ...rest }: TileRest & { series: LibSeries; history: History; id?: string; quick?: Quick }) {
+export function SeriesTile({ series, history, id, quick, selected, ...rest }: TileRest & { series: LibSeries; history: History; id?: string; quick?: Quick; selected?: boolean }) {
   const poster = usePoster(series.poster ?? series.backdrop);
   const state = seriesState(series, history);
   const over = useQuick({ series }, history, quick, series.episodes.some((e) => !e.missing));
@@ -426,6 +447,7 @@ export function SeriesTile({ series, history, id, quick, ...rest }: TileRest & {
       icon={<IconMonitor size={32} />}
       progress={state === 'progress' ? seriesProgress(series, history) : undefined}
       watched={state === 'watched'}
+      selected={selected}
       unavailable={series.episodes.every((e) => e.missing) ? strings.missing.short : undefined}
       data-tile-id={id ?? series.id}
       {...rest}
@@ -433,24 +455,44 @@ export function SeriesTile({ series, history, id, quick, ...rest }: TileRest & {
   );
 }
 
-/** Films or clips as a grid of posters; one opens on its title page. */
-export function VideoGrid({ videos, history, label, onOpen }: { videos: LibVideo[]; history: History; label: string; onOpen: (video: LibVideo) => void }) {
+/**
+ * Films or clips as a grid of posters; one opens on its title page. While several are being chosen (`selecting`), a
+ * click ticks a tile instead, with Shift for a range, and the tiles have no actions of their own.
+ */
+export function VideoGrid({ videos, history, label, onOpen, selecting }: { videos: LibVideo[]; history: History; label: string; onOpen: (video: LibVideo) => void; selecting?: Selecting }) {
   const playing = usePlayback().video?.id;
+  const picking = selecting?.on ? selecting : undefined;
   return (
     <TitleGrid shape="poster" aria-label={label}>
       {videos.map((v) => (
-        <VideoTile key={v.id} video={v} history={history} current={playing === v.id} quick onClick={() => onOpen(v)} />
+        <VideoTile
+          key={v.id}
+          video={v}
+          history={history}
+          current={playing === v.id}
+          quick={!picking}
+          selected={picking?.has({ video: v })}
+          onClick={(e) => (picking ? picking.toggle({ video: v }, e.shiftKey) : onOpen(v))}
+        />
       ))}
     </TitleGrid>
   );
 }
 
-/** Series as a grid of posters; one opens on its title page. */
-export function SeriesGrid({ series, history, label, onOpen }: { series: LibSeries[]; history: History; label: string; onOpen: (series: LibSeries) => void }) {
+/** Series as a grid of posters; one opens on its title page, or is ticked while several are being chosen. */
+export function SeriesGrid({ series, history, label, onOpen, selecting }: { series: LibSeries[]; history: History; label: string; onOpen: (series: LibSeries) => void; selecting?: Selecting }) {
+  const picking = selecting?.on ? selecting : undefined;
   return (
     <TitleGrid shape="poster" aria-label={label}>
       {series.map((s) => (
-        <SeriesTile key={s.id} series={s} history={history} quick onClick={() => onOpen(s)} />
+        <SeriesTile
+          key={s.id}
+          series={s}
+          history={history}
+          quick={!picking}
+          selected={picking?.has({ series: s })}
+          onClick={(e) => (picking ? picking.toggle({ series: s }, e.shiftKey) : onOpen(s))}
+        />
       ))}
     </TitleGrid>
   );
@@ -460,7 +502,7 @@ export function SeriesGrid({ series, history, label, onOpen }: { series: LibSeri
  * A film's or a clip's title page. Left part-way, its Play picks up there, with Start over beside it. A film with
  * several files is one title: which of them plays is chosen beside Play.
  */
-export function VideoTitle({ video: title, films = [], onOpen, onPerson, onSaga, backLabel, onBack, onMarked }: {
+export function VideoTitle({ video: title, films = [], onOpen, onPerson, onSaga, onLabel, onCollection, backLabel, onBack, onMarked }: {
   video: LibVideo;
   /** The library's films, for what else belongs with this one. */
   films?: LibVideo[];
@@ -468,6 +510,9 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, onSaga,
   onPerson?: (person: Credit) => void;
   /** Opens the page of the saga the film is of. */
   onSaga?: (id: number) => void;
+  /** Opens the page of one of its labels, and of one of its collections. */
+  onLabel?: (name: string) => void;
+  onCollection?: (id: number) => void;
   backLabel: string;
   onBack: () => void;
   /** The file was marked as something: the key of the series it is in now, if any. */
@@ -556,6 +601,9 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, onSaga,
         { key: 'pictures', label: strings.pictures.menu, icon: <IconFileImage size={16} />, onSelect: () => setPicturing({ kind: 'movie', key: title.path, name: videoName(title) }) },
         { key: 'mark', label: strings.edit.what, icon: <IconFileVideo size={16} />, onSelect: () => setMarking(true) },
       ]}
+      organised={{ video: title }}
+      onLabel={onLabel}
+      onCollection={onCollection}
       onBack={onBack}
       backLabel={backLabel}
     >
@@ -624,7 +672,7 @@ export function seasonsOf(series: LibSeries): number[] {
  * A series' title page: its seasons and episodes, each with what was watched of it. Once the series was started,
  * Play goes on with it (the episode left part-way, or the next one) and the page opens on that episode's season.
  */
-export function SeriesTitle({ series, season: asked, backLabel, onBack, onPerson, onEpisode }: {
+export function SeriesTitle({ series, season: asked, backLabel, onBack, onPerson, onEpisode, onLabel, onCollection }: {
   series: LibSeries;
   /** The season it opens on, when it is come back to from one of its episodes. */
   season?: number;
@@ -633,6 +681,9 @@ export function SeriesTitle({ series, season: asked, backLabel, onBack, onPerson
   onPerson?: (person: Credit) => void;
   /** Opens an episode's own page (ux.md §6); without it, an episode plays. */
   onEpisode?: (episode: LibVideo) => void;
+  /** Opens the page of one of its labels, and of one of its collections. */
+  onLabel?: (name: string) => void;
+  onCollection?: (id: number) => void;
 }) {
   const playback = usePlayback();
   const history = useHistory();
@@ -714,6 +765,9 @@ export function SeriesTitle({ series, season: asked, backLabel, onBack, onPerson
             ]
           : undefined
       }
+      organised={{ series }}
+      onLabel={onLabel}
+      onCollection={onCollection}
       onBack={onBack}
       backLabel={backLabel}
     >

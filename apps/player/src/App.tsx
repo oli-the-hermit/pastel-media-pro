@@ -8,6 +8,7 @@ import { NoFolders } from './media/LibraryFolders';
 import { isEmptyLibrary, useLibrary, type Library } from './media/library';
 import { pickFiles, useOpenedFiles } from './media/opened';
 import { PlaybackProvider, usePlayback } from './media/playback';
+import { OrganiseDialogs } from './media/OrganiseDialogs';
 import { TileMenuProvider } from './media/TileQuick';
 import { PlayerPage, useNowPlayingTrack } from './media/PlayerPage';
 import { MissingDialogs } from './media/missing';
@@ -150,6 +151,7 @@ function Main({ launchedWithFiles }: { launchedWithFiles: boolean }) {
       <PlaylistDialogs>
       <WatchlistDialogs>
       <MissingDialogs>
+      <OrganiseDialogs>
       <TileMenuProvider>
       <AppShell
         surface={video && page === 'player' && playback.pictureReady ? 'transparent' : 'solid'}
@@ -192,6 +194,7 @@ function Main({ launchedWithFiles }: { launchedWithFiles: boolean }) {
         ))}
       </AppShell>
       </TileMenuProvider>
+      </OrganiseDialogs>
       </MissingDialogs>
       </WatchlistDialogs>
       </PlaylistDialogs>
