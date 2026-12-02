@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { strings } from '../strings';
 import { recordPlay, resetHistory } from './history';
 import { EMPTY_LIBRARY, type LibVideo, type Library } from './library';
+import { createCollection, resetOrganise, setInCollection, updateCollection } from './organise';
+import { OrganiseDialogs } from './OrganiseDialogs';
 import { PlaybackProvider } from './playback';
 import { resetSaved, setSaved } from './saved';
 import { StreamingPage } from './StreamingPage';
@@ -42,7 +44,9 @@ function open(library: Library = LIBRARY) {
   const user = userEvent.setup();
   const page = render(
     <PlaybackProvider>
-      <StreamingPage library={library} />
+      <OrganiseDialogs>
+        <StreamingPage library={library} />
+      </OrganiseDialogs>
     </PlaybackProvider>,
   );
   return Object.assign(user, { close: page.unmount });
@@ -52,6 +56,7 @@ beforeEach(() => {
   window.localStorage.clear();
   resetHistory();
   resetSaved();
+  resetOrganise();
 });
 
 describe('Streaming', () => {
@@ -307,6 +312,89 @@ describe('Streaming', () => {
     // Home is under the saga
     await user.click(screen.getByRole('button', { name: strings.videos.backHome }));
     expect(document.activeElement).toBe(sagaTile());
+  });
+
+  it('gives a title a label from its tile’s menu, then narrows the shelf and the search by it, and opens the label’s page', async () => {
+    const user = open();
+    await section(user, 'movies');
+    const grid = () => screen.getByRole('list', { name: strings.streaming.views.movies.label });
+    // No title has a label yet: there is no such chip
+    expect(screen.queryByRole('button', { name: strings.browse.filters.label })).toBeNull();
+    await user.hover(within(grid()).getByRole('button', { name: /^Heat/ }));
+    await user.click(within(grid()).getByRole('button', { name: strings.videos.episodeMenu('Heat') }));
+    await user.click(screen.getByRole('menuitem', { name: strings.organise.labelsMenu }));
+    const dialog = screen.getByRole('dialog', { name: strings.organise.labelsFor(strings.organise.one('Heat')) });
+    // A name that is not there is made by typing it
+    await user.type(within(dialog).getByPlaceholderText(strings.organise.findLabel), 'noir{Enter}');
+    expect(await within(dialog).findByRole('checkbox', { name: /noir/, checked: true })).toBeTruthy();
+    await user.click(within(dialog).getByRole('button', { name: strings.organise.done }));
+
+    await user.click(screen.getByRole('button', { name: strings.browse.filters.label }));
+    await user.click(screen.getByRole('menuitemcheckbox', { name: /^noir/ }));
+    expect(titles(grid())).toEqual(['Heat']);
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('button', { name: strings.browse.clearFilters }));
+    expect(titles(grid())).toEqual(['Heat', 'Ronin']);
+
+    // The search finds the film by its label, and the label itself, which opens on its own page
+    await user.type(screen.getByRole('combobox'), 'noi');
+    expect(titles(grid())).toEqual(['Heat']);
+    await user.click(screen.getByRole('option', { name: /noir/ }));
+    expect(screen.getByRole('heading', { name: 'noir' })).toBeTruthy();
+    expect(titles(screen.getByRole('list', { name: strings.streaming.kinds.film }))).toEqual(['Heat']);
+    await user.click(screen.getByRole('button', { name: strings.videos.allMovies }));
+    expect(screen.getByRole('list', { name: strings.streaming.views.movies.label })).toBeTruthy();
+  });
+
+  it('ticks several titles of a shelf and acts on them together', async () => {
+    const user = open();
+    await section(user, 'movies');
+    const grid = () => screen.getByRole('list', { name: strings.streaming.views.movies.label });
+    const tile = (name: RegExp) => within(grid()).getByRole('button', { name });
+    const bar = () => screen.getByRole('group', { name: /selected$|^Select titles$/ });
+    const count = () => within(bar()).getByRole('status').textContent;
+
+    await user.click(screen.getByRole('button', { name: strings.organise.select }));
+    expect(count()).toBe(strings.organise.selected(0));
+    expect(within(bar()).getByRole('button', { name: strings.organise.labels })).toHaveProperty('disabled', true);
+    // A click ticks the tile, and opens nothing; Shift takes the range
+    await user.click(tile(/^Heat/));
+    expect(tile(/^Heat/).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.queryByRole('heading', { name: 'Heat' })).toBeNull();
+    await user.keyboard('{Shift>}');
+    await user.click(tile(/^Ronin/));
+    await user.keyboard('{/Shift}');
+    expect(count()).toBe(strings.organise.selected(2));
+
+    // A collection for both, made by typing its name
+    await user.click(within(bar()).getByRole('button', { name: strings.organise.collectionsMenu }));
+    const dialog = screen.getByRole('dialog', { name: strings.organise.collectionsFor(strings.videos.titles(2)) });
+    await user.type(within(dialog).getByPlaceholderText(strings.organise.findCollection), 'Rainy day{Enter}');
+    expect(await within(dialog).findByRole('checkbox', { name: /Rainy day/, checked: true })).toBeTruthy();
+    await user.click(within(dialog).getByRole('button', { name: strings.organise.done }));
+    // Watched, both
+    await user.click(within(bar()).getByRole('button', { name: strings.organise.markWatched }));
+    expect(await within(grid()).findAllByRole('img', { name: 'Watched' })).toHaveLength(2);
+
+    // Escape leaves the selection: the tiles open their pages again
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('group', { name: /selected$|^Select titles$/ })).toBeNull();
+    expect(tile(/Heat 1995$/).getAttribute('aria-pressed')).toBeNull();
+    await user.click(screen.getByRole('button', { name: strings.browse.filters.collection }));
+    expect(screen.getByRole('menuitemcheckbox', { name: /^Rainy day/ }).textContent).toContain('2');
+  });
+
+  it('shows a pinned collection as a row on Home, which opens its page', async () => {
+    const rainy = await createCollection('Rainy day');
+    await setInCollection([{ video: ronin }, { series: LIBRARY.series[0] }], rainy.id, true);
+    const user = open();
+    // Not pinned: no row of its own
+    expect(screen.queryByRole('region', { name: 'Rainy day' })).toBeNull();
+    await act(() => updateCollection(rainy.id, { pinned: true }));
+    expect(titles(row('Rainy day'))).toEqual(['Ronin', 'Dark']);
+    await user.click(within(row('Rainy day')).getByRole('button', { name: 'See all' }));
+    expect(screen.getByRole('heading', { name: 'Rainy day' })).toBeTruthy();
+    expect(screen.getByText(new RegExp(strings.organise.pinned))).toBeTruthy();
   });
 
   it('searches every shelf from Home, and one shelf from its own section', async () => {

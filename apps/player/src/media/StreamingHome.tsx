@@ -8,6 +8,7 @@ import { usePlayback } from './playback';
 import { setSaved, useSaved } from './saved';
 import { ROW_MAX, buildHome, categoryName, genresOf, hiddenOf, hideKey, videoName, videoState, type HomePick, type Shelves, type VideoSort } from './streaming';
 import { savedTitles } from './watchlists';
+import { titlesWith, useOrganise } from './organise';
 import { SeriesTile, VideoTile, leftLabel, lengthOf } from './VideoPages';
 import { SagaTile } from './SagaPage';
 
@@ -43,7 +44,7 @@ function factsOf(p: HomePick, history: History): string[] {
  * a row per category several films or series are of. A tile of Continue watching plays at once, where it was left;
  * every other tile opens its title's page. A row that is the start of a shelf has "See all".
  */
-export function StreamingHome({ shelves, history, hero, onHero, onOpen, onSaga, onSeeAll }: {
+export function StreamingHome({ shelves, history, hero, onHero, onOpen, onSaga, onSeeAll, onCollection }: {
   shelves: Shelves;
   history: History;
   /** The banner's suggestion in view, kept by the page so it is still there after a title's page closes. */
@@ -53,11 +54,19 @@ export function StreamingHome({ shelves, history, hero, onHero, onOpen, onSaga, 
   /** Opens a saga's page; the tile the focus returns to when it closes. */
   onSaga: (id: number, tileId: string) => void;
   onSeeAll: SeeAll;
+  /** Opens one of the person's own collections on its page. */
+  onCollection?: (id: number) => void;
 }) {
   const playback = usePlayback();
   const saved = useSaved();
   const home = useMemo(() => buildHome(shelves, history, hiddenOf(saved)), [shelves, history, saved]);
   const kept = useMemo(() => savedTitles([...saved.values()], shelves.films, shelves.series).slice(0, ROW_MAX), [saved, shelves]);
+  // A collection the person pinned is a row of its own, with what it holds of the library.
+  const org = useOrganise();
+  const pinned = useMemo(
+    () => org.collections.filter((c) => c.pinned).map((c) => ({ collection: c, titles: titlesWith(org, shelves, { collection: c.id }) })).filter((p) => p.titles.films.length + p.titles.series.length + p.titles.clips.length > 0),
+    [org, shelves],
+  );
   const art = usePosters(home.hero.map(artOf));
   const focuses = useFocuses(home.hero.map(artOf));
 
@@ -120,6 +129,11 @@ export function StreamingHome({ shelves, history, hero, onHero, onOpen, onSaga, 
           {home.newSeries.map(show('new-series'))}
         </MediaRow>
       )}
+      {pinned.map(({ collection, titles }) => (
+        <MediaRow key={`collection-${collection.id}`} title={collection.name} onSeeAll={onCollection ? () => onCollection(collection.id) : undefined}>
+          {[...titles.films.map(film(`collection-${collection.id}`)), ...titles.series.map(show(`collection-${collection.id}`)), ...titles.clips.map(film(`collection-${collection.id}`))].slice(0, ROW_MAX)}
+        </MediaRow>
+      ))}
       {kept.length > 0 && (
         <MediaRow title={strings.streaming.home.saved}>
           {kept.map((t) => (t.series ? show('saved')(t.series) : film('saved')(t.film)))}

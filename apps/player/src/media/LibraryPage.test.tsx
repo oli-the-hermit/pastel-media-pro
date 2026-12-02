@@ -6,6 +6,8 @@ import { recordPlay, resetHistory } from './history';
 import { EMPTY_LIBRARY, type LibTrack, type LibVideo, type Library } from './library';
 import { LibraryPage } from './LibraryPage';
 import { PlaybackProvider } from './playback';
+import { resetOrganise, setLabel } from './organise';
+import { OrganiseDialogs } from './OrganiseDialogs';
 import { PlaylistDialogs } from './PlaylistActions';
 import { StreamingPage } from './StreamingPage';
 import { resetPlaylists } from './playlists';
@@ -35,7 +37,9 @@ function open() {
     <PlaybackProvider greet={false}>
       <PlaylistDialogs>
         <WatchlistDialogs>
-          <LibraryPage library={LIBRARY} />
+          <OrganiseDialogs>
+            <LibraryPage library={LIBRARY} />
+          </OrganiseDialogs>
         </WatchlistDialogs>
       </PlaylistDialogs>
     </PlaybackProvider>,
@@ -58,6 +62,7 @@ beforeEach(() => {
   window.localStorage.clear();
   resetHistory();
   resetSaved();
+  resetOrganise();
   resetPlaylists();
   resetWatchlists();
 });
@@ -138,6 +143,49 @@ describe('The Library', () => {
     await user.click(tile());
     await user.click(mine.getByRole('button', { name: strings.pages.playlists.label }));
     expect(document.activeElement).toBe(tile());
+  });
+
+  it('has the person’s collections and labels: made, opened, pinned, renamed and deleted here', async () => {
+    await setLabel([{ video: heat }, { series: LIBRARY.series[0] }], 'noir', true);
+    const user = open();
+    await section(user, 'collections');
+    // None yet: what they are, and the way to make one
+    expect(screen.getByText(strings.organise.noCollections)).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: strings.organise.newCollection }));
+    await user.type(within(screen.getByRole('dialog', { name: strings.organise.newCollection })).getByRole('textbox'), 'Rainy day');
+    await user.click(screen.getByRole('button', { name: strings.playlists.create }));
+    const tile = await screen.findByRole('button', { name: /^Rainy day/ });
+    expect(tile.textContent).toContain(strings.videos.titles(0));
+
+    // Its page: empty, then pinned and renamed from the menu beside its name
+    await user.click(tile);
+    expect(screen.getByText(strings.organise.emptyCollection)).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: strings.organise.menuOf('Rainy day') }));
+    await user.click(screen.getByRole('menuitem', { name: strings.organise.pin }));
+    expect(await screen.findByText(new RegExp(strings.organise.pinned))).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: strings.organise.menuOf('Rainy day') }));
+    await user.click(screen.getByRole('menuitem', { name: strings.organise.rename }));
+    const name = within(screen.getByRole('dialog', { name: strings.organise.renameCollection })).getByRole('textbox');
+    await user.clear(name);
+    await user.type(name, 'Rainy days');
+    await user.click(screen.getByRole('button', { name: strings.playlists.save }));
+    expect(await screen.findByRole('heading', { name: 'Rainy days' })).toBeTruthy();
+    // Deleted: its page closes, and the section says there is none
+    await user.click(screen.getByRole('button', { name: strings.organise.menuOf('Rainy days') }));
+    await user.click(screen.getByRole('menuitem', { name: strings.organise.delete }));
+    await user.click(within(screen.getByRole('dialog', { name: strings.organise.deleteCollection })).getByRole('button', { name: /delete/i }));
+    expect(await screen.findByText(strings.organise.noCollections)).toBeTruthy();
+
+    // A label, with the film and the series that have it
+    await section(user, 'labels');
+    const label = screen.getByRole('button', { name: /^noir/ });
+    expect(label.textContent).toContain(strings.videos.titles(2));
+    await user.click(label);
+    expect(screen.getByRole('heading', { name: 'noir' })).toBeTruthy();
+    expect(within(screen.getByRole('region', { name: strings.streaming.kinds.film })).getByRole('button', { name: /^Heat/ })).toBeTruthy();
+    expect(within(screen.getByRole('region', { name: strings.streaming.kinds.series })).getByRole('button', { name: /^Dark/ })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: strings.pages.playlists.label }));
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: /^noir/ }));
   });
 
   it('has Continue watching, where a title can be put away until it is watched again', async () => {

@@ -187,18 +187,26 @@ export function sortSeries(series: LibSeries[], sort: VideoSort, history: Histor
  */
 const otherNames = (t: { originalTitle?: string | null; said?: { title: string } | null }) => `${t.originalTitle ?? ''} ${t.said?.title ?? ''}`;
 
+/** More words a title is found by, kept apart from the library: its labels and the collections it is in. */
+export interface AlsoBy {
+  video: (v: LibVideo) => string;
+  series: (s: LibSeries) => string;
+}
+
 /**
- * What a search finds: films, clips and series by title, original title, year or genre, and series by an episode's
- * name. An empty search finds everything.
+ * What a search finds: films, clips and series by title, original title, year or genre (and by `also`, the person's
+ * own words for them), and series by an episode's name. An empty search finds everything.
  */
-export function searchStreaming(shelves: Shelves, query: string): Shelves {
+export function searchStreaming(shelves: Shelves, query: string, also?: AlsoBy): Shelves {
   const match = matcher(query);
   if (!match) return shelves;
-  const video = (v: LibVideo) => match(`${videoName(v)} ${otherNames(v)} ${v.year ?? ''} ${genresOf(v).join(' ')}`);
+  const video = (v: LibVideo) => match(`${videoName(v)} ${otherNames(v)} ${v.year ?? ''} ${genresOf(v).join(' ')} ${also?.video(v) ?? ''}`);
   return {
     films: shelves.films.filter(video),
     clips: shelves.clips.filter(video),
-    series: shelves.series.filter((s) => match(`${s.title} ${otherNames(s)} ${s.year ?? ''} ${genresOf(s).join(' ')}`) || s.episodes.some((e) => !!e.episodeTitle && match(e.episodeTitle))),
+    series: shelves.series.filter(
+      (s) => match(`${s.title} ${otherNames(s)} ${s.year ?? ''} ${genresOf(s).join(' ')} ${also?.series(s) ?? ''}`) || s.episodes.some((e) => !!e.episodeTitle && match(e.episodeTitle)),
+    ),
   };
 }
 

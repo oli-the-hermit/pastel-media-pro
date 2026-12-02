@@ -35,6 +35,8 @@ export const strings = {
     search: 'Search films, series, episodes, clips, people',
     /** The headings in the search's suggestions, and over what a search finds on Home. */
     kinds: { film: 'Films', series: 'Series', episode: 'Episodes', clip: 'Clips' },
+    /** The person's own, found by their names. */
+    yours: 'Your labels and collections',
     watchLabel: 'Show',
     watch: { all: 'All', unwatched: 'Not watched', progress: 'In progress', watched: 'Watched' },
     /** The tabs of Movies and Series. TMDB pairs some genres of series (the last three). */
@@ -94,7 +96,7 @@ export const strings = {
   },
   /** What a shelf is narrowed by: one chip each, with a ticked list. */
   browse: {
-    filters: { decade: 'Decade', score: 'Score', picture: 'Picture', age: 'Age rating' },
+    filters: { decade: 'Decade', score: 'Score', picture: 'Picture', age: 'Age rating', label: 'Labels', collection: 'Collections' },
     decade: (start: string) => `${start}s`,
     scores: { '8': '8 and up', '7': '7 to 8', '6': '6 to 7', low: 'Under 6' },
     pictures: { '4k': '4K', fhd: 'Full HD', hd: 'HD', sd: 'SD', hdr: 'HDR' },
@@ -325,7 +327,7 @@ export const strings = {
   /** The Library page: what a person made and kept. */
   mine: {
     sectionsLabel: 'Library sections',
-    sections: { overview: 'Overview', watchlists: 'Watchlists', playlists: 'Playlists', saved: 'Saved', history: 'History' },
+    sections: { overview: 'Overview', watchlists: 'Watchlists', collections: 'Collections', labels: 'Labels', playlists: 'Playlists', saved: 'Saved', history: 'History' },
     saved: { titles: 'Films & series', albums: 'Albums', songs: 'Liked songs' },
     history: { continuing: 'Continue watching', videos: 'Watched', songs: 'Listened to' },
     savedTitles: 'Saved films & series',
@@ -423,6 +425,8 @@ export const strings = {
     watched: (n: number) => (n === 1 ? 'Marked 1 title as watched.' : `Marked ${n} titles as watched.`),
     addedTo: (n: number, name: string) => (n === 1 ? `Added 1 title to “${name}”.` : `Added ${n} titles to “${name}”.`),
     /** In the search's suggestions. */
+    countLabels: (n: number) => (n === 1 ? '1 label' : `${n} labels`),
+    countCollections: (n: number) => (n === 1 ? '1 collection' : `${n} collections`),
     labelDetail: (n: number) => (n === 1 ? 'Label · 1 title' : `Label · ${n} titles`),
     collectionDetail: (n: number) => (n === 1 ? 'Collection · 1 title' : `Collection · ${n} titles`),
   },

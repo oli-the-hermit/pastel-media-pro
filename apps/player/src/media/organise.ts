@@ -92,17 +92,21 @@ function put(next: Organise) {
   listeners.forEach((l) => l());
 }
 
+/** What was read, whole: anything missing from it is as if there were none. */
+function whole(read: Partial<Organise> | null | undefined): Organise {
+  const list = <T,>(value: T[] | undefined): T[] => (Array.isArray(value) ? value : []);
+  return read && typeof read === 'object' ? { labels: list(read.labels), collections: list(read.collections), tags: list(read.tags), members: list(read.members) } : EMPTY;
+}
+
 function readWeb(): Organise {
   try {
-    const stored = JSON.parse(window.localStorage.getItem(WEB_KEY) ?? 'null') as Partial<Organise> | null;
-    const list = <T,>(value: T[] | undefined): T[] => (Array.isArray(value) ? value : []);
-    return stored ? { labels: list(stored.labels), collections: list(stored.collections), tags: list(stored.tags), members: list(stored.members) } : EMPTY;
+    return whole(JSON.parse(window.localStorage.getItem(WEB_KEY) ?? 'null') as Partial<Organise> | null);
   } catch {
     return EMPTY;
   }
 }
 
-const read = () => (isDesktop() ? invoke<Organise>('organise_list') : Promise.resolve(readWeb()));
+const read = () => (isDesktop() ? invoke<Organise>('organise_list').then(whole) : Promise.resolve(readWeb()));
 
 export function loadOrganise(): Promise<void> {
   loading ??= read().then(
@@ -135,7 +139,11 @@ export function resetOrganise(): void {
   loading = null;
 }
 
-/** Keeps a change the desktop app must also keep: shown at once, and what is really kept is read again when it failed. */
+/**
+ * Keeps a change the desktop app must also keep: shown at once, and what is really kept is read again when it failed.
+ * Every change first waits for what is kept to be read (`loadOrganise`): one made while that was on its way would be
+ * lost when it arrived.
+ */
 async function change(next: Organise, cmd: string, args: Record<string, unknown>): Promise<void> {
   put(next);
   if (!isDesktop()) return;
@@ -179,6 +187,7 @@ const known = (org: Organise, name: string) => org.labels.find((l) => fold(l.nam
 
 /** Gives titles a label, or takes it from them. A label that is new is made, named as it was typed. */
 export async function setLabel(titles: readonly OrgTitle[], name: string, on: boolean): Promise<void> {
+  await loadOrganise();
   const typed = tidyName(name);
   if (!typed) return;
   const label = known(kept, typed)?.name ?? typed;
@@ -199,6 +208,7 @@ export const createLabel = (name: string) => setLabel([], name, true);
 
 /** Another name for a label, on every title that has it. Throws when another label has that name. */
 export async function renameLabel(name: string, to: string): Promise<void> {
+  await loadOrganise();
   const next = tidyName(to);
   if (!next) return;
   const other = known(kept, next);
@@ -215,6 +225,7 @@ export async function renameLabel(name: string, to: string): Promise<void> {
 }
 
 export async function deleteLabel(name: string): Promise<void> {
+  await loadOrganise();
   await change({ ...kept, labels: kept.labels.filter((l) => fold(l.name) !== fold(name)), tags: kept.tags.filter((t) => fold(t.label) !== fold(name)) }, 'label_delete', { name });
 }
 
@@ -222,6 +233,7 @@ const byCollection = byName((c: Collection) => c.name);
 
 /** A new collection. Throws when one has that name already. */
 export async function createCollection(name: string): Promise<Collection> {
+  await loadOrganise();
   const typed = tidyName(name);
   if (!typed) throw new Error('unnamed');
   if (kept.collections.some((c) => fold(c.name) === fold(typed))) throw new Error('taken');
@@ -235,6 +247,7 @@ export async function createCollection(name: string): Promise<Collection> {
 
 /** A collection's name, or whether it is pinned. Throws when another collection has that name. */
 export async function updateCollection(id: number, to: { name?: string; pinned?: boolean }): Promise<void> {
+  await loadOrganise();
   const before = kept.collections.find((c) => c.id === id);
   if (!before) return;
   const after = { ...before, name: tidyName(to.name ?? before.name) || before.name, pinned: to.pinned ?? before.pinned };
@@ -243,11 +256,13 @@ export async function updateCollection(id: number, to: { name?: string; pinned?:
 }
 
 export async function deleteCollection(id: number): Promise<void> {
+  await loadOrganise();
   await change({ ...kept, collections: kept.collections.filter((c) => c.id !== id), members: kept.members.filter((m) => m.collection !== id) }, 'collection_delete', { id });
 }
 
 /** Puts titles in a collection, or takes them out of it. */
 export async function setInCollection(titles: readonly OrgTitle[], id: number, on: boolean): Promise<void> {
+  await loadOrganise();
   const at = now();
   const items = on ? titles.filter((t) => !inCollection(snapshot, t, id)).map(itemOf) : titles.flatMap(itemsOf);
   const ids = new Set(items.map(idOf));
