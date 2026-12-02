@@ -80,9 +80,9 @@ export const strings = {
     },
   },
   /** Films that belong together, as TMDB has them: a row on Home, and a page of their own. */
-  collections: {
-    one: 'Collection',
-    row: 'Collections',
+  sagas: {
+    one: 'Saga',
+    row: 'Sagas',
     films: (n: number) => (n === 1 ? '1 film' : `${n} films`),
     watched: (n: number, of: number) => (n === of ? 'All watched' : `${n} of ${of} watched`),
   },

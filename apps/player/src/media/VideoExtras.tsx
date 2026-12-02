@@ -86,9 +86,9 @@ export function EndScreen({ video, next, library, onNext, onAgain, onPlay }: {
   // A film of the library, whichever of its versions played.
   const film = library?.movies.find((m) => hasFile(m, { path: video.path }));
   const info = useTitleInfo('movie', film && !isClip(film) ? film.path : undefined, film);
-  const among = [...(info?.inCollection ?? []), ...(info?.similar ?? [])];
+  const among = [...(info?.inSaga ?? []), ...(info?.similar ?? [])];
   const like = film ? (library?.movies ?? []).filter((m) => m.id !== film.id && !m.missing && filesOf(m).some((f) => among.includes(f.id))) : [];
-  // As TMDB orders them: the collection first.
+  // As TMDB orders them: the saga first.
   const place = (m: LibVideo) => Math.min(...filesOf(m).map((f) => among.indexOf(f.id)).filter((i) => i >= 0));
   like.sort((a, b) => place(a) - place(b));
   return (

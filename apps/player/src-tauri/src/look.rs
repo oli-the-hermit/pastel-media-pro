@@ -146,10 +146,11 @@ pub struct TitleInfo {
     pub cast: Vec<Credit>,
     pub crew: Vec<Credit>,
     pub studios: Vec<String>,
-    pub collection: Option<String>,
-    /// Films of the library in the same collection, and films or series of it that are like this one: ids of videos
+    /// The saga a film is of (TMDB's collection), by its name as it is shown.
+    pub saga: Option<String>,
+    /// Films of the library in the same saga, and films or series of it that are like this one: ids of videos
     /// ("v12") for films, series' keys for series.
-    pub in_collection: Vec<String>,
+    pub in_saga: Vec<String>,
     pub similar: Vec<String>,
     /// Its name as it is drawn, and a large backdrop: pictures' hashes, once they were fetched. The large one belongs to
     /// `backdrop_of`, TMDB's usual one: another backdrop on the page is the person's own, and stays.
@@ -214,8 +215,8 @@ pub fn info(conn: &Connection, kind: &str, key: &str) -> rusqlite::Result<Option
         backdrop,
         backdrop_of,
         similar: t.similar.iter().filter_map(|id| here.get(id)).flatten().cloned().collect(),
-        in_collection,
-        collection: t.collection.map(|c| c.1),
+        in_saga: in_collection,
+        saga: t.collection.map(|c| crate::library::saga_name(&c.1)),
         cast,
         crew: t.crew.iter().map(|p| Credit { id: p.id, name: p.name.clone(), role: p.role.clone(), face: None }).collect(),
         studios: t.studios,
@@ -398,8 +399,8 @@ mod tests {
         }
         let (of, wants) = info(&conn, "movie", "1").unwrap().unwrap();
         assert_eq!(wants.len(), 0, "no picture is named");
-        assert_eq!((of.tagline.as_deref(), of.certification.as_deref(), of.collection.as_deref()), (Some("Once."), Some("R"), Some("The saga")));
-        assert_eq!((of.in_collection.clone(), of.similar.clone()), (vec!["v3".to_string()], vec!["v3".to_string(), "v4".to_string()]), "only what is here");
+        assert_eq!((of.tagline.as_deref(), of.certification.as_deref(), of.saga.as_deref()), (Some("Once."), Some("R"), Some("The saga")));
+        assert_eq!((of.in_saga.clone(), of.similar.clone()), (vec!["v3".to_string()], vec!["v3".to_string(), "v4".to_string()]), "only what is here");
         assert_eq!(of.cast, [Credit { id: 1, name: "Someone".into(), role: Some("Hero".into()), face: None }]);
         assert_eq!((of.look, of.reasons.len()), (true, 2));
         assert_eq!(info(&conn, "movie", "2").unwrap(), None);

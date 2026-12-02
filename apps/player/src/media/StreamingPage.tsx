@@ -185,7 +185,7 @@ export function StreamingPage({ library }: { library: Library | null }) {
         hero={hero}
         onHero={setHero}
         onOpen={open}
-        onCollection={(id) => stack.openCollection(id)}
+        onSaga={(id) => stack.openSaga(id)}
         onSeeAll={(to, order) => {
           setWatch('all');
           setPicked({ movies: 'all', series: 'all' });

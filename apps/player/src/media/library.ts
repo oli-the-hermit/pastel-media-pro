@@ -62,8 +62,8 @@ export interface LibVideo {
   categories?: string[];
   /** Its age rating, as TMDB has it for the country of the app's language ("R", "12"), or the person's own. */
   certification?: string | null;
-  /** The collection a film is of (TMDB's): its number and name. */
-  collection?: LibCollection | null;
+  /** The saga a film is of (TMDB's): its number and name. */
+  saga?: LibSaga | null;
   /** Images in the library's cache (`usePoster`): the art beside the file, or for a backdrop that has none, a frame of the video. */
   poster?: string | null;
   backdrop?: string | null;
@@ -103,8 +103,8 @@ export interface LibVideo {
   said?: Said | null;
 }
 
-/** A collection of films, as TMDB has it. */
-export interface LibCollection {
+/** A saga of films, as TMDB has it. */
+export interface LibSaga {
   id: number;
   name: string;
 }

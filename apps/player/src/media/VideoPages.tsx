@@ -458,14 +458,14 @@ export function SeriesGrid({ series, history, label, onOpen }: { series: LibSeri
  * A film's or a clip's title page. Left part-way, its Play picks up there, with Start over beside it. A film with
  * several files is one title: which of them plays is chosen beside Play.
  */
-export function VideoTitle({ video: title, films = [], onOpen, onPerson, onCollection, backLabel, onBack, onMarked }: {
+export function VideoTitle({ video: title, films = [], onOpen, onPerson, onSaga, backLabel, onBack, onMarked }: {
   video: LibVideo;
   /** The library's films, for what else belongs with this one. */
   films?: LibVideo[];
   onOpen?: (video: LibVideo) => void;
   onPerson?: (person: Credit) => void;
-  /** Opens the page of the collection the film is of. */
-  onCollection?: (id: number) => void;
+  /** Opens the page of the saga the film is of. */
+  onSaga?: (id: number) => void;
   backLabel: string;
   onBack: () => void;
   /** The file was marked as something: the key of the series it is in now, if any. */
@@ -566,11 +566,11 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, onColle
         <>
           <Cast info={info} onOpen={onPerson} />
           <MoreRow
-            title={info.collection ?? ''}
-            films={among(info.inCollection)}
+            title={info.saga ?? ''}
+            films={among(info.inSaga)}
             history={history}
             onOpen={onOpen}
-            onSeeAll={onCollection && title.collection ? () => onCollection(title.collection!.id) : undefined}
+            onSeeAll={onSaga && title.saga ? () => onSaga(title.saga!.id) : undefined}
           />
           <MoreRow title={strings.videos.similar} films={among(info.similar)} history={history} onOpen={onOpen} />
         </>

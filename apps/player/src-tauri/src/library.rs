@@ -85,9 +85,9 @@ pub struct LibVideo {
     /// Its age rating, as TMDB has it for the country of the app's language ("R", "12"), or the person's own.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub certification: Option<String>,
-    /// The collection a film is of (TMDB's), when it is of one.
+    /// The saga a film is of (what TMDB calls its collection), when it is of one.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub collection: Option<LibCollection>,
+    pub saga: Option<LibSaga>,
     /// Images (`library_image`): the art beside the file, or for a backdrop that has none, a frame of the video.
     pub poster: Option<String>,
     pub backdrop: Option<String>,
@@ -157,11 +157,22 @@ pub struct LibVersion {
     pub parts: Vec<LibPart>,
 }
 
-/// A collection of films, as TMDB has it: its number and its name.
+/// A saga: films that belong together, which TMDB calls a collection. Its number there and its name. "Collection"
+/// is the person's own word in this app, so TMDB's is never shown under it.
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
-pub struct LibCollection {
+pub struct LibSaga {
     pub id: u64,
     pub name: String,
+}
+
+/// A saga's name as it is shown: TMDB's, without the " Collection" it ends in ("Alien Collection" is "Alien").
+pub fn saga_name(name: &str) -> String {
+    let name = name.trim();
+    let cut = name.len().saturating_sub(" collection".len());
+    match name.is_char_boundary(cut) && cut > 0 && name[cut..].eq_ignore_ascii_case(" collection") {
+        true => name[..cut].trim_end().to_string(),
+        false => name.to_string(),
+    }
 }
 
 /// One file of a film that is in several.
@@ -959,7 +970,7 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
                     versions: vec![],
                     parts: vec![],
                     certification: None,
-                    collection: None,
+                    saga: None,
                     said: None,
                 },
                 kind,

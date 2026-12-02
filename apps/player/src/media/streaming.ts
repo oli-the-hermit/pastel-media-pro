@@ -221,22 +221,22 @@ export function suggestStreaming(shelves: Shelves, query: string, each = 4): Str
   ];
 }
 
-/** A collection with the films of it that are in the library, in the order they came out. */
-export interface FilmCollection {
+/** A saga with the films of it that are in the library, in the order they came out. */
+export interface Saga {
   id: number;
   name: string;
   films: LibVideo[];
 }
 
 /**
- * The collections two or more films of the library are of, by name. One film alone is no collection here: its page
+ * The sagas two or more films of the library are of, by name. One film alone is no saga here: its page
  * says what it is of.
  */
-export function collectionsOf(films: LibVideo[]): FilmCollection[] {
-  const byId = new Map<number, FilmCollection>();
+export function sagasOf(films: LibVideo[]): Saga[] {
+  const byId = new Map<number, Saga>();
   for (const film of films) {
-    if (!film.collection) continue;
-    const { id, name } = film.collection;
+    if (!film.saga) continue;
+    const { id, name } = film.saga;
     const of = byId.get(id) ?? { id, name, films: [] };
     of.films.push(film);
     byId.set(id, of);
@@ -245,7 +245,7 @@ export function collectionsOf(films: LibVideo[]): FilmCollection[] {
   return [...byId.values()]
     .filter((c) => c.films.length > 1)
     .map((c) => ({ ...c, films: [...c.films].sort((a, b) => (a.year ?? 9999) - (b.year ?? 9999) || az(a, b)) }))
-    .sort(byName((c: FilmCollection) => c.name));
+    .sort(byName((c: Saga) => c.name));
 }
 
 /** One title Home suggests: a film or a clip, or a series with the episode it goes on with. */
@@ -270,8 +270,8 @@ export interface Home {
   unwatched: HomePick[];
   /** A row per genre that several films share (genres come from a `.nfo` beside the file). */
   genres: { genre: string; films: LibVideo[] }[];
-  /** The collections several films are of. */
-  collections: FilmCollection[];
+  /** The sagas several films are of. */
+  sagas: Saga[];
 }
 
 /** How a title taken off Continue watching is remembered: by its series' key, or by the film's id. */
@@ -358,5 +358,5 @@ export function buildHome(all: Shelves, history: History, hidden: ReadonlyMap<st
   take(continuing, HERO_MAX);
   take(fresh, HERO_MAX);
 
-  return { hero, continuing: continuing.slice(0, ROW_MAX), newFilms, newSeries, unwatched: waiting.slice(0, ROW_MAX), genres, collections: collectionsOf(shelves.films).slice(0, ROW_MAX) };
+  return { hero, continuing: continuing.slice(0, ROW_MAX), newFilms, newSeries, unwatched: waiting.slice(0, ROW_MAX), genres, sagas: sagasOf(shelves.films).slice(0, ROW_MAX) };
 }

@@ -53,7 +53,7 @@ export function EpisodeTitle({ series, episode, onOpen, onPerson, onBack, onMark
     (): TitleInfo | null =>
       found && found.crew.length > 0
         ? {
-            tagline: null, certification: null, originalTitle: null, status: null, cast: [], studios: [], collection: null, inCollection: [], similar: [],
+            tagline: null, certification: null, originalTitle: null, status: null, cast: [], studios: [], saga: null, inSaga: [], similar: [],
             logo: null, logoTone: null, backdrop: null, backdropOf: null, look: false, reasons: [],
             crew: found.crew.map((p) => (p.role && WRITING.has(p.role) ? { ...p, role: 'Writer' } : p)),
           }

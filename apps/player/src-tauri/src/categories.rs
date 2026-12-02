@@ -2,7 +2,7 @@
 //! words come in, and Anime, which TMDB has no genre for. What is not matched goes by the genres beside it (`.nfo`),
 //! and any title by a folder that says it ("Anime").
 
-use crate::library::{LibCollection, Library};
+use crate::library::{saga_name, LibSaga, Library};
 use rusqlite::Connection;
 use std::collections::HashMap;
 
@@ -107,13 +107,13 @@ pub fn all(series: bool) -> Vec<&'static str> {
 }
 
 /// What TMDB says of a title: its genres by number, the language it was made in, its age rating, and the
-/// collection a film is of.
+/// saga a film is of.
 #[derive(Default)]
 struct Facts {
     genres: Vec<u64>,
     language: Option<String>,
     certification: Option<String>,
-    collection: Option<LibCollection>,
+    saga: Option<LibSaga>,
 }
 
 fn of(facts: Option<&Facts>, names: &[String], path: &str, series: bool) -> Vec<String> {
@@ -145,17 +145,17 @@ fn facts(conn: &Connection, kind: &str, doc: &str) -> rusqlite::Result<HashMap<S
     .query_map([kind, doc], |r| {
         let genres = r.get::<_, Option<String>>(1)?.and_then(|g| serde_json::from_str(&g).ok()).unwrap_or_default();
         let certification = r.get::<_, Option<String>>(3)?.filter(|c| !c.trim().is_empty());
-        let collection = match (r.get::<_, Option<i64>>(4)?, r.get::<_, Option<String>>(5)?) {
-            (Some(id), Some(name)) if id > 0 => Some(LibCollection { id: id as u64, name }),
+        let saga = match (r.get::<_, Option<i64>>(4)?, r.get::<_, Option<String>>(5)?) {
+            (Some(id), Some(name)) if id > 0 => Some(LibSaga { id: id as u64, name: saga_name(&name) }),
             _ => None,
         };
-        Ok((r.get(0)?, Facts { genres, language: r.get(2)?, certification, collection }))
+        Ok((r.get(0)?, Facts { genres, language: r.get(2)?, certification, saga }))
     })?
     .collect()
 }
 
 /// Puts every film and series of a library in its categories, and says what else the shelves go by: its age rating,
-/// and the collection a film is of.
+/// and the saga a film is of.
 pub fn describe(conn: &Connection, lib: &mut Library) -> rusqlite::Result<()> {
     let (films, shows) = (facts(conn, "movie", "movie")?, facts(conn, "show", "tv")?);
     for m in &mut lib.movies {
@@ -163,7 +163,7 @@ pub fn describe(conn: &Connection, lib: &mut Library) -> rusqlite::Result<()> {
         let known = films.get(m.id.trim_start_matches('v')).or_else(|| m.versions.iter().find_map(|v| films.get(v.id.trim_start_matches('v'))));
         m.categories = of(known, &m.genres, &m.path, false);
         m.certification = known.and_then(|f| f.certification.clone());
-        m.collection = known.and_then(|f| f.collection.clone());
+        m.saga = known.and_then(|f| f.saga.clone());
     }
     for s in &mut lib.series {
         let known = shows.get(&s.key);
@@ -225,7 +225,7 @@ mod tests {
     }
 
     #[test]
-    fn a_title_has_tmdbs_age_rating_and_a_film_its_collection() {
+    fn a_title_has_tmdbs_age_rating_and_a_film_its_saga() {
         let conn = crate::db::memory();
         conn.execute_batch(
             r#"INSERT INTO tmdb_docs(kind, id, sub, lang, json, fetched_at) VALUES
@@ -243,13 +243,15 @@ mod tests {
             ..Default::default()
         };
         describe(&conn, &mut lib).unwrap();
-        let saga = Some(LibCollection { id: 7, name: "The saga".into() });
-        let films: Vec<_> = lib.movies.iter().map(|m| (m.certification.as_deref(), m.collection.clone())).collect();
+        let saga = Some(LibSaga { id: 7, name: "The saga".into() });
+        let films: Vec<_> = lib.movies.iter().map(|m| (m.certification.as_deref(), m.saga.clone())).collect();
         assert_eq!(films, [(Some("R"), saga.clone()), (None, None), (Some("R"), saga), (None, None)]);
         assert_eq!(lib.series.iter().map(|s| s.certification.as_deref()).collect::<Vec<_>>(), [Some("TV-MA"), None]);
         // An answer kept anew is read anew
-        conn.execute(r#"INSERT OR REPLACE INTO tmdb_docs(kind, id, sub, lang, json, fetched_at) VALUES ('movie', 11, '', 'en-US', '{"id":11,"certification":"PG","collection":[8,"Two"]}', 2)"#, []).unwrap();
+        conn.execute(r#"INSERT OR REPLACE INTO tmdb_docs(kind, id, sub, lang, json, fetched_at) VALUES ('movie', 11, '', 'en-US', '{"id":11,"certification":"PG","collection":[8,"Two Collection"]}', 2)"#, []).unwrap();
         describe(&conn, &mut lib).unwrap();
-        assert_eq!((lib.movies[1].certification.as_deref(), lib.movies[1].collection.as_ref().map(|c| c.id)), (Some("PG"), Some(8)));
+        // Shown without the word TMDB ends its name in
+        assert_eq!((lib.movies[1].certification.as_deref(), lib.movies[1].saga.clone()), (Some("PG"), Some(LibSaga { id: 8, name: "Two".into() })));
+        assert_eq!(["Alien Collection", "The Collection", "Collection", "Les Visiteurs - Saga", "alien COLLECTION "].map(saga_name), ["Alien", "The", "Collection", "Les Visiteurs - Saga", "alien"]);
     }
 }

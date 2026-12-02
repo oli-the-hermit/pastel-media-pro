@@ -151,9 +151,9 @@ export interface TitleInfo {
   cast: Credit[];
   crew: Credit[];
   studios: string[];
-  collection: string | null;
-  /** Films of the library in the same collection, and titles of it like this one: videos' ids, or series' keys. */
-  inCollection: string[];
+  saga: string | null;
+  /** Films of the library in the same saga, and titles of it like this one: videos' ids, or series' keys. */
+  inSaga: string[];
   similar: string[];
   /** Its name as it is drawn, and where that can be seen; a large backdrop, which belongs to TMDB's usual one. */
   logo: string | null;
