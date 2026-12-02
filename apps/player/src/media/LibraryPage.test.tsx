@@ -45,7 +45,10 @@ type User = ReturnType<typeof open>;
 const section = (user: User, name: keyof typeof strings.mine.sections) => user.click(screen.getByRole('radio', { name: strings.mine.sections[name] }));
 const stored = () => JSON.parse(window.localStorage.getItem('pastelmedia_watchlists') ?? '[]') as Watchlist[];
 const rows = () => screen.getAllByRole('listitem').map((r) => r.querySelector('.ps-list-row-title')?.textContent);
+/** A tile's menu is made once the pointer reaches the tile. */
 const menu = async (user: User, of: string, pick: string) => {
+  const tile = Array.from(document.querySelectorAll<HTMLElement>('.ps-title-tile')).find((t) => t.querySelector('.ps-title-tile-title')?.textContent === of);
+  if (tile) await user.hover(tile);
   await user.click(screen.getByRole('button', { name: strings.videos.episodeMenu(of) }));
   await user.click(screen.getByRole('menuitem', { name: pick }));
 };
@@ -113,7 +116,7 @@ describe('The Library', () => {
     recordPlay(episodes[0].path, 700, 6000, false, true);
     const user = open();
     await section(user, 'history');
-    const tiles = () => Array.from(document.querySelectorAll('.mp-continue .ps-title-tile-title'), (t) => t.textContent);
+    const tiles = () => Array.from(screen.getByRole('list', { name: strings.mine.history.continuing }).querySelectorAll('.ps-title-tile-title'), (t) => t.textContent);
     expect(tiles().sort()).toEqual(['Dark', 'Heat']);
     await menu(user, 'Heat', strings.mine.hide);
     expect(tiles()).toEqual(['Dark']);

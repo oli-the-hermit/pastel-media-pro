@@ -718,25 +718,6 @@ body {
   gap: var(--ps-space-4);
 }
 
-.mp-continue-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, calc(var(--ps-space-32) * 8));
-  gap: var(--ps-space-24) var(--ps-space-16);
-}
-
-.mp-continue {
-  position: relative;
-  display: grid;
-}
-
-.mp-continue-menu {
-  position: absolute;
-  top: var(--ps-space-8);
-  right: var(--ps-space-8);
-  border-radius: var(--ps-radius-pill);
-  background: var(--ps-media-overlay);
-}
-
 .mp-more {
   display: flex;
   justify-content: center;

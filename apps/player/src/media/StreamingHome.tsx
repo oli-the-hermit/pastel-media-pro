@@ -104,7 +104,7 @@ export function StreamingHome({ shelves, history, hero, onHero, onOpen, onSaga, 
               id={`continue:${p.id}`}
               title={nameOf(p)}
               subtitle={[p.series ? strings.videos.episodeShort(p.video.season, p.video.episode) : '', leftLabel(p.video, history)].filter(Boolean).join(' · ') || undefined}
-              quick={{ series: p.series, onHide: () => void setSaved('hide', hideKey(p), true).catch(() => {}) }}
+              quick={{ series: p.series, onOpen: () => onOpen(titleOf(p), `continue:${p.id}`), onHide: () => void setSaved('hide', hideKey(p), true).catch(() => {}) }}
               onClick={() => playback.playVideo(p.video, { source: p.series && { series: p.series } })}
             />
           ))}

@@ -299,7 +299,7 @@ function MoreRow({ title, films, history, onOpen, onSeeAll }: { title: string; f
   return (
     <MediaRow title={title} headingLevel={3} onSeeAll={onSeeAll}>
       {films.map((v) => (
-        <VideoTile key={v.id} video={v} history={history} onClick={() => onOpen(v)} />
+        <VideoTile key={v.id} video={v} history={history} quick onClick={() => onOpen(v)} />
       ))}
     </MediaRow>
   );
@@ -349,10 +349,12 @@ export function leftLabel(v: LibVideo, history: History): string {
 }
 
 /**
- * What a tile offers over its picture: Play and a menu (ux.md §6). `onHide` adds "Remove from Continue watching";
- * `series` says an episode's tile stands for its series (the one it goes on with), so the actions are the series'.
+ * What a tile offers over its picture: Play and a menu (ux.md §6). `series` says an episode's tile stands for its
+ * series (the one it goes on with): saving and watchlists are the series', Play and "Mark as watched" that episode's.
+ * On a tile that plays when clicked (Continue watching), `onOpen` adds "Open its page" and `onHide` "Remove from
+ * Continue watching".
  */
-export type Quick = boolean | { onHide?: () => void; series?: LibSeries };
+export type Quick = boolean | { onOpen?: () => void; onHide?: () => void; series?: LibSeries };
 
 /**
  * A tile's quick actions: Play over the picture and a menu at its corner, which a right-click opens too. They are
@@ -365,7 +367,7 @@ function useQuick(title: QuickTitle, history: History, quick: Quick | undefined,
   const reach = () => setReached(true);
   return {
     action: reached ? <QuickPlay title={title} history={history} /> : <></>,
-    menu: reached ? <QuickMenu title={title} history={history} onHide={typeof quick === 'object' ? quick.onHide : undefined} openAt={openAt} /> : <></>,
+    menu: reached ? <QuickMenu title={title} history={history} onOpen={typeof quick === 'object' ? quick.onOpen : undefined} onHide={typeof quick === 'object' ? quick.onHide : undefined} openAt={openAt} /> : <></>,
     onPointerEnter: reach,
     onFocus: reach,
     onContextMenu: (e: React.MouseEvent) => openAt.current?.(e),
@@ -390,7 +392,7 @@ export function VideoTile({ video, history, id, shape = 'poster', title, subtitl
   // A film with no poster of its own shows the middle of its backdrop (a frame of the video) rather than nothing.
   const image = usePoster(shape === 'wide' ? (video.backdrop ?? video.still ?? video.poster) : (video.poster ?? video.backdrop ?? video.still));
   const play = playFor(video, history);
-  const over = useQuick(typeof quick === 'object' && quick.series ? { series: quick.series } : { video }, history, quick, !video.missing);
+  const over = useQuick(typeof quick === 'object' && quick.series ? { series: quick.series, episode: video } : { video }, history, quick, !video.missing);
   return (
     <TitleTile
       {...over}

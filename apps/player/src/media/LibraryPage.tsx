@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
-  Button, Combobox, ConfirmModal, EmptyState, FilterChips, IconBookmark, IconClose, IconEdit, IconFileVideo, IconHeart, IconMonitor, IconMusic, IconPlay, IconPlus, IconTrash,
+  Button, Combobox, ConfirmModal, EmptyState, FilterChips, IconBookmark, IconEdit, IconFileVideo, IconHeart, IconMonitor, IconMusic, IconPlay, IconPlus, IconTrash,
   IconButton, IconCheck, ListRow, MediaRow, Menu, Modal, SegmentedControl, TextButton, TitleGrid, TitleTile, type ComboboxOption, type MenuItem,
 } from '@pastel-studio/react';
 import { useNotify } from '../shell/notify';
@@ -34,35 +34,25 @@ const PAGE = 60;
 
 const nameOf = (p: HomePick) => (p.series ? p.series.title || strings.videos.unknownSeries : videoName(p.video));
 
-/** A title that was started: a wide tile that plays where it was left, with what can be done about it at its corner. */
-function ContinueTile({ pick, history, onOpen, ...rest }: { pick: HomePick; history: History; onOpen: (pick: HomePick) => void }) {
+/**
+ * A title that was started: a wide tile that plays where it was left, with Play and what else can be done about it
+ * over its picture, as on Home (its page, watched, saved, a watchlist, off Continue watching).
+ */
+function ContinueTile({ pick, history, onOpen }: { pick: HomePick; history: History; onOpen: (pick: HomePick) => void }) {
   const playback = usePlayback();
   const notify = useNotify();
-  const items: MenuItem[] = [
-    { key: 'open', label: strings.mine.openTitle, icon: pick.series ? <IconMonitor size={16} /> : <IconFileVideo size={16} />, onSelect: () => onOpen(pick) },
-    { key: 'watched', label: strings.mine.markWatched, icon: <IconCheck size={16} />, onSelect: () => void markPlays([pick.video.path], true).catch((e) => notify(strings.playlists.failed(String(e)), 'error')) },
-    {
-      key: 'hide',
-      label: strings.mine.hide,
-      icon: <IconClose size={16} />,
-      onSelect: () => void setSaved('hide', hideKey(pick), true).then(() => notify(strings.mine.hidden(nameOf(pick)), 'info'), (e) => notify(strings.playlists.failed(String(e)), 'error')),
-    },
-  ];
+  const hide = () => void setSaved('hide', hideKey(pick), true).then(() => notify(strings.mine.hidden(nameOf(pick)), 'info'), (e) => notify(strings.playlists.failed(String(e)), 'error'));
   return (
-    <div className="mp-continue" {...rest}>
-      <VideoTile
-        shape="wide"
-        video={{ ...pick.video, poster: pick.video.poster ?? pick.series?.poster }}
-        history={history}
-        id={`continue:${pick.id}`}
-        title={nameOf(pick)}
-        subtitle={[pick.series ? strings.videos.episodeShort(pick.video.season, pick.video.episode) : '', leftLabel(pick.video, history)].filter(Boolean).join(' · ') || undefined}
-        onClick={() => playback.playVideo(pick.video, { source: pick.series && { series: pick.series } })}
-      />
-      <span className="mp-continue-menu">
-        <Menu align="end" ariaLabel={strings.videos.episodeMenu(nameOf(pick))} items={items} triggerSize="sm" triggerSurface="overlay" />
-      </span>
-    </div>
+    <VideoTile
+      shape="wide"
+      video={{ ...pick.video, poster: pick.video.poster ?? pick.series?.poster }}
+      history={history}
+      id={`continue:${pick.id}`}
+      title={nameOf(pick)}
+      subtitle={[pick.series ? strings.videos.episodeShort(pick.video.season, pick.video.episode) : '', leftLabel(pick.video, history)].filter(Boolean).join(' · ') || undefined}
+      quick={{ series: pick.series, onOpen: () => onOpen(pick), onHide: hide }}
+      onClick={() => playback.playVideo(pick.video, { source: pick.series && { series: pick.series } })}
+    />
   );
 }
 
@@ -314,7 +304,6 @@ export function LibraryPage({ library }: { library: Library }) {
   const playlists = usePlaylists();
   const dialogs = useWatchlistDialogs();
   const notify = useNotify();
-  const playback = usePlayback();
   const [album, setAlbum] = useState<string | null>(null);
   const [list, setList] = useState<number | null>(null);
   const [playlist, setPlaylist] = useState<string | null>(null);
@@ -370,9 +359,9 @@ export function LibraryPage({ library }: { library: Library }) {
   );
   const titleTile = (t: WatchTitle) =>
     t.film ? (
-      <VideoTile key={`f${t.film.id}`} video={t.film} history={history} id={`saved:${t.film.id}`} onClick={() => openTitle(t)} />
+      <VideoTile key={`f${t.film.id}`} video={t.film} history={history} id={`saved:${t.film.id}`} quick onClick={() => openTitle(t)} />
     ) : (
-      <SeriesTile key={`s${t.series.id}`} series={t.series} history={history} id={`saved:${t.series.id}`} onClick={() => openTitle(t)} />
+      <SeriesTile key={`s${t.series.id}`} series={t.series} history={history} id={`saved:${t.series.id}`} quick onClick={() => openTitle(t)} />
     );
   const listTile = (w: Watchlist) => <WatchlistTile key={w.id} list={w} shelves={shelves} onOpen={() => setList(w.id)} />;
   const newList = (
@@ -459,11 +448,11 @@ export function LibraryPage({ library }: { library: Library }) {
       </div>,
       historyView === 'continuing' ? (
         continuing.length > 0 ? (
-          <div className="mp-continue-grid">
+          <TitleGrid shape="wide" aria-label={strings.mine.history.continuing}>
             {continuing.map((p) => (
               <ContinueTile key={p.id} pick={p} history={history} onOpen={openPick} />
             ))}
-          </div>
+          </TitleGrid>
         ) : (
           <EmptyState>{strings.mine.noContinuing}</EmptyState>
         )
@@ -492,16 +481,7 @@ export function LibraryPage({ library }: { library: Library }) {
         {continuing.length > 0 ? (
           <MediaRow title={strings.mine.history.continuing} onSeeAll={see('history', () => setHistoryView('continuing'))}>
             {continuing.slice(0, 12).map((p) => (
-              <VideoTile
-                key={p.id}
-                shape="wide"
-                video={{ ...p.video, poster: p.video.poster ?? p.series?.poster }}
-                history={history}
-                id={`continue:${p.id}`}
-                title={nameOf(p)}
-                subtitle={[p.series ? strings.videos.episodeShort(p.video.season, p.video.episode) : '', leftLabel(p.video, history)].filter(Boolean).join(' · ') || undefined}
-                onClick={() => playback.playVideo(p.video, { source: p.series && { series: p.series } })}
-              />
+              <ContinueTile key={p.id} pick={p} history={history} onOpen={openPick} />
             ))}
           </MediaRow>
         ) : undefined}

@@ -264,6 +264,28 @@ describe('Streaming', () => {
     expect(screen.getByRole('button', { name: strings.videos.episodeMenu('Dark') })).toBeTruthy();
   });
 
+  it('lets a title of Continue watching be opened, moved on by an episode, or put away, from its tile', async () => {
+    recordPlay(e1.path, 600, 3000, false, true);
+    const user = open();
+    const continuing = () => row(home.continuing);
+    await user.hover(within(continuing()).getByRole('button', { name: /^Dark/ }));
+    await user.click(within(continuing()).getByRole('button', { name: strings.videos.episodeMenu('Dark') }));
+    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual([
+      strings.videos.resumeShort, strings.mine.openTitle, strings.mine.markWatched, strings.mine.save, strings.watchlists.addTo, strings.mine.hide,
+    ]);
+    // Watched is the episode's: the series goes on with the next one
+    await user.click(screen.getByRole('menuitem', { name: strings.mine.markWatched }));
+    expect(await within(continuing()).findByText(/S1 E2/)).toBeTruthy();
+
+    // Its page, and Back to Home
+    await user.hover(within(continuing()).getByRole('button', { name: /^Dark/ }));
+    await user.click(within(continuing()).getByRole('button', { name: strings.videos.episodeMenu('Dark') }));
+    await user.click(screen.getByRole('menuitem', { name: strings.mine.openTitle }));
+    expect(screen.getByRole('heading', { name: 'Dark' })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: strings.videos.backHome }));
+    expect(row(home.continuing)).toBeTruthy();
+  });
+
   it('searches every shelf from Home, and one shelf from its own section', async () => {
     const user = open();
     await user.type(screen.getByRole('combobox', { name: strings.streaming.search }), 'co');
