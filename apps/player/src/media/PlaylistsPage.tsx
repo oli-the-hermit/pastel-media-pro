@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   AlbumPage, Button, Combobox, EmptyState, IconButton, IconEdit, IconMusic, IconPlus, IconQueue, IconTrash, TextButton, TitleGrid, TitleTile,
   type Album, type ComboboxOption,
@@ -186,12 +186,24 @@ function OpenPlaylist({ playlist, library, songs, onBack }: { playlist: Playlist
  * first line with New playlist, a bare icon, at its end; the sort, a quiet menu, at the end of the second. A
  * playlist opens on its own page.
  */
-export function PlaylistsPage({ library }: { library: Library }) {
+export function PlaylistsPage({ library, head, first, start = null, onStarted }: {
+  library: Library;
+  /** Over its controls: the Library's sections. */
+  head?: ReactNode;
+  /** Before the playlists: the liked songs. */
+  first?: ReactNode;
+  /** The playlist to open with. */
+  start?: string | null;
+  onStarted?: () => void;
+}) {
   const lists = usePlaylists();
   const dialogs = usePlaylistDialogs();
   const [query, setQuery] = useState('');
   const [sort, setSort] = useRemembered<PlaylistSort>('pastelmedia_playlists_sort', 'changed', (v) => SORTS.includes(v as PlaylistSort));
-  const { openId, open, close } = useDrillIn();
+  const { openId, open, close } = useDrillIn(start);
+  useEffect(() => {
+    if (start !== null) onStarted?.();
+  }, [start, onStarted]);
   const songs = useMemo<Songs>(() => {
     const albumOf = new Map<string, string>();
     for (const a of library.albums) for (const id of a.trackIds) albumOf.set(id, a.id);
@@ -211,19 +223,28 @@ export function PlaylistsPage({ library }: { library: Library }) {
   }, [openId, opened, close]);
   if (opened) return <OpenPlaylist key={opened.id} playlist={opened} library={library} songs={songs} onBack={close} />;
 
-  if (lists.length === 0) {
-    return (
+  if (lists.length === 0 && !first) {
+    const empty = (
       <EmptyState className="mp-player-empty">
-        <p>{strings.pages.playlists.empty}</p>
+        <p>{strings.playlists.none}</p>
         <Button variant="primary" icon={<IconPlus />} onClick={() => dialogs.create()}>
           {strings.playlists.new}
         </Button>
       </EmptyState>
     );
+    return head ? (
+      <div className="mp-page">
+        <div className="mp-page-controls">{head}</div>
+        {empty}
+      </div>
+    ) : (
+      empty
+    );
   }
   return (
     <div className="mp-page">
       <div className="mp-page-controls">
+        {head}
         <div className="mp-page-head">
           <Combobox variant="search" className="mp-search" value={query} onChange={setQuery} placeholder={strings.playlists.search} />
           <div className="mp-add mp-add--icons">
@@ -236,10 +257,11 @@ export function PlaylistsPage({ library }: { library: Library }) {
           <SortMenu orders={SORTS} labels={strings.playlists.sorts} value={sort} onChange={setSort} />
         </div>
       </div>
-      {shown.length === 0 ? (
+      {shown.length === 0 && (query.trim() || !first) ? (
         <EmptyState>{strings.music.nothingFound(query.trim())}</EmptyState>
       ) : (
-        <TitleGrid aria-label={strings.pages.playlists.label}>
+        <TitleGrid aria-label={strings.mine.sections.playlists}>
+          {query.trim() ? undefined : first}
           {shown.map((p) => (
             <PlaylistTile key={p.id} playlist={p} songs={songs} onOpen={() => open(String(p.id))} />
           ))}

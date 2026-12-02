@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import {
-  Button, EpisodeCard, IconButton, IconCheck, IconFileVideo, IconInfo, IconMonitor, IconPlay, IconSearch, IconSettings, IconViewList, IconViewTiles,
-  IconWarning, ListRow, MediaRow, Menu, PersonCard, Select, TextButton, TitleGrid, TitleHeader, TitleTile, formatBytes, formatDuration, formatTime, formatTimeLeft,
+  Button, EpisodeCard, IconBookmark, IconButton, IconCheck, IconCopy, IconFileVideo, IconInfo, IconMonitor, IconPlay, IconPlaylistAdd, IconSearch, IconSettings,
+  IconViewList, IconViewTiles, IconWarning, iconButtonClass, ListRow, MediaBadge, MediaRow, Menu, PersonCard, Select, TextButton, TitleGrid, TitleHeader, TitleTile, formatBytes, formatDuration, formatTime, formatTimeLeft,
   type TitleTileShape,
 } from '@pastel-studio/react';
 import { isDesktop } from '@pastel-studio/desktop';
 import { strings } from '../strings';
 import { useDark } from '../theme';
-import { tier } from './import/filters';
-import { progressOf, resumePoint, useHistory, type Play } from './history';
+import { useNotify } from '../shell/notify';
+import { useFocuses } from './focus';
+import { markPlays, progressOf, resumePoint, useHistory, type Play } from './history';
 import { DetailsDialog } from './DetailsDialog';
 import { usePoster, usePosters, wantFrames, type LibSeries, type LibVersion, type LibVideo } from './library';
 import { MarkDialog, SeriesDialog } from './MarkDialog';
@@ -16,7 +17,12 @@ import { MatchDialog, type MatchTarget } from './MatchDialog';
 import { useMissing } from './missing';
 import { lookOk, useOnline, useTitleInfo, type Credit, type TitleInfo } from './online';
 import { usePlayback } from './playback';
+import { languagesOf, quality, versionText } from './quality';
 import { useRemembered } from './remember';
+import { filmSaved, isSaved, saveFilm, seriesKey, setSaved, useSaved } from './saved';
+import { VersionsDialog } from './VersionsDialog';
+import { itemOfFilm, itemOfSeries, type WatchItem } from './watchlists';
+import { useWatchlistItems } from './WatchlistActions';
 import { asVersion, isClip, leftOf, nextEpisode, seriesProgress, seriesState, videoName, videoState } from './streaming';
 
 type History = ReadonlyMap<string, Play>;
@@ -28,10 +34,18 @@ type TileRest = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'title'>;
  * name and its facts, the synopsis, Play), then what it holds. The pictures and words come from the art and `.nfo`
  * beside the files; a title with no backdrop of its own gets a frame of its video.
  */
-function TitlePage({ kind, title, facts, icon, poster, backdrop, overview, rating, match, info, onPerson, onDetails, edit, play, also, note, onBack, backLabel, children }: {
+function TitlePage({ kind, title, facts, badges, languages, keep, onVersions, icon, poster, backdrop, overview, rating, match, info, onPerson, onDetails, edit, play, also, note, onBack, backLabel, children }: {
   kind: string;
   title: string;
   facts: string[];
+  /** After the facts: the picture, HDR, the sound. */
+  badges?: string[];
+  /** What it can be heard and read in. */
+  languages?: { audio: string[]; subtitles: string[] };
+  /** What a person can do with it in their Library. */
+  keep?: { saved: boolean; onSave: () => void; item: WatchItem; watched: boolean; onWatched: () => void };
+  /** Opens the title's files. */
+  onVersions?: () => void;
   icon: ReactNode;
   /** Image hashes from the library's cache. */
   poster?: string | null;
@@ -62,6 +76,8 @@ function TitlePage({ kind, title, facts, icon, poster, backdrop, overview, ratin
   const large = info?.backdrop && info.backdropOf === backdrop ? info.backdrop : backdrop;
   const [image, behindLarge, behindUsual, drawn] = usePosters([poster, large, backdrop, info?.logo]);
   const behind = behindLarge ?? behindUsual;
+  const [focus] = useFocuses([behindLarge ? large : behindUsual ? backdrop : null]);
+  const lists = useWatchlistItems();
   // A logo only where it can be seen: a white one needs the dark theme.
   const dark = useDark();
   const logo = info?.logoTone === (dark ? 'dark' : 'light') ? undefined : drawn;
@@ -72,19 +88,42 @@ function TitlePage({ kind, title, facts, icon, poster, backdrop, overview, ratin
   const finds = !!match && !!online?.tmdbKey;
   // What can be done about the title itself, in the header's top right corner (ux.md §6).
   const tools =
-    isDesktop() && (onDetails || finds || edit) ? (
+    keep || (isDesktop() && (onDetails || finds || edit)) ? (
       <>
-        {onDetails ? (
+        {keep ? (
+          <>
+            <IconButton surface="overlay" label={keep.watched ? strings.mine.markUnwatched : strings.mine.markWatched} pressed={keep.watched} onClick={keep.onWatched}>
+              <IconCheck size={18} />
+            </IconButton>
+            <IconButton surface="overlay" label={keep.saved ? strings.mine.unsave : strings.mine.save} pressed={keep.saved} onClick={keep.onSave}>
+              <IconBookmark size={18} />
+            </IconButton>
+            <Menu
+              align="end"
+              ariaLabel={strings.watchlists.addTo}
+              items={lists(keep.item)}
+              trigger={<IconPlaylistAdd size={18} />}
+              triggerClassName={iconButtonClass({ surface: 'overlay' })}
+              surface="overlay"
+            />
+          </>
+        ) : undefined}
+        {isDesktop() && onDetails ? (
           <IconButton surface="overlay" label={strings.videos.details} onClick={onDetails}>
             <IconInfo size={18} />
           </IconButton>
         ) : undefined}
-        {match && finds ? (
+        {isDesktop() && onVersions ? (
+          <IconButton surface="overlay" label={strings.versions.title} onClick={onVersions}>
+            <IconCopy size={18} />
+          </IconButton>
+        ) : undefined}
+        {isDesktop() && match && finds ? (
           <IconButton surface="overlay" label={match.matched ? strings.match.link : strings.match.linkFind} onClick={() => setMatching(true)}>
             <IconSearch size={18} />
           </IconButton>
         ) : undefined}
-        {edit ? (
+        {isDesktop() && edit ? (
           <IconButton surface="overlay" label={edit.label} onClick={edit.onClick}>
             <IconSettings size={18} />
           </IconButton>
@@ -102,14 +141,20 @@ function TitlePage({ kind, title, facts, icon, poster, backdrop, overview, ratin
         overline={kind}
         title={title}
         logo={logo}
-        facts={info?.certification ? [...facts.slice(0, 2), info.certification, ...facts.slice(2)] : facts}
+        facts={facts}
+        badges={[info?.certification ?? '', ...(badges ?? [])].filter(Boolean)}
         summary={overview ?? undefined}
         rating={rating ? { value: score, source: rating.source ?? undefined, label: strings.videos.ratingLabel(rating.source, score), stars: rating.value / 2 } : undefined}
         poster={image}
         backdrop={behind}
+        backdropFocus={focus}
         // With a backdrop and no poster, the picture is the backdrop: no empty poster beside the name.
         icon={behind ? undefined : icon}
-        aside={info && (info.tagline || info.crew.length > 0 || info.studios.length > 0) ? <Credits info={info} onPerson={onPerson} /> : undefined}
+        aside={
+          (info && (info.tagline || info.crew.length > 0 || info.studios.length > 0)) || (languages && languages.audio.length + languages.subtitles.length > 0) ? (
+            <Credits info={info ?? null} languages={languages} onPerson={onPerson} />
+          ) : undefined
+        }
         tools={tools}
         toolsLabel={strings.videos.tools}
         actions={
@@ -139,19 +184,29 @@ function TitlePage({ kind, title, facts, icon, poster, backdrop, overview, ratin
   );
 }
 
-/** Who made it, by name, each to open; its tagline over them. */
-function Credits({ info, onPerson }: { info: TitleInfo; onPerson?: (person: Credit) => void }) {
-  const crew = (jobs: string[]) => info.crew.filter((p, i, all) => !!p.role && jobs.includes(p.role) && all.findIndex((x) => x.id === p.id && !!x.role && jobs.includes(x.role)) === i).slice(0, 3);
+/** Languages as a line of text: the first few, and how many more. */
+function languageLine(names: string[]): string {
+  const FEW = 6;
+  return names.length > FEW + 1 ? `${names.slice(0, FEW).join(', ')} ${strings.videos.andMore(names.length - FEW)}` : names.join(', ');
+}
+
+/** Who made it, by name, each to open, and what it can be heard and read in; its tagline over them. */
+function Credits({ info, languages, onPerson }: { info: TitleInfo | null; languages?: { audio: string[]; subtitles: string[] }; onPerson?: (person: Credit) => void }) {
+  const crew = (jobs: string[]) => (info?.crew ?? []).filter((p, i, all) => !!p.role && jobs.includes(p.role) && all.findIndex((x) => x.id === p.id && !!x.role && jobs.includes(x.role)) === i).slice(0, 3);
   const lines: [string, Credit[]][] = [
     [strings.videos.director, crew(['Director'])],
     [strings.videos.creator, crew(['Creator'])],
     [strings.videos.writer, crew(['Screenplay', 'Writer', 'Novel'])],
     [strings.videos.composer, crew(['Original Music Composer']).slice(0, 1)],
   ];
-  const studio = info.studios.slice(0, 2).join(', ');
+  const texts: [string, string][] = [
+    [strings.videos.studio, (info?.studios ?? []).slice(0, 2).join(', ')],
+    [strings.details.audio, languageLine(languages?.audio ?? [])],
+    [strings.details.subtitles, languageLine(languages?.subtitles ?? [])],
+  ];
   return (
     <div className="mp-credits">
-      {info.tagline ? <p className="mp-tagline">{info.tagline}</p> : undefined}
+      {info?.tagline ? <p className="mp-tagline">{info.tagline}</p> : undefined}
       <dl>
         {lines
           .filter(([, people]) => people.length > 0)
@@ -161,7 +216,7 @@ function Credits({ info, onPerson }: { info: TitleInfo; onPerson?: (person: Cred
               {people.map((p) => (
                 <dd key={p.id} className={onPerson ? 'is-link' : undefined}>
                   {onPerson ? (
-                    <TextButton size="xs" surface={0} onClick={() => onPerson(p)}>
+                    <TextButton surface={0} onClick={() => onPerson(p)}>
                       {p.name}
                     </TextButton>
                   ) : (
@@ -171,12 +226,14 @@ function Credits({ info, onPerson }: { info: TitleInfo; onPerson?: (person: Cred
               ))}
             </div>
           ))}
-        {studio ? (
-          <div>
-            <dt>{strings.videos.studio}</dt>
-            <dd>{studio}</dd>
-          </div>
-        ) : undefined}
+        {texts
+          .filter(([, text]) => text)
+          .map(([name, text]) => (
+            <div key={name}>
+              <dt>{name}</dt>
+              <dd>{text}</dd>
+            </div>
+          ))}
       </dl>
     </div>
   );
@@ -232,17 +289,36 @@ function MoreRow({ title, films, history, onOpen }: { title: string; films: LibV
 /** A video's length as its facts say it: seconds under a minute, otherwise hours and minutes. */
 export const lengthOf = (v: LibVideo) => (v.duration ? (v.duration < 60 ? formatTime(v.duration) : formatDuration(v.duration)) : '');
 
-/** A film's facts: year, length, genres, picture. Its file's name only while nothing else says what it is (Details has it). */
+/** A film's facts: year, length, genres. Its file's name only while nothing else says what it is (Details has it). */
 function movieFacts(v: LibVideo): string[] {
-  const lines = tier(v);
   const known = v.matched || v.overview || v.year;
-  return [v.year ? String(v.year) : '', lengthOf(v), (v.genres ?? []).join(', '), lines ? strings.review.lines(lines) : '', v.hdr ?? '', v.channels ?? '', known ? '' : v.fileName].filter(Boolean);
+  return [v.year ? String(v.year) : '', lengthOf(v), (v.genres ?? []).join(', '), known ? '' : v.fileName].filter(Boolean);
 }
 
-/** A version of a film, to choose by: its picture, its cut, its size. */
-function versionLabel(v: LibVersion): string {
-  const lines = tier(v);
-  return [lines ? strings.review.lines(lines) : '', v.hdr ?? '', v.edition ?? '', v.size > 0 ? formatBytes(v.size) : '', v.missing ? strings.missing.short : ''].filter(Boolean).join(' · ') || v.fileName;
+/** A film's picture and sound, as badges. */
+const movieBadges = (v: LibVideo): string[] => [quality(v)?.short ?? '', v.hdr ?? '', v.channels ?? ''].filter(Boolean);
+
+/** A version of a film, to choose by: its badge, what the person calls it (or its lines and cut), its size. */
+function versionOption(v: LibVersion) {
+  const badge = quality(v);
+  const text = v.label || versionText(v);
+  return {
+    value: v.path,
+    label: (
+      <span className="mp-version">
+        {badge ? <MediaBadge title={badge.name}>{badge.short}</MediaBadge> : undefined}
+        <span>{text}</span>
+      </span>
+    ),
+    searchText: text,
+    meta: [v.size > 0 ? formatBytes(v.size) : '', v.missing ? strings.missing.short : ''].filter(Boolean).join(' · ') || undefined,
+  };
+}
+
+/** Watched and saved, as a title's page offers them, with a word when it could not be kept. */
+function useTrying(): (work: Promise<void>) => void {
+  const notify = useNotify();
+  return (work) => void work.catch((e) => notify(strings.playlists.failed(String(e)), 'error'));
 }
 
 /** What is left of a video that was started, as a tile or a row says it; empty when it was not. */
@@ -349,6 +425,9 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, backLab
   const [asked, setAsked] = useState<string | null>(null);
   const [details, setDetails] = useState(false);
   const [marking, setMarking] = useState(false);
+  const [filing, setFiling] = useState(false);
+  const saved = useSaved();
+  const trying = useTrying();
   const versions = title.versions ?? [];
   const version = versions.find((v) => v.path === asked);
   const video = version ? asVersion(title, version) : title;
@@ -365,12 +444,22 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, backLab
       kind={isClip(video) ? strings.videos.clip : strings.videos.film}
       title={videoName(video)}
       facts={movieFacts(video)}
+      badges={movieBadges(video)}
+      languages={{ audio: languagesOf(video.audio), subtitles: languagesOf(video.subtitles) }}
+      keep={{
+        saved: filmSaved(saved, title),
+        onSave: () => trying(saveFilm(saved, title)),
+        item: itemOfFilm(title),
+        watched: history.get(video.path)?.finished ?? false,
+        onWatched: () => trying(markPlays([video.path], !(history.get(video.path)?.finished ?? false))),
+      }}
+      onVersions={isClip(video) ? undefined : () => setFiling(true)}
       icon={<IconFileVideo size={48} />}
       poster={video.poster}
       backdrop={video.backdrop}
       overview={video.overview}
       rating={video.rating ? { value: video.rating, source: video.ratingSource } : null}
-      match={video.missing ? undefined : { kind: 'movie', key: video.path, name: videoName(video), year: video.year, matched: !!video.matched }}
+      match={video.missing ? undefined : { kind: 'movie', key: video.path, keys: versions.length > 1 ? versions.map((v) => v.path) : undefined, name: videoName(video), year: video.year, matched: !!video.matched }}
       play={
         video.missing
           ? { label: strings.missing.find, icon: <IconSearch />, onClick: () => missing.find({ path: video.path, name: videoName(video) }) }
@@ -388,7 +477,7 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, backLab
               <Select
                 value={video.path}
                 onChange={setAsked}
-                options={versions.map((v) => ({ value: v.path, label: versionLabel(v) }))}
+                options={versions.map(versionOption)}
                 ariaLabel={strings.videos.versions(versions.length)}
               />
             </div>
@@ -405,6 +494,7 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, backLab
     >
       <DetailsDialog video={details ? video : null} onClose={() => setDetails(false)} />
       <MarkDialog video={marking ? video : null} onClose={() => setMarking(false)} onDone={onMarked} />
+      <VersionsDialog film={filing ? title : null} onClose={() => setFiling(false)} />
       {info && onOpen ? (
         <>
           <Cast info={info} onOpen={onPerson} />
@@ -464,6 +554,9 @@ export function SeriesTitle({ series, backLabel, onBack, onPerson }: { series: L
   /** An episode whose file's details are shown, or that is being marked as something else. */
   const [asking, setAsking] = useState<{ about: 'details' | 'mark'; episode: LibVideo } | null>(null);
   const info = useTitleInfo('show', series.key, series);
+  const saved = useSaved();
+  const trying = useTrying();
+  const seen = seriesState(series, history) === 'watched';
   const seasons = useMemo(() => seasonsOf(series), [series]);
   const started = seriesState(series, history) !== 'unwatched';
   const next = started ? nextEpisode(series, history) : null;
@@ -503,6 +596,14 @@ export function SeriesTitle({ series, backLabel, onBack, onPerson }: { series: L
         strings.videos.episodes(series.episodes.length),
         (series.genres ?? []).join(', '),
       ].filter(Boolean)}
+      languages={{ audio: languagesOf(...series.episodes.map((e) => e.audio)), subtitles: languagesOf(...series.episodes.map((e) => e.subtitles)) }}
+      keep={{
+        saved: isSaved(saved, 'series', seriesKey(series)),
+        onSave: () => trying(setSaved('series', seriesKey(series), !isSaved(saved, 'series', seriesKey(series)))),
+        item: itemOfSeries(series),
+        watched: seen,
+        onWatched: () => trying(markPlays(series.episodes.map((e) => e.path), !seen)),
+      }}
       icon={<IconMonitor size={48} />}
       poster={series.poster}
       backdrop={series.backdrop}
@@ -571,6 +672,7 @@ export function SeriesTitle({ series, backLabel, onBack, onPerson }: { series: L
                     align="end"
                     ariaLabel={strings.videos.episodeMenu(strings.videos.episodeRow(e.episode, e.episodeTitle))}
                     items={[
+                      { key: 'watched', label: watched ? strings.mine.markUnwatched : strings.mine.markWatched, icon: <IconCheck size={16} />, onSelect: () => trying(markPlays([e.path], !watched)) },
                       { key: 'details', label: strings.videos.details, icon: <IconInfo size={16} />, onSelect: () => setAsking({ about: 'details', episode: e }) },
                       { key: 'mark', label: strings.mark.title, icon: <IconSettings size={16} />, onSelect: () => setAsking({ about: 'mark', episode: e }) },
                     ]}

@@ -70,7 +70,7 @@ describe('The playlists', () => {
 describe('The Playlists page', () => {
   it('starts empty, and makes a playlist from its dialog', async () => {
     const user = open();
-    expect(screen.getByText(strings.pages.playlists.empty)).toBeTruthy();
+    expect(screen.getByText(strings.playlists.none)).toBeTruthy();
     await user.click(screen.getByRole('button', { name: strings.playlists.new }));
     const dialog = screen.getByRole('dialog', { name: strings.playlists.newTitle });
     expect(within(dialog).getByRole('button', { name: strings.playlists.create })).toHaveProperty('disabled', true);
@@ -117,7 +117,7 @@ describe('The Playlists page', () => {
     await user.click(more());
     await user.click(screen.getByRole('menuitem', { name: strings.playlists.delete }));
     await user.click(within(screen.getByRole('dialog', { name: strings.playlists.deleteTitle })).getByRole('button', { name: 'Delete' }));
-    expect(await screen.findByText(strings.pages.playlists.empty)).toBeTruthy();
+    expect(await screen.findByText(strings.playlists.none)).toBeTruthy();
     expect(stored()).toEqual([]);
   });
 });

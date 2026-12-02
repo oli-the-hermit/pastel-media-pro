@@ -140,6 +140,34 @@ export function recordPlay(path: string, position: number, duration: number, end
   );
 }
 
+/** Takes files out of the history: they were never played. */
+export async function forgetPlays(paths: string[]): Promise<void> {
+  if (isDesktop()) await invoke<void>('history_forget', { paths });
+  for (const path of paths) plays.delete(path);
+  emit();
+  if (!isDesktop()) writeWeb();
+}
+
+export async function clearHistory(): Promise<void> {
+  if (isDesktop()) await invoke<void>('history_clear');
+  plays = new Map();
+  emit();
+  if (!isDesktop()) writeWeb();
+}
+
+/** Says files were watched to their end, or were not. One that was never played has no day, and is not in the history. */
+export async function markPlays(paths: string[], watched: boolean): Promise<void> {
+  if (isDesktop()) await invoke<void>('history_mark', { paths, watched });
+  for (const path of paths) {
+    const before = plays.get(path);
+    if (watched) plays.set(path, { path, position: before?.position ?? 0, duration: before?.duration ?? 0, finished: true, count: before?.count ?? 0, lastPlayedAt: before?.lastPlayedAt ?? 0 });
+    else if (before && before.count > 0) plays.set(path, { ...before, finished: false, position: 0 });
+    else plays.delete(path);
+  }
+  emit();
+  if (!isDesktop()) writeWeb();
+}
+
 /** For tests: forget everything. */
 export function resetHistory(): void {
   plays = new Map();

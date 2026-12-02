@@ -27,10 +27,17 @@ interface Other {
 
 const sameName = (a: string, b: string) => a.trim().toLocaleLowerCase() === b.trim().toLocaleLowerCase();
 
-function MarkForm({ video, series, onClose, onDone }: { video: LibVideo; series?: LibSeries; onClose: () => void; onDone?: (seriesKey: string | null) => void }) {
+function MarkForm({ video, series, chosen: picked, onClose, onDone }: {
+  video: LibVideo;
+  series?: LibSeries;
+  /** Other files the same is said of: they are ticked, in place of those of the folder. */
+  chosen?: { path: string; fileName: string }[];
+  onClose: () => void;
+  onDone?: (seriesKey: string | null) => void;
+}) {
   const notify = useNotify();
   const library = useLibrary(true);
-  const [kind, setKind] = useState<MarkKind>(series ? 'episode' : isClip(video) ? 'clip' : 'movie');
+  const [kind, setKind] = useState<MarkKind>(series || picked ? 'episode' : isClip(video) ? 'clip' : 'movie');
   const [title, setTitle] = useState(video.marked && !series ? video.title : '');
   const [year, setYear] = useState(video.marked && !series ? textOf(video.year) : '');
   const [into, setInto] = useState<Into | null>(series?.key ? { key: series.key, name: series.title } : null);
@@ -38,7 +45,7 @@ function MarkForm({ video, series, onClose, onDone }: { video: LibVideo; series?
   const guess = useMemo(() => guessNumbers(video.fileName), [video.fileName]);
   const [season, setSeason] = useState(textOf(video.season ?? guess.season ?? 1));
   const [episode, setEpisode] = useState(textOf(video.episode ?? guess.episode));
-  const [withOthers, setWithOthers] = useState(false);
+  const [withOthers, setWithOthers] = useState(!!picked && picked.length > 0);
   const [others, setOthers] = useState<Other[]>([]);
   const [busy, setBusy] = useState(false);
 
@@ -46,13 +53,13 @@ function MarkForm({ video, series, onClose, onDone }: { video: LibVideo; series?
   useEffect(() => {
     if (!library) return;
     const here = folderOf(video.path);
-    const files = library.movies.flatMap((m): { path: string; fileName: string }[] => (m.versions?.length ? m.versions : [m])).filter((m) => m.path !== video.path && folderOf(m.path) === here);
+    const files = picked ?? library.movies.flatMap((m): { path: string; fileName: string }[] => (m.versions?.length ? m.versions : [m])).filter((m) => m.path !== video.path && folderOf(m.path) === here);
     setOthers(
       files
         .map((m) => ({ path: m.path, fileName: m.fileName, checked: true, episode: textOf(guessNumbers(m.fileName).episode) }))
         .sort((a, b) => a.fileName.localeCompare(b.fileName, undefined, { numeric: true })),
     );
-  }, [library, video.path]);
+  }, [library, video.path, picked]);
 
   const all = library?.series ?? [];
   const options = [
@@ -205,10 +212,17 @@ function MarkForm({ video, series, onClose, onDone }: { video: LibVideo; series?
  * or a new one, made here with its name (and a year and a few words, if the person likes); the other files of its
  * folder can join with it.
  */
-export function MarkDialog({ video, series, onClose, onDone }: { video: LibVideo | null; series?: LibSeries; onClose: () => void; onDone?: (seriesKey: string | null) => void }) {
+export function MarkDialog({ video, series, others, onClose, onDone }: {
+  video: LibVideo | null;
+  series?: LibSeries;
+  /** Other files that were picked with it. */
+  others?: { path: string; fileName: string }[];
+  onClose: () => void;
+  onDone?: (seriesKey: string | null) => void;
+}) {
   return (
     <Modal isOpen={video !== null} title={strings.mark.title} onClose={onClose} wide>
-      {video ? <MarkForm key={video.path} video={video} series={series} onClose={onClose} onDone={onDone} /> : undefined}
+      {video ? <MarkForm key={video.path} video={video} series={series} chosen={others} onClose={onClose} onDone={onDone} /> : undefined}
     </Modal>
   );
 }

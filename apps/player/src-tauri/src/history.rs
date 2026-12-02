@@ -73,6 +73,57 @@ pub fn get(conn: &Connection, path: &str) -> rusqlite::Result<Option<Play>> {
     conn.query_row(&format!("SELECT {COLUMNS} WHERE f.path = ?1"), [path], play_of).optional()
 }
 
+/// Takes files out of the history: they were never played.
+pub fn forget(conn: &Connection, paths: &[String]) -> rusqlite::Result<()> {
+    for path in paths {
+        conn.execute("DELETE FROM plays WHERE file_id = (SELECT id FROM files WHERE path = ?1)", [path])?;
+    }
+    Ok(())
+}
+
+/// Says files were watched to their end, or were not. One that was never played has no day it was (0): it is marked,
+/// and not in the history.
+pub fn mark(conn: &Connection, paths: &[String], watched: bool) -> rusqlite::Result<()> {
+    for path in paths {
+        if watched {
+            conn.execute(
+                "INSERT INTO plays(file_id, position_ms, duration_ms, finished, play_count, last_played_at) SELECT id, 0, 0, 1, 0, 0 FROM files WHERE path = ?1
+                 ON CONFLICT(file_id) DO UPDATE SET finished = 1",
+                [path],
+            )?;
+        } else {
+            conn.execute("UPDATE plays SET finished = 0, position_ms = 0 WHERE file_id = (SELECT id FROM files WHERE path = ?1)", [path])?;
+            conn.execute("DELETE FROM plays WHERE play_count = 0 AND file_id = (SELECT id FROM files WHERE path = ?1)", [path])?;
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn history_forget(app: AppHandle, paths: Vec<String>) -> Result<(), String> {
+    crate::library::ensure_ready(&app)?;
+    let db = app.state::<Db>();
+    let conn = db.conn()?;
+    forget(&conn, &paths).map_err(|e| e.to_string())
+}
+
+/// All of it.
+#[tauri::command]
+pub async fn history_clear(app: AppHandle) -> Result<(), String> {
+    crate::library::ensure_ready(&app)?;
+    let db = app.state::<Db>();
+    let conn = db.conn()?;
+    conn.execute("DELETE FROM plays", []).map(|_| ()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn history_mark(app: AppHandle, paths: Vec<String>, watched: bool) -> Result<(), String> {
+    crate::library::ensure_ready(&app)?;
+    let db = app.state::<Db>();
+    let conn = db.conn()?;
+    mark(&conn, &paths, watched).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub async fn history_record(app: AppHandle, path: String, position: f64, duration: f64, ended: bool, started: bool) -> Result<bool, String> {
     crate::library::ensure_ready(&app)?;
@@ -144,5 +195,26 @@ mod tests {
         // The song had no length: playing it filled it in
         let ms: i64 = conn.query_row("SELECT duration_ms FROM tracks WHERE file_id = 2", [], |r| r.get(0)).unwrap();
         assert_eq!(ms, 200_000);
+    }
+
+    #[test]
+    fn files_are_marked_watched_or_not_and_forgotten() {
+        let conn = library();
+        let film = "D:\\Media\\Heat (1995).mkv".to_string();
+        let song = "D:\\Media\\01 - Song.mp3".to_string();
+        mark(&conn, &[film.clone(), "D:\\elsewhere.mkv".into()], true).unwrap();
+        let play = get(&conn, &film).unwrap().unwrap();
+        assert_eq!((play.finished, play.count, play.last_played_at), (true, 0, 0));
+        mark(&conn, &[film.clone()], false).unwrap();
+        assert_eq!(get(&conn, &film).unwrap(), None, "it was only marked");
+        // Played part-way: it keeps its day, and starts over once it is not watched
+        record(&conn, &film, 600.0, 6000.0, false, true, 50).unwrap();
+        mark(&conn, &[film.clone()], true).unwrap();
+        assert_eq!(get(&conn, &film).unwrap().map(|p| (p.finished, p.last_played_at)), Some((true, 50)));
+        mark(&conn, &[film.clone()], false).unwrap();
+        assert_eq!(get(&conn, &film).unwrap().map(|p| (p.finished, p.position, p.count)), Some((false, 0.0, 1)));
+        record(&conn, &song, 1.0, 2.0, false, true, 60).unwrap();
+        forget(&conn, &[film]).unwrap();
+        assert_eq!(list(&conn).unwrap().into_iter().map(|p| p.path).collect::<Vec<_>>(), [song]);
     }
 }

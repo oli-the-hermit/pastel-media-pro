@@ -79,6 +79,9 @@ export interface LibVideo {
   /** "HDR10" or "HLG", and the most channels of its audio ("5.1"): read in the background. */
   hdr?: string | null;
   channels?: string | null;
+  /** The languages of its audio and of its subtitles, as the file says them: "eng,jpn". */
+  audio?: string | null;
+  subtitles?: string | null;
   /** "film" or "clip", when the person said which; otherwise its length says it. */
   shelf?: 'film' | 'clip' | null;
   /** The person said what this file is. */
@@ -97,7 +100,12 @@ export interface LibVersion {
   height: number | null;
   size: number;
   hdr?: string | null;
+  channels?: string | null;
+  audio?: string | null;
+  subtitles?: string | null;
   missing: boolean;
+  /** What the person calls it. */
+  label?: string | null;
   /** What its name says it is ("Director's cut"), when it does. */
   edition: string | null;
 }

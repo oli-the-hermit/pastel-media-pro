@@ -76,7 +76,8 @@ describe('Streaming title pages', () => {
     await user.click(pick);
     await user.click(screen.getByRole('option', { name: /720p · Unrated/ }));
     expect(screen.getByRole('combobox', { name: strings.videos.versions(2) }).textContent).toContain('720p');
-    expect(screen.getByText(/1998 · .* · 720p/)).toBeTruthy();
+    // The header says what the chosen one is
+    expect(Array.from(document.querySelectorAll('.ps-title-header-badges .ps-media-badge'), (b) => b.textContent)).toContain('HD');
   });
 
   it('keeps a keyboard user’s place: Back takes focus on open, the tile gets it back after', async () => {

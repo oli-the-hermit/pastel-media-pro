@@ -105,6 +105,9 @@ pub struct LibVideo {
     /// "HDR10" or "HLG", and the most channels of its audio ("5.1"): read in the background (`tech.rs`).
     pub hdr: Option<String>,
     pub channels: Option<String>,
+    /// The languages of its audio and of its subtitles, as the file says them: "eng,jpn".
+    pub audio: Option<String>,
+    pub subtitles: Option<String>,
     /// "film" or "clip", when the person said which (`corrections.rs`); otherwise its length says it.
     pub shelf: Option<String>,
     /// The person said what this file is.
@@ -128,7 +131,12 @@ pub struct LibVersion {
     pub height: Option<u32>,
     pub size: u64,
     pub hdr: Option<String>,
+    pub channels: Option<String>,
+    pub audio: Option<String>,
+    pub subtitles: Option<String>,
     pub missing: bool,
+    /// What the person calls it.
+    pub label: Option<String>,
     /// What its name says it is ("Director's cut", "Extended"), when it does.
     pub edition: Option<String>,
 }
@@ -797,7 +805,7 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
                     (SELECT rating FROM metadata WHERE file_id = f.id AND source = 'omdb'),
                     (SELECT rating FROM metadata WHERE file_id = f.id AND source = 'tmdb'),
                     (SELECT external_id FROM metadata WHERE file_id = f.id AND source = 'tmdb'),
-                    o.external_id, f.size, k.hdr, k.channels
+                    o.external_id, f.size, k.hdr, k.channels, k.audio, k.subtitles
              FROM videos v JOIN files f ON f.id = v.file_id
              LEFT JOIN places p ON p.id = f.place_id
              LEFT JOIN overrides o ON o.file_id = f.id
@@ -871,6 +879,8 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
                     size: r.get::<_, i64>(30)?.max(0) as u64,
                     hdr: r.get(31)?,
                     channels: r.get(32)?,
+                    audio: r.get(33)?,
+                    subtitles: r.get(34)?,
                     shelf: match over_kind.as_deref() {
                         Some("movie") => Some("film".into()),
                         Some("clip") => Some("clip".into()),
@@ -892,7 +902,7 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
     let (mut lib, sources) = assemble(roots, audio, videos);
     describe_series(conn, &mut lib.series)?;
     let same = same_film(conn)?;
-    lib.movies = group_versions(std::mem::take(&mut lib.movies), &same);
+    lib.movies = group_versions(std::mem::take(&mut lib.movies), &same, &version_labels(conn)?);
     crate::categories::describe(conn, &mut lib)?;
     // An album with no year in its tags takes the one found online with its cover.
     if lib.albums.iter().any(|a| a.year.is_none()) {
@@ -930,7 +940,15 @@ fn same_film(conn: &Connection) -> rusqlite::Result<HashMap<String, String>> {
             out.insert(format!("v{id}"), film);
         }
     }
+    // Where the person put a file is where it is.
+    let put: Vec<(i64, String)> = conn.prepare("SELECT file_id, title FROM file_titles WHERE title IS NOT NULL")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+    out.extend(put.into_iter().map(|(id, title)| (format!("v{id}"), title)));
     Ok(out)
+}
+
+/// What the person calls a film's versions (`versions.rs`).
+fn version_labels(conn: &Connection) -> rusqlite::Result<HashMap<String, String>> {
+    conn.prepare("SELECT file_id, label FROM file_titles WHERE label IS NOT NULL")?.query_map([], |r| Ok((format!("v{}", r.get::<_, i64>(0)?), r.get(1)?)))?.collect()
 }
 
 /// What a file's name says its cut is.
@@ -957,7 +975,7 @@ fn edition_of(file_name: &str) -> Option<String> {
 
 /// Several files of one film become one title with its versions, the best picture first (a file that can't be found
 /// last). What one of them lacks (a poster, words) comes from another.
-fn group_versions(movies: Vec<LibVideo>, same: &HashMap<String, String>) -> Vec<LibVideo> {
+fn group_versions(movies: Vec<LibVideo>, same: &HashMap<String, String>, labels: &HashMap<String, String>) -> Vec<LibVideo> {
     let mut groups: HashMap<String, Vec<LibVideo>> = HashMap::new();
     let mut order: Vec<(Option<String>, Option<LibVideo>)> = vec![];
     for m in movies {
@@ -987,7 +1005,11 @@ fn group_versions(movies: Vec<LibVideo>, same: &HashMap<String, String>) -> Vec<
                 height: v.height,
                 size: v.size,
                 hdr: v.hdr.clone(),
+                channels: v.channels.clone(),
+                audio: v.audio.clone(),
+                subtitles: v.subtitles.clone(),
                 missing: v.missing,
+                label: labels.get(&v.id).cloned(),
                 edition: edition_of(&v.file_name),
             })
             .collect();
