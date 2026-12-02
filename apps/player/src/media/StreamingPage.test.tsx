@@ -1,10 +1,11 @@
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { strings } from '../strings';
 import { recordPlay, resetHistory } from './history';
 import { EMPTY_LIBRARY, type LibVideo, type Library } from './library';
 import { PlaybackProvider } from './playback';
+import { resetSaved, setSaved } from './saved';
 import { StreamingPage } from './StreamingPage';
 
 let n = 0;
@@ -37,19 +38,20 @@ const titles = (list: HTMLElement) => within(list).getAllByRole('button').filter
 const section = (user: ReturnType<typeof userEvent.setup>, name: 'movies' | 'series' | 'clips') =>
   user.click(screen.getByRole('radio', { name: strings.streaming.views[name].label }));
 
-function open() {
+function open(library: Library = LIBRARY) {
   const user = userEvent.setup();
-  render(
+  const page = render(
     <PlaybackProvider>
-      <StreamingPage library={LIBRARY} />
+      <StreamingPage library={library} />
     </PlaybackProvider>,
   );
-  return user;
+  return Object.assign(user, { close: page.unmount });
 }
 
 beforeEach(() => {
   window.localStorage.clear();
   resetHistory();
+  resetSaved();
 });
 
 describe('Streaming', () => {
@@ -137,6 +139,84 @@ describe('Streaming', () => {
     // One series: nothing to narrow it by
     await section(user, 'series');
     expect(screen.queryByRole('button', { name: strings.browse.filters.score })).toBeNull();
+  });
+
+  it('keeps only what was saved with a chip, shown once the shelf has something saved', async () => {
+    const user = open();
+    await section(user, 'movies');
+    const films = () => titles(screen.getByRole('list', { name: strings.streaming.views.movies.label }));
+    expect(screen.queryByRole('button', { name: new RegExp(`^${strings.browse.saved}`) })).toBeNull();
+
+    await act(() => setSaved('film', heat.id, true));
+    const chip = screen.getByRole('button', { name: `${strings.browse.saved} 1` });
+    expect(chip.getAttribute('aria-pressed')).toBe('false');
+    await user.click(chip);
+    expect(films()).toEqual(['Heat']);
+    // Clear takes it off with the filters
+    await user.click(screen.getByRole('button', { name: strings.browse.clearFilters }));
+    expect(films()).toEqual(['Heat', 'Ronin']);
+    // No series was saved: that shelf has no such chip
+    await section(user, 'series');
+    expect(screen.queryByRole('button', { name: new RegExp(`^${strings.browse.saved}`) })).toBeNull();
+  });
+
+  it('remembers how each shelf was narrowed, as it does its sort', async () => {
+    await setSaved('film', ronin.id, true);
+    await setSaved('film', heat.id, true);
+    const categories = () => within(screen.getByRole('radiogroup', { name: strings.streaming.categoriesLabel }));
+    const user = open();
+    await section(user, 'movies');
+    await user.click(screen.getByRole('radio', { name: 'Crime' }));
+    await user.click(screen.getByRole('button', { name: `${strings.browse.saved} 2` }));
+    await user.click(screen.getByRole('button', { name: strings.browse.filters.picture }));
+    await user.click(screen.getByRole('menuitemcheckbox', { name: new RegExp(`^${strings.browse.pictures['4k']}`) }));
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('radio', { name: strings.streaming.watch.unwatched }));
+    user.close();
+
+    const again = open();
+    await section(again, 'movies');
+    expect(screen.getByRole('radio', { name: 'Crime' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByRole('button', { name: `${strings.browse.saved} 2` }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('button', { name: `${strings.browse.filters.picture}: 4K` })).toBeTruthy();
+    expect(screen.getByRole('radio', { name: strings.streaming.watch.unwatched }).getAttribute('aria-checked')).toBe('true');
+    expect(titles(screen.getByRole('list', { name: strings.streaming.views.movies.label }))).toEqual(['Ronin']);
+    // The other shelves were not narrowed
+    await section(again, 'series');
+    expect(categories().getByRole('radio', { name: strings.streaming.allCategories }).getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('has rows for the best by score, for what was saved and for a category, whose See all opens the shelf that way', async () => {
+    await setSaved('film', ronin.id, true);
+    const user = open();
+    expect(titles(row(home.topFilms))).toEqual(['Heat', 'Ronin']);
+    expect(titles(row(home.saved))).toEqual(['Ronin']);
+    expect(titles(row(home.films('Crime')))).toEqual(['Heat', 'Ronin']);
+    // One series: no row of the best series, nor of a category of them
+    expect(screen.queryByRole('region', { name: home.topSeries })).toBeNull();
+
+    await user.click(within(row(home.films('Crime'))).getByRole('button', { name: 'See all' }));
+    expect(screen.getByRole('radio', { name: strings.streaming.views.movies.label }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByRole('radio', { name: 'Crime' }).getAttribute('aria-checked')).toBe('true');
+
+    await user.click(screen.getByRole('radio', { name: strings.streaming.views.home.label }));
+    await user.click(within(row(home.topFilms)).getByRole('button', { name: 'See all' }));
+    // The whole shelf, the best first
+    expect(within(screen.getByRole('radiogroup', { name: strings.streaming.categoriesLabel })).getByRole('radio', { name: strings.streaming.allCategories }).getAttribute('aria-checked')).toBe('true');
+    expect(titles(screen.getByRole('list', { name: strings.streaming.views.movies.label }))).toEqual(['Heat', 'Ronin']);
+    expect(screen.getByRole('button', { name: strings.lists.sortedBy(strings.streaming.sorts.rating) })).toBeTruthy();
+  });
+
+  it('finds an episode by its own name from Home, and opens it on its page', async () => {
+    const named = (episode: number, episodeTitle: string) => video('Lost', { season: 1, episode, episodeTitle, duration: 2500 });
+    const [pilot, walkabout] = [named(1, 'Pilot'), named(4, 'Walkabout')];
+    const user = open({ ...LIBRARY, series: [...LIBRARY.series, { id: 's1', key: 'lost', title: 'Lost', episodes: [pilot, walkabout] }] });
+    await user.type(screen.getByRole('combobox'), 'walk');
+    const found = row(strings.streaming.kinds.episode);
+    const card = within(found).getByRole('button', { name: /Walkabout/ });
+    expect(card.textContent).toContain('Lost');
+    await user.click(card);
+    expect(screen.getByRole('heading', { name: /Walkabout/ })).toBeTruthy();
   });
 
   it('sorts films by their score and by their length', async () => {

@@ -1,6 +1,7 @@
 /**
  * What a shelf of films or series is narrowed by, beside what was watched and the category: the decade, the score,
- * the picture and the age rating, several values of each at once. No React here: plain functions, tested on their own.
+ * the picture and the age rating, several values of each at once; and how a shelf was last narrowed, kept between
+ * visits. No React here: plain functions, tested on their own.
  */
 import { strings } from '../strings';
 import { lines } from './import/filters';
@@ -113,3 +114,27 @@ export function offered(chosen: Filters, options: Record<FilterKey, FilterOption
 }
 
 export const anyFilter = (chosen: Filters) => FILTER_KEYS.some((key) => chosen[key].length > 0);
+
+/** How a shelf is narrowed: its category, only what was saved or everything, and its filters. */
+export interface ShelfView {
+  category: string;
+  saved: boolean;
+  filters: Filters;
+}
+export const NO_VIEW: ShelfView = { category: 'all', saved: false, filters: NO_FILTERS };
+
+const wordsOf = (value: unknown): string[] => (Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []);
+
+/**
+ * A shelf's view as it was kept on this device, read by this version: whatever is missing, or of another shape (an
+ * older version's, or anyone's), is as if it was never chosen. Values that no longer exist are dropped where they
+ * are used (`offered`), since they depend on the library.
+ */
+export function restoreView(value: unknown): ShelfView {
+  if (!value || typeof value !== 'object') return NO_VIEW;
+  const kept = value as { category?: unknown; saved?: unknown; filters?: unknown };
+  const filters = (kept.filters && typeof kept.filters === 'object' ? kept.filters : {}) as Record<string, unknown>;
+  const out = { ...NO_FILTERS };
+  for (const key of FILTER_KEYS) out[key] = wordsOf(filters[key]);
+  return { category: typeof kept.category === 'string' ? kept.category : 'all', saved: kept.saved === true, filters: out };
+}

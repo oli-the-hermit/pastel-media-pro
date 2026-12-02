@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Combobox, EmptyState, FilterChips, FilterMenu, IconButton, IconFileVideo, IconMonitor, IconUser, IconWarning, MediaRow, SegmentedControl, TextButton, type ComboboxOption } from '@pastel-studio/react';
+import { Combobox, EmptyState, FilterChips, FilterMenu, FilterToggle, IconButton, IconFileVideo, IconMonitor, IconUser, IconWarning, MediaRow, SegmentedControl, TextButton, type ComboboxOption } from '@pastel-studio/react';
 import { strings } from '../strings';
 import { useHistory } from './history';
 import { AddButtons } from './LibraryFolders';
@@ -8,14 +8,14 @@ import { LookDialog } from './LookDialog';
 import { refreshOnline, useOnline, usePeople } from './online';
 import { useRemembered } from './remember';
 import { SortMenu } from './SortMenu';
-import { FILTER_KEYS, NO_FILTERS, anyFilter, filterOptions, narrow, offered, type FilterKey, type Filters } from './browse';
+import { FILTER_KEYS, NO_FILTERS, NO_VIEW, anyFilter, filterOptions, narrow, offered, restoreView, type FilterKey, type ShelfView } from './browse';
 import {
   SERIES_SORTS, STREAMING_SECTIONS, VIDEO_SORTS, WATCH_FILTERS, categoriesIn, inCategory, keep, searchEpisodes, searchStreaming, seriesState, shelve, sortSeries,
   sortVideos, suggestStreaming, videoState, withPeople, type Category, type StreamingSection, type VideoSort, type Watch,
 } from './streaming';
 import { StreamingHome, type OpenTitle } from './StreamingHome';
 import { useTitles } from './useTitles';
-import { seriesKey } from './saved';
+import { filmSaved, isSaved, seriesKey, useSaved } from './saved';
 import { CastCard, EpisodeTile, SeriesGrid, VideoGrid } from './VideoPages';
 
 type Shelf = Exclude<StreamingSection, 'home'>;
@@ -23,6 +23,23 @@ type Shelf = Exclude<StreamingSection, 'home'>;
 const SECTIONS = STREAMING_SECTIONS.map((value) => ({ value, label: strings.streaming.views[value].label }));
 const WATCH_OPTIONS = WATCH_FILTERS.map((value) => ({ value, label: strings.streaming.watch[value] }));
 const DEFAULT_SORTS: Record<Shelf, VideoSort> = { movies: 'az', series: 'az', clips: 'az' };
+const SHELVES: Shelf[] = ['movies', 'series', 'clips'];
+
+/** How the shelves were last narrowed, kept on this device: what was watched (one choice for all three), and each shelf's own view. */
+interface Views {
+  watch: Watch;
+  shelves: Record<Shelf, ShelfView>;
+}
+
+/** What was kept, read by this version (browse.ts `restoreView`). */
+function restoreViews(value: unknown): Views {
+  const kept = (value && typeof value === 'object' ? value : {}) as { watch?: unknown; shelves?: Record<string, unknown> };
+  const shelves = kept.shelves && typeof kept.shelves === 'object' ? kept.shelves : {};
+  return {
+    watch: WATCH_FILTERS.find((w) => w === kept.watch) ?? 'all',
+    shelves: Object.fromEntries(SHELVES.map((shelf) => [shelf, restoreView(shelves[shelf])])) as Record<Shelf, ShelfView>,
+  };
+}
 /** Back, from a title's page: where it was opened. */
 const BACK: Record<StreamingSection, string> = {
   home: strings.videos.backHome,
@@ -58,15 +75,21 @@ function LookButton() {
  * Streaming (D15): films, series and clips. Its sections are Home (a banner and rows of suggestions) and the three
  * shelves. Controls as on every media page (ux.md §6): the sections, a segmented control, above; the search, a
  * field across the page, with Add a folder / Add files as bare icons at its end; and on a shelf, what was watched
- * as chips with the sort, a quiet menu, at the end. Movies and Series have their categories as tabs under the sections. The search looks through all three shelves: on Home it lists
+ * as chips, then Saved and a chip per filter, with the sort, a quiet menu, at the end. How a shelf was narrowed
+ * is kept between visits, like its sort. Movies and Series have their categories as tabs under the sections. The search looks through all three shelves: on Home it lists
  * what it finds of each (and the episodes it finds by their own name), on a shelf it narrows that shelf.
  */
 export function StreamingPage({ library }: { library: Library | null }) {
   const [section, setSection] = useState<StreamingSection>('home');
   const [query, setQuery] = useState('');
-  const [watch, setWatch] = useState<Watch>('all');
-  const [picked, setPicked] = useState<{ movies: Category; series: Category }>({ movies: 'all', series: 'all' });
-  const [filters, setFilters] = useState<Record<Shelf, Filters>>({ movies: NO_FILTERS, series: NO_FILTERS, clips: NO_FILTERS });
+  const [kept, setKept] = useRemembered<unknown>('pastelmedia_streaming_view', null);
+  const views = useMemo(() => restoreViews(kept), [kept]);
+  const { watch } = views;
+  const setWatch = (to: Watch) => setKept({ ...views, watch: to });
+  /** Changes how one shelf is narrowed. */
+  const setView = (shelf: Shelf, change: Partial<ShelfView>) => setKept({ ...views, shelves: { ...views.shelves, [shelf]: { ...views.shelves[shelf], ...change } } });
+  const view = section === 'home' ? NO_VIEW : views.shelves[section];
+  const saved = useSaved();
   const [sorts, setSorts] = useRemembered<Record<Shelf, VideoSort>>('pastelmedia_streaming_sort', DEFAULT_SORTS, (v) => !!v && typeof v === 'object');
   const [hero, setHero] = useState(0);
   const history = useHistory(library != null);
@@ -85,10 +108,10 @@ export function StreamingPage({ library }: { library: Library | null }) {
   const sort = section !== 'home' && orders.includes(sorts[section]) ? sorts[section] : 'az';
   // The categories of the shelf that is open. One whose last title is gone shows everything again.
   const tabs = useMemo(() => (section === 'movies' ? categoriesIn(shelves.films) : section === 'series' ? categoriesIn(shelves.series) : []), [section, shelves]);
-  const asked = section === 'movies' || section === 'series' ? picked[section] : 'all';
+  const asked = (section === 'movies' || section === 'series' ? view.category : 'all') as Category;
   const category = tabs.includes(asked) ? asked : 'all';
-  // What the open shelf lists before its filters: found, of the category, in the watch state asked for.
-  const listed = useMemo(
+  // What the open shelf has before Saved and its filters: found, of the category, in the watch state asked for.
+  const watched = useMemo(
     () => ({
       films: keep(inCategory(found.films, section === 'movies' ? category : 'all'), watch, (v) => videoState(v, history)),
       clips: keep(found.clips, watch, (v) => videoState(v, history)),
@@ -96,8 +119,26 @@ export function StreamingPage({ library }: { library: Library | null }) {
     }),
     [found, section, category, watch, history],
   );
+  // Only what was saved, on the shelf that asks for it; how many that is says whether the chip is worth showing.
+  const savedOf = useMemo(
+    () => ({
+      films: watched.films.filter((v) => filmSaved(saved, v)),
+      clips: watched.clips.filter((v) => filmSaved(saved, v)),
+      series: watched.series.filter((s) => isSaved(saved, 'series', seriesKey(s))),
+    }),
+    [watched, saved],
+  );
+  const savedCount = section === 'movies' ? savedOf.films.length : section === 'series' ? savedOf.series.length : section === 'clips' ? savedOf.clips.length : 0;
+  const listed = useMemo(
+    () => ({
+      films: section === 'movies' && view.saved ? savedOf.films : watched.films,
+      clips: section === 'clips' && view.saved ? savedOf.clips : watched.clips,
+      series: section === 'series' && view.saved ? savedOf.series : watched.series,
+    }),
+    [watched, savedOf, section, view.saved],
+  );
   // The filters of the open shelf: what they offer for what is listed, and what of the chosen is still offered.
-  const asking = section === 'home' ? NO_FILTERS : filters[section];
+  const asking = view.filters;
   const choices = useMemo(
     () => filterOptions(section === 'movies' ? listed.films : section === 'series' ? listed.series : section === 'clips' ? listed.clips : [], asking),
     [listed, section, asking],
@@ -195,9 +236,8 @@ export function StreamingPage({ library }: { library: Library | null }) {
         onOpen={open}
         onSaga={(id) => stack.openSaga(id)}
         onSeeAll={(to, how) => {
-          setWatch('all');
-          setPicked({ movies: 'all', series: 'all', ...(how.category ? { [to]: how.category as Category } : {}) });
-          setFilters({ ...filters, [to]: NO_FILTERS });
+          // The whole of that shelf, in the row's order or on its category.
+          setKept({ watch: 'all', shelves: { ...views.shelves, [to]: { ...NO_VIEW, category: how.category ?? 'all' } } });
           if (how.sort) setSorts({ ...sorts, [to]: how.sort });
           setSection(to);
         }}
@@ -264,7 +304,7 @@ export function StreamingPage({ library }: { library: Library | null }) {
               ...tabs.map((c) => ({ value: c, label: c === 'all' ? strings.streaming.allCategories : strings.streaming.categories[c] })),
             ]}
             value={category}
-            onChange={(c: Category) => setPicked({ ...picked, [section]: c })}
+            onChange={(c: Category) => setView(section, { category: c })}
             ariaLabel={strings.streaming.categoriesLabel}
           />
         )}
@@ -285,17 +325,20 @@ export function StreamingPage({ library }: { library: Library | null }) {
           <div className="mp-page-head">
             <div className="mp-filters">
               <FilterChips options={WATCH_OPTIONS} value={watch} onChange={setWatch} ariaLabel={strings.streaming.watchLabel} />
+              {savedCount > 0 || view.saved ? (
+                <FilterToggle label={strings.browse.saved} count={savedCount} pressed={view.saved} onChange={(on) => setView(section, { saved: on })} />
+              ) : undefined}
               {FILTER_KEYS.filter((key) => choices[key].length > 0).map((key: FilterKey) => (
                 <FilterMenu
                   key={key}
                   label={strings.browse.filters[key]}
                   options={choices[key]}
                   value={chosen[key]}
-                  onChange={(values) => setFilters({ ...filters, [section]: { ...chosen, [key]: values } })}
+                  onChange={(values) => setView(section, { filters: { ...chosen, [key]: values } })}
                 />
               ))}
-              {anyFilter(chosen) ? (
-                <TextButton aria-label={strings.browse.clearFilters} onClick={() => setFilters({ ...filters, [section]: NO_FILTERS })}>
+              {anyFilter(chosen) || view.saved ? (
+                <TextButton aria-label={strings.browse.clearFilters} onClick={() => setView(section, { saved: false, filters: NO_FILTERS })}>
                   {strings.browse.clear}
                 </TextButton>
               ) : undefined}

@@ -100,6 +100,8 @@ export const strings = {
     pictures: { '4k': '4K', fhd: 'Full HD', hd: 'HD', sd: 'SD', hdr: 'HDR' },
     clear: 'Clear',
     clearFilters: 'Clear the filters',
+    /** A chip that is on or off: only what was saved. */
+    saved: 'Saved',
   },
   /** Every list's sort menu: its name, with the order in use. */
   lists: {

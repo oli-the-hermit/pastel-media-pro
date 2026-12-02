@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { strings } from '../strings';
-import { NO_FILTERS, anyFilter, filterOptions, narrow, offered, valuesOf, type Filterable, type Filters } from './browse';
+import { NO_FILTERS, NO_VIEW, anyFilter, filterOptions, narrow, offered, restoreView, valuesOf, type Filterable, type Filters } from './browse';
 
 const film = (name: string, more: Filterable): Filterable & { name: string } => ({ name, ...more });
 const FILMS = [
@@ -14,6 +14,25 @@ const FILMS = [
 ];
 const names = (titles: { name: string }[]) => titles.map((t) => t.name);
 const only = (some: Partial<Filters>): Filters => ({ ...NO_FILTERS, ...some });
+
+describe('A shelf\'s view, kept between visits', () => {
+  it('is read back as it was kept', () => {
+    const view = { category: 'crime', saved: true, filters: only({ decade: ['1990'], age: ['R', 'PG'] }) };
+    expect(restoreView(JSON.parse(JSON.stringify(view)))).toEqual(view);
+  });
+
+  it('takes what is missing or of another shape as never chosen', () => {
+    expect(restoreView(null)).toEqual(NO_VIEW);
+    expect(restoreView('all')).toEqual(NO_VIEW);
+    expect(restoreView({})).toEqual(NO_VIEW);
+    // An older version's: a filter it did not have yet, one this version no longer has, values that are not words
+    expect(restoreView({ category: 7, saved: 'yes', filters: { decade: ['1990', 5, null], studio: ['A24'], score: '8' } })).toEqual({
+      category: 'all',
+      saved: false,
+      filters: only({ decade: ['1990'] }),
+    });
+  });
+});
 
 describe('The filters of a shelf', () => {
   it('reads what a title has of each', () => {
