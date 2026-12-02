@@ -28,6 +28,10 @@ export const CLIP_MAX = 20 * 60;
 export const ROW_MAX = 20;
 /** How many titles Home's banner suggests (the design system's HeroBanner shows no more). */
 export const HERO_MAX = 6;
+/** A title is among the best of the library from this score (of 10) on. */
+export const TOP_SCORE = 7;
+/** How many rows of categories Home has for films, and for series. */
+const CATEGORY_ROWS = 4;
 
 type History = ReadonlyMap<string, Play>;
 
@@ -268,8 +272,12 @@ export interface Home {
   newSeries: LibSeries[];
   /** Films and series never started: the ones that waited longest first. */
   unwatched: HomePick[];
-  /** A row per genre that several films share (genres come from a `.nfo` beside the file). */
-  genres: { genre: string; films: LibVideo[] }[];
+  /** The best of the library by score, the best first: none with fewer than two. */
+  topFilms: LibVideo[];
+  topSeries: LibSeries[];
+  /** A row per category that several films are of, and per category that several series are of: the largest of each. */
+  genres: { category: string; films: LibVideo[] }[];
+  seriesGenres: { category: string; series: LibSeries[] }[];
   /** The sagas several films are of. */
   sagas: Saga[];
 }
@@ -332,13 +340,23 @@ export function buildHome(all: Shelves, history: History, hidden: ReadonlyMap<st
     ...shelves.series.filter((s) => seriesState(s, history) === 'unwatched').map(show('unwatched')).filter(picked),
   ].sort((a, b) => added(a) - added(b) || byName(name)(a, b));
 
-  const byGenre = new Map<string, LibVideo[]>();
-  for (const v of shelves.films) for (const g of genresOf(v)) byGenre.set(g, [...(byGenre.get(g) ?? []), v]);
-  const genres = [...byGenre]
-    .filter(([, films]) => films.length >= 2)
-    .sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))
-    .slice(0, 4)
-    .map(([genre, films]) => ({ genre, films: [...films].sort(byName(videoName)).slice(0, ROW_MAX) }));
+  // The categories are the shelves' tabs, so a row's "See all" has somewhere to go.
+  const largest = <T extends { categories?: string[] }>(titles: T[], nameOf: (t: T) => string) => {
+    const by = new Map<string, T[]>();
+    for (const t of titles) for (const c of t.categories ?? []) by.set(c, [...(by.get(c) ?? []), t]);
+    return [...by]
+      .filter(([, of]) => of.length >= 2)
+      .sort((a, b) => b[1].length - a[1].length || categoryName(a[0]).localeCompare(categoryName(b[0])))
+      .slice(0, CATEGORY_ROWS)
+      .map(([category, of]) => ({ category, titles: [...of].sort(byName(nameOf)).slice(0, ROW_MAX) }));
+  };
+  const genres = largest(shelves.films, videoName).map(({ category, titles }) => ({ category, films: titles }));
+  const seriesGenres = largest(shelves.series, seriesName).map(({ category, titles }) => ({ category, series: titles }));
+
+  const best = <T extends { rating?: number | null }>(titles: T[]) => titles.filter((t) => (t.rating ?? 0) >= TOP_SCORE);
+  const several = <T>(titles: T[]) => (titles.length >= 2 ? titles.slice(0, ROW_MAX) : []);
+  const topFilms = several(sortVideos(best(shelves.films), 'rating', history));
+  const topSeries = several(sortSeries(best(shelves.series), 'rating', history));
 
   // The banner: three in progress at most, two of the newest, then ones that wait; whatever is left fills it.
   const fresh = [...newFilms.map(film('new')), ...newSeries.map(show('new')).filter(picked)].sort(latestFirst(added, name));
@@ -358,5 +376,5 @@ export function buildHome(all: Shelves, history: History, hidden: ReadonlyMap<st
   take(continuing, HERO_MAX);
   take(fresh, HERO_MAX);
 
-  return { hero, continuing: continuing.slice(0, ROW_MAX), newFilms, newSeries, unwatched: waiting.slice(0, ROW_MAX), genres, sagas: sagasOf(shelves.films).slice(0, ROW_MAX) };
+  return { hero, continuing: continuing.slice(0, ROW_MAX), newFilms, newSeries, unwatched: waiting.slice(0, ROW_MAX), topFilms, topSeries, genres, seriesGenres, sagas: sagasOf(shelves.films).slice(0, ROW_MAX) };
 }

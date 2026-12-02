@@ -154,6 +154,14 @@ export function titlesOf(items: readonly WatchItem[], films: LibVideo[], series:
   });
 }
 
+/** The films and series that were saved and that the library has right now, the one saved last first. */
+export function savedTitles(saved: readonly { kind: string; key: string; addedAt: number }[], films: LibVideo[], series: LibSeries[]): WatchTitle[] {
+  return saved
+    .filter((s) => s.kind === 'film' || s.kind === 'series')
+    .sort((a, b) => b.addedAt - a.addedAt)
+    .flatMap((s) => titlesOf([{ kind: s.kind as 'film' | 'series', key: s.key }], films, series));
+}
+
 /** For tests: forget everything. */
 export function resetWatchlists(): void {
   lists = [];

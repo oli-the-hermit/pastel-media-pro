@@ -19,8 +19,8 @@ const video = (title: string, more: Partial<LibVideo> = {}): LibVideo => ({
 });
 const ep = (season: number, episode: number, addedAt = 0) => video('Dark', { season, episode, addedAt, duration: 3000 });
 
-const heat = video('Heat', { year: 1995, duration: 10200, addedAt: 30, genres: ['Crime', 'Thriller'] });
-const ronin = video('Ronin', { year: 1998, duration: 7300, addedAt: 20, genres: ['Crime'] });
+const heat = video('Heat', { year: 1995, duration: 10200, addedAt: 30, genres: ['Crime', 'Thriller'], categories: ['crime', 'thriller'], rating: 8.3 });
+const ronin = video('Ronin', { year: 1998, duration: 7300, addedAt: 20, genres: ['Crime'], categories: ['crime'], rating: 7.2 });
 const quiet = video('The Quiet Earth', { year: 1985, duration: 5400, addedAt: 10 });
 const unknown = video('Home video'); // no length: it stays a film
 const jamboo = video('Coco Jamboo', { year: 1996, duration: 215, addedAt: 40 });
@@ -191,8 +191,25 @@ describe('Home', () => {
     expect(home.unwatched.some((p) => p.id === heat.id || p.id === dark.id)).toBe(false);
   });
 
-  it('makes a row for a genre several films share', () => {
-    expect(buildHome(shelves, none).genres).toEqual([{ genre: 'Crime', films: [heat, ronin] }]);
+  it('makes a row for a category several films are of, and one for several series', () => {
+    expect(buildHome(shelves, none).genres).toEqual([{ category: 'crime', films: [heat, ronin] }]);
+    expect(buildHome(shelves, none).seriesGenres).toEqual([]);
+    const [a, b, c] = [{ ...dark, categories: ['drama', 'mystery'] }, { ...lost, categories: ['mystery', 'drama'] }, { ...lost, id: 's2', title: 'Alone', categories: ['western'] }];
+    // The larger first, then by name; one series alone makes no row
+    expect(buildHome({ ...shelves, series: [a, b, c] }, none).seriesGenres).toEqual([
+      { category: 'drama', series: [a, b] },
+      { category: 'mystery', series: [a, b] },
+    ]);
+  });
+
+  it('lists the best by score, the best first, where there are two or more', () => {
+    expect(buildHome(shelves, none).topFilms).toEqual([heat, ronin]);
+    // A film under the mark is not among them, and one film alone makes no row
+    const low = { ...quiet, rating: 6.9 };
+    expect(buildHome({ ...shelves, films: [low, ronin] }, none).topFilms).toEqual([]);
+    expect(buildHome(shelves, none).topSeries).toEqual([]);
+    const [a, b] = [{ ...dark, rating: 8.7 }, { ...lost, rating: 9.1 }];
+    expect(buildHome({ ...shelves, series: [a, b] }, none).topSeries).toEqual([b, a]);
   });
 });
 

@@ -18,7 +18,7 @@ import { albumKey, savedOf, seriesKey, setSaved, useSaved } from './saved';
 import { asVersion, continueWatching, genresOf, hiddenOf, hideKey, shelve, videoName, type HomePick, type Shelves } from './streaming';
 import { useTitles } from './useTitles';
 import { leftLabel, SeriesTile, VideoTile } from './VideoPages';
-import { addToWatchlist, itemOfFilm, itemOfSeries, setWatchItems, titlesOf, useWatchlists, type Watchlist, type WatchTitle } from './watchlists';
+import { addToWatchlist, itemOfFilm, itemOfSeries, savedTitles, setWatchItems, titlesOf, useWatchlists, type Watchlist, type WatchTitle } from './watchlists';
 import { useWatchlistDialogs } from './WatchlistActions';
 import { copyPaths, partsOf, playFor } from './parts';
 
@@ -324,13 +324,7 @@ export function LibraryPage({ library }: { library: Library }) {
   const stack = useTitles({ library, shelves, history, backLabel: strings.pages.playlists.label });
 
   const continuing = useMemo(() => continueWatching(shelves, history, hiddenOf(saved)), [shelves, history, saved]);
-  const titles = useMemo<WatchTitle[]>(
-    () =>
-      [...savedOf(saved, 'film'), ...savedOf(saved, 'series')]
-        .sort((a, b) => b.addedAt - a.addedAt)
-        .flatMap((s) => titlesOf([{ kind: s.kind as 'film' | 'series', key: s.key }], shelves.films, shelves.series)),
-    [saved, shelves],
-  );
+  const titles = useMemo<WatchTitle[]>(() => savedTitles([...saved.values()], shelves.films, shelves.series), [saved, shelves]);
   const albums = useMemo(() => {
     const keys = savedOf(saved, 'album').map((s) => s.key);
     return music.albums.filter((a) => keys.includes(albumKey(a))).sort((a, b) => keys.indexOf(albumKey(a)) - keys.indexOf(albumKey(b)));

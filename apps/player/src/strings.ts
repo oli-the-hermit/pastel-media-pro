@@ -76,6 +76,12 @@ export const strings = {
       newFilms: 'Recently added films',
       newSeries: 'Recently added series',
       unwatched: 'Not watched yet',
+      saved: 'Saved films & series',
+      topFilms: 'Top rated films',
+      topSeries: 'Top rated series',
+      /** A row of one category's films, and of its series: "Crime films", "Crime series". */
+      films: (category: string) => `${category} films`,
+      series: (category: string) => `${category} series`,
       details: 'Details',
     },
   },

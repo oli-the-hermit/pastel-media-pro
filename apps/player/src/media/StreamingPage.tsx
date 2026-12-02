@@ -186,10 +186,11 @@ export function StreamingPage({ library }: { library: Library | null }) {
         onHero={setHero}
         onOpen={open}
         onSaga={(id) => stack.openSaga(id)}
-        onSeeAll={(to, order) => {
+        onSeeAll={(to, how) => {
           setWatch('all');
-          setPicked({ movies: 'all', series: 'all' });
-          if (to !== 'home') setSorts({ ...sorts, [to]: order });
+          setPicked({ movies: 'all', series: 'all', ...(how.category ? { [to]: how.category as Category } : {}) });
+          setFilters({ ...filters, [to]: NO_FILTERS });
+          if (how.sort) setSorts({ ...sorts, [to]: how.sort });
           setSection(to);
         }}
       />
