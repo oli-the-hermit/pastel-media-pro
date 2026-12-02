@@ -990,6 +990,19 @@ body {
   --ps-modal-max-width-wide: 1040px;
 }
 
+/* Choose pictures: a grid of posters or backdrops needs the same room, and scrolls by itself under the choice of
+   which picture, so that choice and Save stay in view. */
+.mp-pictures-dialog {
+  --ps-modal-max-width-wide: 1040px;
+}
+
+.mp-pictures {
+  max-height: 56vh;
+  padding: var(--ps-space-6);
+  margin: calc(var(--ps-space-6) * -1);
+  overflow-y: auto;
+}
+
 .mp-review {
   display: flex;
   flex-direction: column;

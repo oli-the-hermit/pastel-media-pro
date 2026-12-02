@@ -92,6 +92,20 @@ fn for_series(key: &'static str) -> &'static str {
     }
 }
 
+/// Every category a film can be put in by hand, or a series (which has TMDB's pairs in place of their halves).
+pub fn all(series: bool) -> Vec<&'static str> {
+    const FILMS: [&str; 19] = [
+        "action", "adventure", "animation", "anime", "comedy", "crime", "documentary", "drama", "family", "fantasy", "history", "horror", "music", "mystery", "romance", "science-fiction", "thriller", "war", "western",
+    ];
+    if !series {
+        return FILMS.to_vec();
+    }
+    let mut keys: Vec<&'static str> = FILMS.into_iter().map(for_series).chain(["reality", "talk", "news"]).collect();
+    keys.sort_unstable();
+    keys.dedup();
+    keys
+}
+
 /// What TMDB says of a title: its genres by number, and the language it was made in.
 #[derive(Default)]
 struct Facts {

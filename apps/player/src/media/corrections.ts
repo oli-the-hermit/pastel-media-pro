@@ -63,9 +63,36 @@ export const splitFiles = (paths: string[], together: boolean, name: string) => 
 export const joinFiles = (host: string[], paths: string[]) => invoke<void>('files_join', { host, paths });
 /** What a version is called; nothing for what its file says. */
 export const labelVersion = (path: string, text: string) => invoke<void>('version_label', { path, text: text.trim() || null });
-/** What the person writes about a series; what they leave empty is as it was found. */
-export const describeSeries = (key: string, title: string, year: number | null, overview: string) =>
-  invoke<void>('series_describe', { key, title: title.trim() || null, year, overview: overview.trim() || null });
+/** A title to edit: a film or an episode by its file's path, a series by its key. */
+export interface EditWhat {
+  kind: 'movie' | 'show' | 'episode';
+  key: string;
+}
+
+/** One field in Edit details: what it holds, what it would hold by itself, and whether it is the person's own. */
+export interface EditField {
+  value: string;
+  automatic: string;
+  own: boolean;
+}
+
+export interface EditState {
+  /** By field: title, original_title, year, tagline, overview, certification; an episode's episode_name, episode_overview. */
+  fields: Record<string, EditField>;
+  /** A film's or a series' categories, with every one that can be chosen; an episode has none of its own. */
+  categories: { value: string[]; automatic: string[]; own: boolean; choices: string[] } | null;
+}
+
+/** One field to write: its words, the categories' keys, or nothing for "Use automatic". */
+export interface EditChange {
+  field: string;
+  value: string | string[] | null;
+}
+
+/** What Edit details shows of a title. */
+export const editGet = (what: EditWhat) => invoke<EditState>('edit_get', { what });
+/** Saves the fields that changed. What a person writes is kept: nothing found online replaces it. */
+export const editSave = (what: EditWhat, changes: EditChange[]) => invoke<void>('edit_save', { what, changes });
 export const videoDetails = (path: string) => invoke<Details>('video_details', { path });
 
 /** The folder a path is in. */

@@ -217,6 +217,9 @@ pub fn purge(conn: &Connection, now: i64) -> usize {
         "UPDATE videos SET poster = NULL WHERE poster IN (SELECT hash FROM images WHERE origin = 'tmdb') AND file_id IN (SELECT file_id FROM metadata WHERE source = 'tmdb' AND fetched_at < ?1)",
         "UPDATE videos SET backdrop = NULL WHERE backdrop IN (SELECT hash FROM images WHERE origin = 'tmdb') AND file_id IN (SELECT file_id FROM metadata WHERE source = 'tmdb' AND fetched_at < ?1)",
         "UPDATE videos SET still = NULL WHERE still IN (SELECT hash FROM images WHERE origin = 'tmdb') AND file_id IN (SELECT file_id FROM metadata WHERE source = 'tmdb' AND fetched_at < ?1)",
+        // A picture of TMDB's that the person picked goes too; which one it was stays, and it is fetched again (`picks::restore`).
+        "UPDATE file_edits SET value = NULL WHERE source LIKE 'tmdb:%' AND field IN ('poster', 'backdrop', 'logo') AND file_id IN (SELECT file_id FROM metadata WHERE source = 'tmdb' AND fetched_at < ?1)",
+        "UPDATE series_edits SET value = NULL WHERE source LIKE 'tmdb:%' AND field IN ('poster', 'backdrop', 'logo') AND key IN (SELECT key FROM shows WHERE source = 'tmdb' AND fetched_at < ?1)",
         "UPDATE lookups SET tried_at = 0 WHERE kind = 'movie' AND state IN ('matched', 'chosen') AND key IN (SELECT CAST(file_id AS TEXT) FROM metadata WHERE source = 'tmdb' AND fetched_at < ?1)",
         "UPDATE lookups SET tried_at = 0 WHERE kind = 'show' AND state IN ('matched', 'chosen') AND key IN (SELECT key FROM shows WHERE source = 'tmdb' AND fetched_at < ?1)",
         "DELETE FROM metadata WHERE source IN ('tmdb', 'omdb') AND fetched_at < ?1",
@@ -435,6 +438,8 @@ fn keep_movie(ctx: &Ctx, file_id: i64, t: &Title, score: Option<Score>, asked_at
             let _ = ctx.conn.execute("INSERT INTO metadata(file_id, source, external_id, rating, fetched_at) VALUES (?1, 'omdb', ?2, ?3, ?4)", params![file_id, imdb, rating, db::now()]);
         }
     }
+    // TMDB answers: a picture of its own that the person picked and that had to go meanwhile comes back.
+    crate::picks::restore(ctx.conn, ctx.cache, ctx.tmdb, Some(file_id), None);
     Ok(matched(ctx, "movie", &file_id.to_string(), t, score, None, asked_at, extras.whole))
 }
 
@@ -567,6 +572,7 @@ fn keep_show(ctx: &Ctx, key: &str, t: &Title, places: &Places, episodes: &[File]
         s.reasons.retain(|r| Some(*r) != also);
         s
     });
+    crate::picks::restore(ctx.conn, ctx.cache, ctx.tmdb, None, Some(key));
     Ok(matched(ctx, "show", key, t, score, also, asked_at, extras.whole))
 }
 

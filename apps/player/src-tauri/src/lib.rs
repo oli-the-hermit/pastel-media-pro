@@ -9,6 +9,7 @@ mod choices;
 pub mod corrections;
 pub mod db;
 pub mod details;
+pub mod edits;
 mod engine;
 mod focus;
 pub mod filters;
@@ -28,6 +29,7 @@ mod numbering;
 mod open;
 pub mod parse;
 mod people;
+pub mod picks;
 pub mod probe;
 pub mod relink;
 mod saved;
@@ -143,11 +145,18 @@ pub fn run() {
             corrections::video_mark,
             corrections::video_unmark,
             corrections::video_stand_alone,
-            corrections::series_describe,
+            edits::edit_get,
+            edits::edit_save,
+            picks::pictures_get,
+            picks::picture_preview,
+            picks::picture_frames,
+            picks::picture_open,
+            picks::picture_pick,
             details::video_details,
             look::look_list,
             look::look_ok,
             look::title_get,
+            look::episode_get,
             people::person_get,
             people::person_about,
             people::people_find,

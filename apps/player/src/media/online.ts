@@ -158,6 +158,8 @@ export interface TitleInfo {
   /** Its name as it is drawn, and where that can be seen; a large backdrop, which belongs to TMDB's usual one. */
   logo: string | null;
   logoTone: 'light' | 'dark' | 'mixed' | null;
+  /** The logo is one the person picked themselves (Choose pictures): it shows even over a name of their own. */
+  logoOwn?: boolean;
   backdrop: string | null;
   backdropOf: string | null;
   look: boolean;
@@ -262,6 +264,31 @@ export function useTitleInfo(kind: TitleKind, key: string | undefined, stamp: un
       alive = false;
     };
   }, [kind, key, stamp, pictures]);
+  return info;
+}
+
+/** What is known of one episode beyond its row: when it aired, who is in it, who made it. */
+export interface EpisodeInfo {
+  /** "2017-12-01". */
+  airDate: string | null;
+  guests: Credit[];
+  /** Its director and writers. */
+  crew: Credit[];
+  seasonName: string | null;
+}
+
+/** An episode's facts for its page (`path` is its file's); nothing for a series TMDB doesn't know, or outside the desktop app. */
+export function useEpisodeInfo(path: string | undefined, stamp: unknown): EpisodeInfo | null {
+  const [info, setInfo] = useState<EpisodeInfo | null>(null);
+  const pictures = useArts();
+  useEffect(() => {
+    if (!path || !isDesktop()) return;
+    let alive = true;
+    void invoke<EpisodeInfo | null>('episode_get', { path }).then((i) => alive && setInfo(i), () => {});
+    return () => {
+      alive = false;
+    };
+  }, [path, stamp, pictures]);
   return info;
 }
 

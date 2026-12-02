@@ -1,8 +1,8 @@
 //! What the person says a file is, over what its name says: a film, a clip, or an episode of a series, with a name of
-//! their own (`overrides`, `library.rs`); and what they write about a series themselves (`shows`, source `user`).
+//! their own (`overrides`, `library.rs`). What they write about a title, as against what it is, is in `edits.rs`.
 //! Nothing here touches a file, and a rescan never undoes it.
 
-use crate::db::{self, Db};
+use crate::db::Db;
 use crate::{library, lookup, online_work, parse};
 use rusqlite::{params, Connection};
 use serde::Deserialize;
@@ -76,21 +76,6 @@ pub fn unmark(conn: &Connection, file_id: i64) -> Result<(), String> {
     Ok(())
 }
 
-/// What the person writes about a series; what they leave empty is as it was found. All of it empty takes it away.
-pub fn describe(conn: &Connection, key: &str, title: Option<&str>, year: Option<u16>, overview: Option<&str>) -> Result<(), String> {
-    let (title, overview) = (written(title), written(overview));
-    if title.is_none() && year.is_none() && overview.is_none() {
-        conn.execute("DELETE FROM shows WHERE key = ?1 AND source = 'user'", [key])
-    } else {
-        conn.execute(
-            "INSERT OR REPLACE INTO shows(key, source, title, year, overview, fetched_at) VALUES (?1, 'user', ?2, ?3, ?4, ?5)",
-            params![key, title, year, overview, db::now()],
-        )
-    }
-    .map(|_| ())
-    .map_err(|e| e.to_string())
-}
-
 /// Says what files are. Returns the key of the series they joined, for episodes.
 #[tauri::command]
 pub async fn video_mark(app: AppHandle, files: Vec<Marked>, what: Mark) -> Result<Option<String>, String> {
@@ -138,22 +123,10 @@ pub async fn video_stand_alone(app: AppHandle, path: String) -> Result<(), Strin
     Ok(())
 }
 
-/// What the person writes about a series.
-#[tauri::command]
-pub async fn series_describe(app: AppHandle, key: String, title: Option<String>, year: Option<u16>, overview: Option<String>) -> Result<(), String> {
-    library::ensure_ready(&app)?;
-    {
-        let db = app.state::<Db>();
-        let conn = db.conn()?;
-        describe(&conn, &key, title.as_deref(), year, overview.as_deref())?;
-    }
-    online_work::restart(&app);
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db;
 
     fn library() -> Connection {
         let conn = db::memory();
@@ -185,7 +158,9 @@ mod tests {
         let conn = library();
         let new = Mark { kind: "episode".into(), title: Some(" My Anime ".into()), ..Default::default() };
         assert_eq!(mark(&conn, &[(1, file(1, 1)), (2, file(1, 2))], &new), Ok(Some("my anime".into())));
-        describe(&conn, "my anime", None, Some(1998), Some("Two friends.")).unwrap();
+        for (field, value) in [("year", "1998"), ("overview", "Two friends.")] {
+            crate::edits::set_series(&conn, "my anime", field, &crate::edits::Edit { value: Some(value.into()), ..Default::default() }).unwrap();
+        }
         let dark = ("Dark".to_string(), vec![(Some(1), Some(1), Some("Secrets".to_string()))]);
         assert_eq!(shows(&conn), [dark.clone(), ("My Anime".to_string(), vec![(Some(1), Some(1), Some("The Beginning".to_string())), (Some(1), Some(2), None)])]);
         let (lib, _) = library::from_db(&conn).unwrap();
@@ -223,19 +198,4 @@ mod tests {
         assert_eq!(lib.movies.iter().find(|m| m.id == "v4").unwrap().shelf.as_deref(), Some("clip"));
     }
 
-    #[test]
-    fn what_a_person_writes_about_a_series_comes_first_and_can_be_taken_away() {
-        let conn = library();
-        conn.execute("INSERT INTO shows(key, source, title, year, overview, fetched_at) VALUES ('dark', 'tmdb', 'Dark (TMDB)', 2017, 'A town.', 1)", []).unwrap();
-        describe(&conn, "dark", Some("Dark, my way"), None, None).unwrap();
-        let of = |conn: &Connection| {
-            let s = library::from_db(conn).unwrap().0.series.remove(0);
-            (s.title, s.year, s.overview)
-        };
-        assert_eq!(of(&conn), ("Dark, my way".into(), Some(2017), Some("A town.".into())));
-        let own = library::from_db(&conn).unwrap().0.series.remove(0).own;
-        assert_eq!(own, Some(library::SeriesWords { title: Some("Dark, my way".into()), ..Default::default() }));
-        describe(&conn, "dark", Some(""), None, None).unwrap();
-        assert_eq!(of(&conn).0, "Dark (TMDB)");
-    }
 }

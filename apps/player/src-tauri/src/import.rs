@@ -935,7 +935,7 @@ fn run_rescan(app: &AppHandle, id: i64, places: Vec<Place>) -> Result<Outcome, S
 
 /// Automated runs of a debug build answer the dialogs from a file (`PASTEL_PICK_FILE`: one path per line, read at
 /// each pick; empty for Cancel), so no dialog opens on the screen. Release builds never read it.
-fn scripted_pick() -> Option<Vec<String>> {
+pub(crate) fn scripted_pick() -> Option<Vec<String>> {
     if !cfg!(debug_assertions) {
         return None;
     }

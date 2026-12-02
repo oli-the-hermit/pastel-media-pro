@@ -1,0 +1,142 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Button, IconEdit, IconFileImage, IconFileVideo, IconSearch, IconSettings, MediaRow, formatTime, type MenuItem } from '@pastel-studio/react';
+import { strings } from '../strings';
+import { DetailsDialog } from './DetailsDialog';
+import { EditDialog, type EditTarget } from './EditDialog';
+import { markPlays, resumePoint, useHistory } from './history';
+import { wantFrames, type LibSeries, type LibVideo } from './library';
+import { MarkDialog } from './MarkDialog';
+import { useMissing } from './missing';
+import { useEpisodeInfo, type Credit, type TitleInfo } from './online';
+import { PicturesDialog } from './PicturesDialog';
+import { usePlayback } from './playback';
+import { languagesOf } from './quality';
+import { CastCard, EpisodeTile, TitlePage, lengthOf, movieBadges, seasonName, seasonOf, useTrying } from './VideoPages';
+import { neighbour } from './watching';
+
+/** A day as it is written out: "1 December 2017". */
+const day = (date: string) => {
+  const d = new Date(`${date}T12:00:00`);
+  return Number.isNaN(d.getTime()) ? date : d.toLocaleDateString(undefined, { dateStyle: 'long' });
+};
+
+/** Who wrote an episode, whatever TMDB calls the job: the header has one line for writing. */
+const WRITING = new Set(['Teleplay', 'Story']);
+
+/**
+ * An episode's own page (ux.md §6): its picture behind its number and name, when it aired, its length, score and
+ * description, Play, the episodes before and after it, who is only in this one, and the rest of its season.
+ * What is said about the file and what can be edited are in the same dock as on a film's page.
+ */
+export function EpisodeTitle({ series, episode, onOpen, onPerson, onBack, onMarked }: {
+  series: LibSeries;
+  episode: LibVideo;
+  /** Opens another episode of the series on this page. */
+  onOpen: (episode: LibVideo) => void;
+  onPerson?: (person: Credit) => void;
+  /** Back to its series, on this episode's season. */
+  onBack: () => void;
+  /** It was marked as something else: it is not this series' episode any more. */
+  onMarked?: () => void;
+}) {
+  const playback = usePlayback();
+  const history = useHistory();
+  const missing = useMissing();
+  const trying = useTrying();
+  const [details, setDetails] = useState(false);
+  const [marking, setMarking] = useState(false);
+  const [editing, setEditing] = useState<EditTarget | null>(null);
+  const [picturing, setPicturing] = useState<EditTarget | null>(null);
+  const found = useEpisodeInfo(series.key ? episode.path : undefined, episode);
+  // Who directed and wrote it, where a title's page says who made the title.
+  const info = useMemo(
+    (): TitleInfo | null =>
+      found && found.crew.length > 0
+        ? {
+            tagline: null, certification: null, originalTitle: null, status: null, cast: [], studios: [], collection: null, inCollection: [], similar: [],
+            logo: null, logoTone: null, backdrop: null, backdropOf: null, look: false, reasons: [],
+            crew: found.crew.map((p) => (p.role && WRITING.has(p.role) ? { ...p, role: 'Writer' } : p)),
+          }
+        : null,
+    [found],
+  );
+  // No picture of its own yet: one is made from the video, ahead of the rest of the library's.
+  const { path, still, missing: gone } = episode;
+  useEffect(() => {
+    if (!still && !gone) wantFrames([path]);
+  }, [path, still, gone]);
+
+  const season = seasonOf(episode);
+  const number = strings.videos.episodeNumber(episode.episode, episode.lastEpisode);
+  const name = strings.videos.episodeRow(episode.episode, episode.episodeTitle, episode.lastEpisode);
+  const left = resumePoint(history.get(episode.path));
+  const watched = history.get(episode.path)?.finished ?? false;
+  const [before, after] = [neighbour(series.episodes, episode, -1), neighbour(series.episodes, episode, 1)];
+  const others = series.episodes.filter((e) => seasonOf(e) === season);
+  const target: EditTarget = { kind: 'episode', key: episode.path, name };
+  const gear: MenuItem[] = [
+    { key: 'edit', label: strings.edit.details, icon: <IconEdit size={16} />, onSelect: () => setEditing(target) },
+    { key: 'pictures', label: strings.pictures.menuOne, icon: <IconFileImage size={16} />, onSelect: () => setPicturing(target) },
+    { key: 'mark', label: strings.edit.what, icon: <IconSettings size={16} />, onSelect: () => setMarking(true) },
+  ];
+  return (
+    <TitlePage
+      kind={strings.videos.episodeOf(series.title || strings.videos.unknownSeries, found?.seasonName ?? seasonName(season), episode.episodeTitle ? number : '')}
+      title={episode.episodeTitle || number}
+      facts={[found?.airDate ? strings.videos.aired(day(found.airDate)) : '', lengthOf(episode), episode.episodeTitle || episode.episode != null ? '' : episode.fileName].filter(Boolean)}
+      badges={movieBadges(episode)}
+      languages={{ audio: languagesOf(episode.audio), subtitles: languagesOf(episode.subtitles) }}
+      keep={{ watched, onWatched: () => trying(markPlays([episode.path], !watched)) }}
+      icon={<IconFileVideo size={48} />}
+      backdrop={episode.still ?? episode.backdrop ?? series.backdrop}
+      overview={episode.overview}
+      rating={episode.rating ? { value: episode.rating, source: episode.ratingSource } : null}
+      play={
+        episode.missing
+          ? { label: strings.missing.find, icon: <IconSearch />, onClick: () => missing.find({ path: episode.path, name: episode.fileName }) }
+          : { label: left > 0 ? strings.videos.resume(formatTime(left)) : strings.videos.play, onClick: () => playback.playVideo(episode, { source: { series } }) }
+      }
+      also={
+        <>
+          {!episode.missing && left > 0 ? (
+            <Button size="lg" onClick={() => playback.playVideo(episode, { source: { series }, fromStart: true })}>
+              {strings.videos.startOver}
+            </Button>
+          ) : undefined}
+          <Button size="lg" disabled={!before} onClick={() => before && onOpen(before)}>
+            {strings.videos.previousEpisode}
+          </Button>
+          <Button size="lg" disabled={!after} onClick={() => after && onOpen(after)}>
+            {strings.videos.nextEpisode}
+          </Button>
+        </>
+      }
+      note={episode.missing ? strings.missing.short : undefined}
+      info={info}
+      onPerson={onPerson}
+      onDetails={() => setDetails(true)}
+      gear={gear}
+      onBack={onBack}
+      backLabel={series.title || strings.videos.unknownSeries}
+    >
+      <DetailsDialog video={details ? episode : null} onClose={() => setDetails(false)} />
+      <MarkDialog video={marking ? episode : null} series={series} onClose={() => setMarking(false)} onDone={onMarked} />
+      <EditDialog target={editing} onClose={() => setEditing(null)} />
+      <PicturesDialog target={picturing} onClose={() => setPicturing(null)} />
+      {found && found.guests.length > 0 && onPerson ? (
+        <MediaRow title={strings.videos.guests} headingLevel={3}>
+          {found.guests.map((p) => (
+            <CastCard key={`${p.id}-${p.role ?? ''}`} person={p} onOpen={onPerson} />
+          ))}
+        </MediaRow>
+      ) : undefined}
+      {others.length > 1 ? (
+        <MediaRow title={strings.videos.moreOf(found?.seasonName ?? seasonName(season))} headingLevel={3}>
+          {others.map((e) => (
+            <EpisodeTile key={e.id} episode={e} history={history} current={e.path === episode.path} onOpen={() => onOpen(e)} />
+          ))}
+        </MediaRow>
+      ) : undefined}
+    </TitlePage>
+  );
+}

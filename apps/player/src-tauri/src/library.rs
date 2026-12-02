@@ -117,6 +117,9 @@ pub struct LibVideo {
     pub file_title: Option<String>,
     /// The files of one film, the best first, when there are several (this one among them); empty for a single file.
     pub versions: Vec<LibVersion>,
+    /// Its name and year from before the person's own, when they gave it one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub said: Option<Said>,
 }
 
 /// One file of a film that has several.
@@ -141,13 +144,13 @@ pub struct LibVersion {
     pub edition: Option<String>,
 }
 
-/// What a person wrote about a series; nothing where they left it as it was found.
+/// What a title was called before the person gave it a name or a year of their own in Edit details (`edits.rs`):
+/// what it is still looked for by, in Find online and "What is this?".
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub struct SeriesWords {
-    pub title: Option<String>,
+pub struct Said {
+    pub title: String,
     pub year: Option<u16>,
-    pub overview: Option<String>,
 }
 
 #[derive(Serialize, Clone, Default)]
@@ -171,8 +174,9 @@ pub struct LibSeries {
     pub rating_source: Option<String>,
     /// TMDB knows this series.
     pub matched: bool,
-    /// What the person wrote about it themselves (`corrections.rs`), over what was found.
-    pub own: Option<SeriesWords>,
+    /// Its name and year from before the person's own, when they gave it one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub said: Option<Said>,
     pub episodes: Vec<LibVideo>,
     /// A frame was asked for its backdrop already and gave none; not for the pages.
     #[serde(skip)]
@@ -189,6 +193,10 @@ pub struct Library {
     pub movies: Vec<LibVideo>,
     pub series: Vec<LibSeries>,
     pub scan_ms: u64,
+    /// What the fields a person edited were before (`edits.rs`), by title ("movie:v12", "show:dark", "episode:v5")
+    /// and field: what "Use automatic" brings back, and the name TMDB is asked by. Not for the pages.
+    #[serde(skip)]
+    pub automatic: HashMap<String, crate::edits::Was>,
 }
 
 #[derive(Default)]
@@ -889,6 +897,7 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
                     marked: over_kind.is_some() || over_title.is_some(),
                     file_title: parsed.episode_title.clone(),
                     versions: vec![],
+                    said: None,
                 },
                 kind,
                 // A person's own name for the show is over its folder's.
@@ -904,6 +913,8 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
     let same = same_film(conn)?;
     lib.movies = group_versions(std::mem::take(&mut lib.movies), &same, &version_labels(conn)?);
     crate::categories::describe(conn, &mut lib)?;
+    // What the person wrote or picked themselves is over all of it.
+    crate::edits::apply(conn, &mut lib)?;
     // An album with no year in its tags takes the one found online with its cover.
     if lib.albums.iter().any(|a| a.year.is_none()) {
         let years: HashMap<String, u32> = conn
@@ -944,6 +955,15 @@ fn same_film(conn: &Connection) -> rusqlite::Result<HashMap<String, String>> {
     let put: Vec<(i64, String)> = conn.prepare("SELECT file_id, title FROM file_titles WHERE title IS NOT NULL")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
     out.extend(put.into_iter().map(|(id, title)| (format!("v{id}"), title)));
     Ok(out)
+}
+
+/// The files of the film a file is one of, itself among them: what the person wrote for it is on each (`edits.rs`).
+pub fn files_of_film(conn: &Connection, id: i64) -> rusqlite::Result<Vec<i64>> {
+    let same = same_film(conn)?;
+    let Some(film) = same.get(&format!("v{id}")) else { return Ok(vec![id]) };
+    let mut ids: Vec<i64> = same.iter().filter(|(_, f)| *f == film).filter_map(|(v, _)| v.strip_prefix('v')?.parse().ok()).collect();
+    ids.sort_unstable();
+    Ok(ids)
 }
 
 /// What the person calls a film's versions (`versions.rs`).
@@ -1038,8 +1058,6 @@ fn describe_series(conn: &Connection, series: &mut [LibSeries]) -> rusqlite::Res
         .collect::<rusqlite::Result<_>>()?;
     // The folder's own words and art first, then what was looked up, then a frame. OMDb's row only holds a rating.
     let rank = |source: &str| match source {
-        // What the person wrote themselves
-        "user" => -1,
         "nfo" => 0,
         "frame" => 2,
         _ => 1,
@@ -1054,7 +1072,6 @@ fn describe_series(conn: &Connection, series: &mut [LibSeries]) -> rusqlite::Res
             (None, None) => (rated("nfo"), None),
         };
         s.matched = mine.iter().any(|r| r.1 == "tmdb");
-        s.own = mine.iter().find(|r| r.1 == "user").map(|r| SeriesWords { title: r.8.clone(), year: r.2, overview: r.3.clone() });
         let mut named = false;
         for (_, source, year, overview, genres, _, poster, backdrop, title) in mine.into_iter().filter(|r| r.1 != "omdb") {
             // Its name as `tvshow.nfo` or TMDB writes it, over the folder's

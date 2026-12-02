@@ -49,7 +49,9 @@ const IN_USE: &str = "SELECT poster FROM videos WHERE poster IS NOT NULL
      UNION SELECT poster FROM shows WHERE poster IS NOT NULL
      UNION SELECT backdrop FROM shows WHERE backdrop IS NOT NULL
      UNION SELECT cover FROM album_art WHERE cover IS NOT NULL
-     UNION SELECT hash FROM art";
+     UNION SELECT hash FROM art
+     UNION SELECT value FROM file_edits WHERE field IN ('poster', 'backdrop', 'logo', 'still') AND value IS NOT NULL
+     UNION SELECT value FROM series_edits WHERE field IN ('poster', 'backdrop', 'logo', 'still') AND value IS NOT NULL";
 
 /// A picture is kept before the row that points at it is written, on another connection: a new one is left alone.
 const NEW_SECONDS: i64 = 600;
@@ -74,7 +76,7 @@ pub fn trim(conn: &Connection, cache: &Path, cap_bytes: u64) -> usize {
         return 0;
     }
     let stills: Vec<(String, i64)> = conn
-        .prepare("SELECT hash, bytes FROM images WHERE kind IN ('full', 'face', 'logo', 'still') AND origin <> 'own' ORDER BY kind = 'still', last_used_at, hash")
+        .prepare("SELECT hash, bytes FROM images WHERE kind IN ('full', 'face', 'logo', 'still') AND origin NOT IN ('own', 'pick') ORDER BY kind = 'still', last_used_at, hash")
         .and_then(|mut st| st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map(|m| m.flatten().collect()))
         .unwrap_or_default();
     let mut dropped = vec![];
@@ -92,10 +94,11 @@ pub fn trim(conn: &Connection, cache: &Path, cap_bytes: u64) -> usize {
     dropped.len()
 }
 
-/// Drops every picture that can be made or fetched again (all but a person's own art). The videos are marked as
-/// asked: their pictures come back for what is opened, not for the whole library at once. How many were dropped.
+/// Drops every picture that can be made or fetched again (all but a person's own art, and the pictures they picked
+/// themselves: `picks.rs`). The videos are marked as asked: their pictures come back for what is opened, not for the
+/// whole library at once. How many were dropped.
 pub fn clear(conn: &Connection, cache: &Path) -> usize {
-    const AGAIN: &str = "SELECT hash FROM images WHERE origin <> 'own'";
+    const AGAIN: &str = "SELECT hash FROM images WHERE origin NOT IN ('own', 'pick')";
     let gone = hashes(conn, AGAIN);
     let _ = conn.execute_batch(&format!(
         "UPDATE videos SET poster = NULL WHERE poster IN ({AGAIN});
@@ -106,7 +109,7 @@ pub fn clear(conn: &Connection, cache: &Path) -> usize {
          DELETE FROM album_art WHERE cover IN ({AGAIN});
          DELETE FROM art;
          UPDATE videos SET frames_tried = 1;
-         DELETE FROM images WHERE origin <> 'own';"
+         DELETE FROM images WHERE origin NOT IN ('own', 'pick');"
     ));
     // What TMDB gave is fetched again, by the id each title was matched with.
     let _ = crate::lookup::ask_all_again(conn);

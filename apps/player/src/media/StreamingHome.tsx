@@ -6,7 +6,7 @@ import { useFocuses } from './focus';
 import { usePosters, type LibSeries, type LibVideo } from './library';
 import { usePlayback } from './playback';
 import { useSaved } from './saved';
-import { buildHome, hiddenOf, videoName, videoState, type HomePick, type Shelves, type StreamingSection, type VideoSort } from './streaming';
+import { buildHome, genresOf, hiddenOf, videoName, videoState, type HomePick, type Shelves, type StreamingSection, type VideoSort } from './streaming';
 import { SeriesTile, VideoTile, leftLabel, lengthOf } from './VideoPages';
 
 type History = ReadonlyMap<string, Play>;
@@ -29,7 +29,7 @@ function factsOf(p: HomePick, history: History): string[] {
   if (p.series) {
     return [p.video.season != null ? strings.videos.season(p.video.season) : '', strings.videos.episodeRow(p.video.episode, p.video.episodeTitle), left].filter(Boolean);
   }
-  return [p.video.year ? String(p.video.year) : '', lengthOf(p.video), (p.video.genres ?? []).slice(0, 3).join(', '), left].filter(Boolean);
+  return [p.video.year ? String(p.video.year) : '', lengthOf(p.video), genresOf(p.video).slice(0, 3).join(', '), left].filter(Boolean);
 }
 
 /**
