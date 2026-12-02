@@ -294,10 +294,10 @@ function LookNote({ reasons, hidden, onRight, onFind }: { reasons: string[]; hid
 }
 
 /** More of the library that belongs with a film: a row of tiles, or nothing. */
-function MoreRow({ title, films, history, onOpen }: { title: string; films: LibVideo[]; history: History; onOpen: (video: LibVideo) => void }) {
+function MoreRow({ title, films, history, onOpen, onSeeAll }: { title: string; films: LibVideo[]; history: History; onOpen: (video: LibVideo) => void; onSeeAll?: () => void }) {
   if (films.length === 0) return null;
   return (
-    <MediaRow title={title} headingLevel={3}>
+    <MediaRow title={title} headingLevel={3} onSeeAll={onSeeAll}>
       {films.map((v) => (
         <VideoTile key={v.id} video={v} history={history} onClick={() => onOpen(v)} />
       ))}
@@ -458,12 +458,14 @@ export function SeriesGrid({ series, history, label, onOpen }: { series: LibSeri
  * A film's or a clip's title page. Left part-way, its Play picks up there, with Start over beside it. A film with
  * several files is one title: which of them plays is chosen beside Play.
  */
-export function VideoTitle({ video: title, films = [], onOpen, onPerson, backLabel, onBack, onMarked }: {
+export function VideoTitle({ video: title, films = [], onOpen, onPerson, onCollection, backLabel, onBack, onMarked }: {
   video: LibVideo;
   /** The library's films, for what else belongs with this one. */
   films?: LibVideo[];
   onOpen?: (video: LibVideo) => void;
   onPerson?: (person: Credit) => void;
+  /** Opens the page of the collection the film is of. */
+  onCollection?: (id: number) => void;
   backLabel: string;
   onBack: () => void;
   /** The file was marked as something: the key of the series it is in now, if any. */
@@ -563,7 +565,13 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, backLab
       {info && onOpen ? (
         <>
           <Cast info={info} onOpen={onPerson} />
-          <MoreRow title={info.collection ?? ''} films={among(info.inCollection)} history={history} onOpen={onOpen} />
+          <MoreRow
+            title={info.collection ?? ''}
+            films={among(info.inCollection)}
+            history={history}
+            onOpen={onOpen}
+            onSeeAll={onCollection && title.collection ? () => onCollection(title.collection!.id) : undefined}
+          />
           <MoreRow title={strings.videos.similar} films={among(info.similar)} history={history} onOpen={onOpen} />
         </>
       ) : undefined}

@@ -79,6 +79,13 @@ export const strings = {
       details: 'Details',
     },
   },
+  /** Films that belong together, as TMDB has them: a row on Home, and a page of their own. */
+  collections: {
+    one: 'Collection',
+    row: 'Collections',
+    films: (n: number) => (n === 1 ? '1 film' : `${n} films`),
+    watched: (n: number, of: number) => (n === of ? 'All watched' : `${n} of ${of} watched`),
+  },
   /** What a shelf is narrowed by: one chip each, with a ticked list. */
   browse: {
     filters: { decade: 'Decade', score: 'Score', picture: 'Picture', age: 'Age rating' },

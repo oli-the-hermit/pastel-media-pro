@@ -221,6 +221,33 @@ export function suggestStreaming(shelves: Shelves, query: string, each = 4): Str
   ];
 }
 
+/** A collection with the films of it that are in the library, in the order they came out. */
+export interface FilmCollection {
+  id: number;
+  name: string;
+  films: LibVideo[];
+}
+
+/**
+ * The collections two or more films of the library are of, by name. One film alone is no collection here: its page
+ * says what it is of.
+ */
+export function collectionsOf(films: LibVideo[]): FilmCollection[] {
+  const byId = new Map<number, FilmCollection>();
+  for (const film of films) {
+    if (!film.collection) continue;
+    const { id, name } = film.collection;
+    const of = byId.get(id) ?? { id, name, films: [] };
+    of.films.push(film);
+    byId.set(id, of);
+  }
+  const az = byName(videoName);
+  return [...byId.values()]
+    .filter((c) => c.films.length > 1)
+    .map((c) => ({ ...c, films: [...c.films].sort((a, b) => (a.year ?? 9999) - (b.year ?? 9999) || az(a, b)) }))
+    .sort(byName((c: FilmCollection) => c.name));
+}
+
 /** One title Home suggests: a film or a clip, or a series with the episode it goes on with. */
 export interface HomePick {
   /** The title's id: the film's, or the series'. */
@@ -243,6 +270,8 @@ export interface Home {
   unwatched: HomePick[];
   /** A row per genre that several films share (genres come from a `.nfo` beside the file). */
   genres: { genre: string; films: LibVideo[] }[];
+  /** The collections several films are of. */
+  collections: FilmCollection[];
 }
 
 /** How a title taken off Continue watching is remembered: by its series' key, or by the film's id. */
@@ -329,5 +358,5 @@ export function buildHome(all: Shelves, history: History, hidden: ReadonlyMap<st
   take(continuing, HERO_MAX);
   take(fresh, HERO_MAX);
 
-  return { hero, continuing: continuing.slice(0, ROW_MAX), newFilms, newSeries, unwatched: waiting.slice(0, ROW_MAX), genres };
+  return { hero, continuing: continuing.slice(0, ROW_MAX), newFilms, newSeries, unwatched: waiting.slice(0, ROW_MAX), genres, collections: collectionsOf(shelves.films).slice(0, ROW_MAX) };
 }

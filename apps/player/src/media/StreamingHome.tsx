@@ -8,6 +8,7 @@ import { usePlayback } from './playback';
 import { setSaved, useSaved } from './saved';
 import { buildHome, genresOf, hiddenOf, hideKey, videoName, videoState, type HomePick, type Shelves, type StreamingSection, type VideoSort } from './streaming';
 import { SeriesTile, VideoTile, leftLabel, lengthOf } from './VideoPages';
+import { CollectionTile } from './CollectionPage';
 
 type History = ReadonlyMap<string, Play>;
 
@@ -37,13 +38,15 @@ function factsOf(p: HomePick, history: History): string[] {
  * Continue watching, what was added last, what was never watched, and a row per genre the films share. A tile of
  * Continue watching plays at once, where it was left; every other tile opens its title's page.
  */
-export function StreamingHome({ shelves, history, hero, onHero, onOpen, onSeeAll }: {
+export function StreamingHome({ shelves, history, hero, onHero, onOpen, onCollection, onSeeAll }: {
   shelves: Shelves;
   history: History;
   /** The banner's suggestion in view, kept by the page so it is still there after a title's page closes. */
   hero: number;
   onHero: (index: number) => void;
   onOpen: OpenTitle;
+  /** Opens a collection's page; the tile the focus returns to when it closes. */
+  onCollection: (id: number, tileId: string) => void;
   /** A row's "See all": its section, in the row's order. */
   onSeeAll: (section: StreamingSection, sort: VideoSort) => void;
 }) {
@@ -115,6 +118,13 @@ export function StreamingHome({ shelves, history, hero, onHero, onOpen, onSeeAll
       {home.unwatched.length > 0 && (
         <MediaRow title={strings.streaming.home.unwatched}>
           {home.unwatched.map((p) => (p.series ? show('unwatched')(p.series) : film('unwatched')(p.video)))}
+        </MediaRow>
+      )}
+      {home.collections.length > 0 && (
+        <MediaRow title={strings.collections.row}>
+          {home.collections.map((c) => (
+            <CollectionTile key={c.id} collection={c} onOpen={() => onCollection(c.id, `collection:${c.id}`)} />
+          ))}
         </MediaRow>
       )}
       {home.genres.map(({ genre, films }) => (
