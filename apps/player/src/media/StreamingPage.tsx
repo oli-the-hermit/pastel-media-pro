@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Combobox, EmptyState, FilterChips, FilterMenu, FilterToggle, IconButton, IconFileVideo, IconMonitor, IconUser, IconWarning, MediaRow, SegmentedControl, TextButton, type ComboboxOption } from '@pastel-studio/react';
 import { strings } from '../strings';
 import { useHistory } from './history';
@@ -98,8 +98,9 @@ export function StreamingPage({ library }: { library: Library | null }) {
     if (library) void refreshOnline();
   }, [library]);
   const shelves = useMemo(() => shelve(library ?? EMPTY_LIBRARY, history), [library, history]);
+  // A title's page closes with the focus back on the tile that opened it, so a keyboard user keeps their place.
   const stack = useTitles({ library, shelves, history, backLabel: BACK[section] });
-  const { opened, open: setOpened, openPerson } = stack;
+  const { openPerson } = stack;
   // Titles are found by their people too: by a director, or someone of the cast.
   const people = usePeople(query);
   const found = useMemo(() => withPeople(searchStreaming(shelves, query), shelves, people), [shelves, query, people]);
@@ -175,21 +176,9 @@ export function StreamingPage({ library }: { library: Library | null }) {
     [titles, people, art],
   );
 
-  // Closing a title's page puts the focus back on the tile that opened it, so a keyboard user keeps their place.
-  const root = useRef<HTMLDivElement>(null);
-  const returnTo = useRef<string | null>(null);
   // A series is kept by its key: its id is its place in the list, which changes with the library.
   const keyOf = (id: string) => shelves.series.find((s) => s.id === id)?.key ?? id;
-  const open: OpenTitle = (title, tileId) => {
-    returnTo.current = tileId;
-    setOpened(title.kind === 'series' ? { kind: 'series', id: keyOf(title.id) } : title);
-  };
-  useEffect(() => {
-    if (opened !== null || returnTo.current === null) return;
-    const id = returnTo.current;
-    returnTo.current = null;
-    root.current?.querySelector<HTMLElement>(`[data-tile-id="${CSS.escape(id)}"]`)?.focus();
-  }, [opened]);
+  const open: OpenTitle = (title, tileId) => stack.open(title.kind === 'series' ? { kind: 'series', id: keyOf(title.id) } : title, tileId);
 
   const pick = (option: ComboboxOption) => {
     const at = option.id.indexOf(':');
@@ -203,10 +192,10 @@ export function StreamingPage({ library }: { library: Library | null }) {
     if (option.id.startsWith('episode:')) {
       // An episode opens on its own page, over its series'.
       const [series, episode] = id.split('\n');
-      setOpened({ kind: 'series', id: series, episode });
+      stack.open({ kind: 'series', id: series, episode });
       return;
     }
-    setOpened(option.id.slice(0, at) === 'series' ? { kind: 'series', id: keyOf(id) } : { kind: 'video', id });
+    stack.open(option.id.slice(0, at) === 'series' ? { kind: 'series', id: keyOf(id) } : { kind: 'video', id });
   };
   const episodes = useMemo(() => (section === 'home' ? searchEpisodes(shelves, query) : []), [section, shelves, query]);
 
@@ -234,7 +223,7 @@ export function StreamingPage({ library }: { library: Library | null }) {
         hero={hero}
         onHero={setHero}
         onOpen={open}
-        onSaga={(id) => stack.openSaga(id)}
+        onSaga={stack.openSaga}
         onSeeAll={(to, how) => {
           // The whole of that shelf, in the row's order or on its category.
           setKept({ watch: 'all', shelves: { ...views.shelves, [to]: { ...NO_VIEW, category: how.category ?? 'all' } } });
@@ -267,10 +256,7 @@ export function StreamingPage({ library }: { library: Library | null }) {
             current={false}
             of={show.title || strings.videos.unknownSeries}
             data-tile-id={`episode:${episode.id}`}
-            onOpen={() => {
-              returnTo.current = `episode:${episode.id}`;
-              setOpened({ kind: 'series', id: seriesKey(show), episode: episode.path });
-            }}
+            onOpen={() => stack.open({ kind: 'series', id: seriesKey(show), episode: episode.path }, `episode:${episode.id}`)}
           />
         ))}
       </MediaRow>
@@ -291,7 +277,7 @@ export function StreamingPage({ library }: { library: Library | null }) {
   }
 
   return (
-    <div className="mp-streaming" ref={root}>
+    <div className="mp-streaming">
       <div className="mp-page-controls">
         <div className="mp-page-head">
           <SegmentedControl options={SECTIONS} value={section} onChange={setSection} ariaLabel={strings.streaming.viewsLabel} />

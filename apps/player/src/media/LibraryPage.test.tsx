@@ -7,6 +7,7 @@ import { EMPTY_LIBRARY, type LibTrack, type LibVideo, type Library } from './lib
 import { LibraryPage } from './LibraryPage';
 import { PlaybackProvider } from './playback';
 import { PlaylistDialogs } from './PlaylistActions';
+import { StreamingPage } from './StreamingPage';
 import { resetPlaylists } from './playlists';
 import { albumKey, resetSaved, setSaved } from './saved';
 import { WatchlistDialogs } from './WatchlistActions';
@@ -109,6 +110,34 @@ describe('The Library', () => {
     expect(screen.getByRole('button', { name: strings.mine.unsave, pressed: true })).toBeTruthy();
     await user.click(screen.getByRole('button', { name: strings.pages.playlists.label }));
     expect(screen.getByRole('radio', { name: strings.mine.saved.titles, checked: true })).toBeTruthy();
+    // With the focus on the tile that was opened
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Ronin/ }));
+  });
+
+  it('gives the focus back to its own tile when another tab, not on show, has a tile of the same title', async () => {
+    await setSaved('film', 'v2', true);
+    const user = userEvent.setup();
+    // As the app keeps its tabs: Streaming is drawn too, and its Home has the same row of saved titles
+    render(
+      <PlaybackProvider greet={false}>
+        <section data-testid="streaming">
+          <StreamingPage library={LIBRARY} />
+        </section>
+        <section data-testid="library">
+          <PlaylistDialogs>
+            <WatchlistDialogs>
+              <LibraryPage library={LIBRARY} />
+            </WatchlistDialogs>
+          </PlaylistDialogs>
+        </section>
+      </PlaybackProvider>,
+    );
+    const mine = within(screen.getByTestId('library'));
+    const tile = () => within(mine.getByRole('region', { name: strings.mine.savedTitles })).getByRole('button', { name: /^Ronin/ });
+    expect(within(screen.getByTestId('streaming')).getByRole('region', { name: strings.streaming.home.saved })).toBeTruthy();
+    await user.click(tile());
+    await user.click(mine.getByRole('button', { name: strings.pages.playlists.label }));
+    expect(document.activeElement).toBe(tile());
   });
 
   it('has Continue watching, where a title can be put away until it is watched again', async () => {

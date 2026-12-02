@@ -331,8 +331,9 @@ export function LibraryPage({ library }: { library: Library }) {
     if (list !== null && !opened) setList(null);
   }, [list, opened]);
 
-  const openTitle = (t: WatchTitle) => stack.open(t.film ? { kind: 'video', id: t.film.id } : { kind: 'series', id: seriesKey(t.series) });
-  const openPick = (p: HomePick) => stack.open(p.series ? { kind: 'series', id: seriesKey(p.series) } : { kind: 'video', id: p.video.id });
+  // The tile that opened a title's page gets the focus back when the page closes.
+  const openTitle = (t: WatchTitle) => (t.film ? stack.open({ kind: 'video', id: t.film.id }, `saved:${t.film.id}`) : stack.open({ kind: 'series', id: seriesKey(t.series) }, `saved:${t.series.id}`));
+  const openPick = (p: HomePick) => stack.open(p.series ? { kind: 'series', id: seriesKey(p.series) } : { kind: 'video', id: p.video.id }, `continue:${p.id}`);
   const openPlayed = (p: Played) => {
     if (p.series) stack.open({ kind: 'series', id: seriesKey(p.series) });
     else if (p.video) stack.open({ kind: 'video', id: p.video.id });

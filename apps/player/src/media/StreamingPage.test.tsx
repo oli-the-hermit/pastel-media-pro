@@ -286,6 +286,29 @@ describe('Streaming', () => {
     expect(row(home.continuing)).toBeTruthy();
   });
 
+  it('opens pages one over another: Back returns to the one under it, with the focus on what was opened', async () => {
+    const saga = { id: 7, name: 'Night Trains' };
+    const [first, last] = [video('First train', { year: 1971, duration: 6000, saga }), video('Last train', { year: 1975, duration: 6000, saga })];
+    const user = open({ ...LIBRARY, movies: [...LIBRARY.movies, first, last] });
+    const sagaTile = () => within(row(strings.sagas.row)).getByRole('button', { name: /Night Trains/ });
+    const filmTile = () => within(screen.getByRole('list', { name: 'Night Trains' })).getByRole('button', { name: /^Last train/ });
+
+    sagaTile().focus();
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('heading', { name: 'Night Trains' })).toBeTruthy();
+    filmTile().focus();
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('heading', { name: 'Last train' })).toBeTruthy();
+
+    // The saga is under the film: its Back is just Back, and the film's tile has the focus again
+    await user.click(screen.getByRole('button', { name: strings.videos.backTitle }));
+    expect(screen.getByRole('heading', { name: 'Night Trains' })).toBeTruthy();
+    expect(document.activeElement).toBe(filmTile());
+    // Home is under the saga
+    await user.click(screen.getByRole('button', { name: strings.videos.backHome }));
+    expect(document.activeElement).toBe(sagaTile());
+  });
+
   it('searches every shelf from Home, and one shelf from its own section', async () => {
     const user = open();
     await user.type(screen.getByRole('combobox', { name: strings.streaming.search }), 'co');

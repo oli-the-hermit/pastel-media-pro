@@ -260,7 +260,7 @@ function Credits({ info, title, languages, onPerson }: { info: TitleInfo | null;
 
 export function CastCard({ person, onOpen, ...rest }: { person: Credit; onOpen: (person: Credit) => void }) {
   const face = usePoster(person.face, 'full');
-  return <PersonCard name={person.name} part={person.role ?? undefined} image={face} onClick={() => onOpen(person)} {...rest} />;
+  return <PersonCard name={person.name} part={person.role ?? undefined} image={face} data-tile-id={`person:${person.id}`} onClick={() => onOpen(person)} {...rest} />;
 }
 
 /** Who plays in a title, as a row of faces. */

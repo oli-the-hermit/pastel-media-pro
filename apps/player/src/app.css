@@ -488,6 +488,11 @@ body {
   font-size: var(--ps-font-size-3xl);
 }
 
+/* A page open over another (a title's, someone's, a saga's): the wrapper draws nothing, it only says which tab's tiles are its own. */
+.mp-over {
+  display: contents;
+}
+
 /* A saga's page: what it is, its name, and what there is of it here. */
 .mp-saga {
   display: flex;
