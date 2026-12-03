@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import {
   AlbumPage, Button, Combobox, EmptyState, IconButton, IconEdit, IconMusic, IconPlus, IconQueue, IconTrash, TextButton, TitleGrid, TitleTile,
   type Album, type ComboboxOption,
@@ -43,7 +43,7 @@ function albumsOf(tracks: LibTrack[], songs: Songs, few = 4): string[] {
  * A playlist as a tile: its name, how many songs it holds, and the covers of its first four different albums as
  * a mosaic (the first one alone when there are fewer).
  */
-function PlaylistTile({ playlist, songs, onOpen }: { playlist: Playlist; songs: Songs; onOpen: () => void }) {
+function PlaylistTile({ playlist, songs, onOpen, ...rest }: { playlist: Playlist; songs: Songs; onOpen: () => void } & Pick<ButtonHTMLAttributes<HTMLButtonElement>, 'tabIndex'>) {
   const tracks = songsOf(playlist, songs);
   const albums = albumsOf(tracks, songs);
   const covers = useCovers(albums);
@@ -55,6 +55,7 @@ function PlaylistTile({ playlist, songs, onOpen }: { playlist: Playlist; songs: 
       icon={<IconQueue size={28} />}
       data-tile-id={String(playlist.id)}
       onClick={onOpen}
+      {...rest}
     />
   );
 }

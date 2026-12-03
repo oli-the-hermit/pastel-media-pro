@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  AccountMenu, AppShell, AppShellPage, EmptyState, IconLogOut, IconPlay, Modal, NavRail, NowPlayingBar, ToastRegion, useDrawer, useToasts,
+  AccountMenu, AppShell, AppShellPage, EmptyState, IconLogOut, IconPlay, Modal, NavRail, NowPlayingBar, ToastRegion, useDrawer, useSpatialFocus, useToasts,
 } from '@pastel-studio/react';
 import { ImportProvider } from './media/import/ImportFlow';
 import { ImportQueue } from './media/import/ImportQueue';
@@ -92,6 +92,9 @@ function Main({ launchedWithFiles }: { launchedWithFiles: boolean }) {
   }, [pages, page, go]);
 
   usePlayerShortcuts(playback);
+  // The arrow keys go from one row, grid or button of a page to the next (ux.md §6). Never on the player: its keys
+  // are the video's.
+  const arrows = useSpatialFocus();
 
   const { error, clearError, skipped, clearSkipped, playOpened } = playback;
   useEffect(() => {
@@ -188,7 +191,7 @@ function Main({ launchedWithFiles }: { launchedWithFiles: boolean }) {
         }
       >
         {pages.map(({ key }) => (
-          <AppShellPage key={key} active={key === page} fill={key === 'player' && video}>
+          <AppShellPage key={key} active={key === page} fill={key === 'player' && video} data-mp-page={key === page ? 'active' : 'idle'} {...(key === 'player' ? {} : arrows)}>
             <PageContent page={key} library={library} onOpenFiles={openFiles} onLeaveVideo={leaveVideo} />
           </AppShellPage>
         ))}
