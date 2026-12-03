@@ -48,6 +48,8 @@ export function RemoveTitle({ title, onClose }: { title: { name: string; paths: 
 }
 
 const day = (seconds: number) => new Date(seconds * 1000).toLocaleDateString();
+/** A file's folder as a person writes it: without the prefix Windows puts before a long path. */
+const shownFolder = (path: string) => folderOf(path).replace(/^\\\\\?\\/, '');
 
 /** Settings → Library: the files that were removed, each to bring back. */
 export function RemovedFiles() {
@@ -80,7 +82,7 @@ export function RemovedFiles() {
               {r.kind === 'audio' ? <IconFileAudio size={18} /> : <IconFileVideo size={18} />}
               <span className="mp-folder-text">
                 <span className="mp-folder-path">{r.fileName}</span>
-                <span className="mp-folder-facts">{[folderOf(r.path), strings.removed.when(day(r.removedAt)), r.missing ? strings.removed.gone : ''].filter(Boolean).join(' · ')}</span>
+                <span className="mp-folder-facts">{[shownFolder(r.path), strings.removed.when(day(r.removedAt)), r.missing ? strings.removed.gone : ''].filter(Boolean).join(' · ')}</span>
               </span>
               <IconButton label={strings.removed.bringBack(r.fileName)} onClick={() => back([r.path])}>
                 <IconUndo size={16} />

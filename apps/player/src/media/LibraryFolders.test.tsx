@@ -73,15 +73,16 @@ describe('Settings → Library', () => {
   });
 
   it('lists the files that were removed from the library, and brings one back, or all', async () => {
-    const gone = (name: string, more: Partial<Removed> = {}): Removed => ({ path: `E:\\Videos\\${name}`, fileName: name, kind: 'video', removedAt: 1_700_000_000, missing: false, ...more });
+    const gone = (name: string, more: Partial<Removed> = {}): Removed => ({ path: `\\\\?\\E:\\Videos\\${name}`, fileName: name, kind: 'video', removedAt: 1_700_000_000, missing: false, ...more });
     const calls = desktop([], [gone('Heat.1995.720p.mkv'), gone('a.flac', { kind: 'audio', missing: true })]);
     render(<LibraryFoldersSettings />);
     const row = (await screen.findByText('Heat.1995.720p.mkv')).closest('li') as HTMLElement;
+    // Its folder, as a person writes it: without the prefix Windows puts before a long path
     expect(within(row).getByText(/^E:\\Videos · /)).toBeTruthy();
     // One that is no longer where it was says so
     expect(screen.getByText(new RegExp(strings.removed.gone))).toBeTruthy();
     await userEvent.click(screen.getByRole('button', { name: strings.removed.bringBack('Heat.1995.720p.mkv') }));
-    expect(calls).toContainEqual(['file_restore', { paths: ['E:\\Videos\\Heat.1995.720p.mkv'] }]);
+    expect(calls).toContainEqual(['file_restore', { paths: ['\\\\?\\E:\\Videos\\Heat.1995.720p.mkv'] }]);
     expect(screen.queryByText('Heat.1995.720p.mkv')).toBeNull();
     expect(screen.getByText('a.flac')).toBeTruthy();
   });
