@@ -164,6 +164,7 @@ pub fn cache_set_cap(app: AppHandle, mb: u64) -> Result<CacheInfo, String> {
 pub fn cache_clear(app: AppHandle) -> Result<CacheInfo, String> {
     library::ensure_ready(&app)?;
     crate::frames::forget_queue(&app);
+    crate::scrub::clear(&app);
     let now = {
         let db = app.state::<Db>();
         let conn = db.conn()?;
