@@ -155,6 +155,8 @@ export interface LibVersion {
   edition: string | null;
   /** Its files, when this copy is in several: as `LibVideo.parts`. */
   parts?: LibPart[];
+  /** It is with the film by its name alone and much shorter than it: it may be something else (an episode). */
+  doubt?: boolean;
 }
 
 /** What a title was called before the person gave it a name or a year of their own (Edit details). */
@@ -264,6 +266,19 @@ export function useLibrary(needed: boolean): Library | null {
     };
   }, [asked, source, seen]);
   return library;
+}
+
+/** How often the library changed: for what is read beside it (the removed files) and must be read again then. */
+export function useLibraryChanges(): number {
+  const [seen, setSeen] = useState(version);
+  useEffect(() => {
+    const follow = () => setSeen(version);
+    changed.add(follow);
+    return () => {
+      changed.delete(follow);
+    };
+  }, []);
+  return seen;
 }
 
 /** Whether this build can add folders: the desktop app. */

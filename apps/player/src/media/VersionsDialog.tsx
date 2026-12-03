@@ -1,15 +1,17 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
-  Button, Checkbox, Combobox, Field, formatBytes, formatDuration, IconFileVideo, MediaBadge, Modal, SegmentedControl, TextInput, type ComboboxOption,
+  Button, Checkbox, Combobox, Field, formatBytes, formatDuration, FormActions, IconCopy, IconFileVideo, IconMonitor, IconShare, IconTrash, IconWarning, ListPickerPanel, MediaBadge, Menu, Modal,
+  SegmentedControl, TextInput, tidyMenuItems, type ComboboxOption, type MenuItem,
 } from '@pastel-studio/react';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
-import { joinFiles, labelVersion, partFiles, splitFiles } from './corrections';
-import { useLibrary, usePosters, type LibVersion, type LibVideo } from './library';
+import { joinFiles, labelVersion, moveFiles, partFiles, splitFiles } from './corrections';
+import { useLibrary, usePosters, type LibSeries, type LibVersion, type LibVideo } from './library';
 import { firstFew, matcher } from './listing';
 import { MarkDialog } from './MarkDialog';
 import { filesOf, hasFile, partsOf } from './parts';
 import { quality, versionText } from './quality';
+import { useRemove } from './removing';
 import { isClip, videoName } from './streaming';
 
 /** A film's copies: its versions, or the only one it has. */
@@ -18,6 +20,15 @@ function copiesOf(film: LibVideo): LibVersion[] {
   const { id, path, fileName, width = null, height = null, size = 0, hdr, missing = false, parts } = film;
   return [{ id, path, fileName, duration: film.duration ?? null, width, height, size, hdr, missing, edition: null, parts }];
 }
+
+/** A file, as what is done to it needs it. */
+interface Named {
+  path: string;
+  fileName: string;
+}
+
+/** The files of one copy: its parts, or itself. */
+const copyFiles = (copy: LibVersion): Named[] => partsOf(copy)?.map((p) => ({ path: p.path, fileName: p.fileName })) ?? [{ path: copy.path, fileName: copy.fileName }];
 
 /** One file as the dialog lists it: the copy it is of, and which of that copy's parts it is. */
 interface Row {
@@ -40,8 +51,11 @@ function rowsOf(film: LibVideo): Row[] {
   });
 }
 
-/** One file: to pick, and its copy to call as the person likes. */
-function FileRow({ row, picked, order, onPick, named, onName }: {
+/** A file of a film as the video What is this? is asked about: that file alone, not the film's other copies. */
+const asFile = (film: LibVideo, file: Named): LibVideo => ({ ...film, path: file.path, fileName: file.fileName, versions: [], parts: undefined, marked: false });
+
+/** One file: to pick, its copy to call as the person likes, and what else can be done with that copy. */
+function FileRow({ row, picked, order, onPick, named, onName, menu }: {
   row: Row;
   picked: boolean;
   /** Its place among the files ticked, when several are: the order they would play in as parts. */
@@ -49,9 +63,11 @@ function FileRow({ row, picked, order, onPick, named, onName }: {
   onPick: (on: boolean) => void;
   named: boolean;
   onName: (text: string) => void;
+  /** What can be done with its copy: with the copy's first file. */
+  menu: MenuItem[];
 }) {
   const { copy } = row;
-  // A copy's name, its badge and its picture's facts are said once, with its first file.
+  // A copy's name, its badge, its menu and its picture's facts are said once, with its first file.
   const first = row.part === null || row.part === 1;
   const [text, setText] = useState(copy.label ?? '');
   useEffect(() => setText(copy.label ?? ''), [copy.label]);
@@ -68,17 +84,20 @@ function FileRow({ row, picked, order, onPick, named, onName }: {
       <span className="mp-file-badge">{badge ? <MediaBadge title={badge.name}>{badge.short}</MediaBadge> : undefined}</span>
       <div className="mp-file-main">
         {named && first ? (
-          <TextInput
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            onBlur={save}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') save();
-            }}
-            placeholder={versionText(copy)}
-            aria-label={strings.versions.nameOf(row.fileName)}
-            maxLength={80}
-          />
+          <label className="mp-file-named">
+            <span>{strings.versions.nameLabel}</span>
+            <TextInput
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              onBlur={save}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') save();
+              }}
+              placeholder={versionText(copy)}
+              aria-label={strings.versions.nameOf(row.fileName)}
+              maxLength={80}
+            />
+          </label>
         ) : undefined}
         <span className="mp-file-name" title={row.path}>
           {row.fileName}
@@ -90,20 +109,97 @@ function FileRow({ row, picked, order, onPick, named, onName }: {
             row.size > 0 ? formatBytes(row.size) : '',
             first ? (copy.hdr ?? '') : '',
             row.missing ? strings.missing.short : '',
+            first && copy.doubt ? strings.doubt.short : '',
           ].filter(Boolean).join(' · ')}
         </span>
       </div>
+      {first ? <Menu align="end" ariaLabel={strings.versions.menuOf(row.fileName)} triggerSize="sm" items={menu} /> : undefined}
+    </div>
+  );
+}
+
+/** Where a copy goes: one of the library's other films (it becomes a version of it) or one of its series. */
+function MoveForm({ file, from, onFilm, onSeries, onClose }: {
+  file: string;
+  from: LibVideo;
+  onFilm: (film: LibVideo) => void;
+  onSeries: (series: LibSeries) => void;
+  onClose: () => void;
+}) {
+  const library = useLibrary(true);
+  const [to, setTo] = useState<string | null>(null);
+  const films = useMemo(() => (library?.movies ?? []).filter((m) => !isClip(m) && m.id !== from.id), [library, from.id]);
+  const series = useMemo(() => (library?.series ?? []).filter((s) => s.key), [library]);
+  const options = useMemo(
+    () =>
+      [
+        ...films.map((m) => ({ value: `film:${m.id}`, label: videoName(m), meta: [strings.versions.film, m.year ? String(m.year) : ''].filter(Boolean).join(' · ') })),
+        ...series.map((s) => ({ value: `series:${s.key}`, label: s.title || strings.videos.unknownSeries, meta: `${strings.versions.series} · ${strings.videos.episodes(s.episodes.length)}` })),
+      ].sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true })),
+    [films, series],
+  );
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    const film = films.find((m) => `film:${m.id}` === to);
+    const show = series.find((s) => `series:${s.key}` === to);
+    if (film) onFilm(film);
+    else if (show) onSeries(show);
+  };
+  return (
+    <form className="mp-form" onSubmit={submit}>
+      <p className="mp-match-count">{strings.versions.moveHint(file)}</p>
+      <ListPickerPanel className="mp-series-picker" label={strings.versions.moveSearch} options={options} stateOf={(value) => value === to} onChange={(value, on) => setTo(on ? value : null)} autoFocus />
+      <FormActions dirty onCancel={onClose} primaryLabel={strings.versions.moveGo} primaryDisabled={!to} />
+    </form>
+  );
+}
+
+/**
+ * Files that are with a film by their names alone and much shorter than it: often episodes of a series named like
+ * the film. Said on the film's page and over its files, with the three things to do about it.
+ */
+export function DoubtNote({ film }: { film: LibVideo }) {
+  const notify = useNotify();
+  const [marking, setMarking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const versions = film.versions;
+  const files = useMemo(() => (versions ?? []).filter((v) => v.doubt).flatMap(copyFiles), [versions]);
+  // The same list from one render to the next: What is this? keeps what was written beside each.
+  const rest = useMemo(() => files.slice(1), [files]);
+  if (files.length === 0) return null;
+  const paths = files.map((f) => f.path);
+  const sure = (versions ?? []).filter((v) => !v.doubt).flatMap(copyFiles).map((f) => f.path);
+  const run = (work: Promise<void>, said: string) => {
+    setBusy(true);
+    void work.then(() => notify(said, 'success'), (e) => notify(strings.match.failed(String(e)), 'error')).finally(() => setBusy(false));
+  };
+  return (
+    <div className="mp-look-note" role="note">
+      <IconWarning size={18} />
+      <span>{strings.doubt.note(files.length)}</span>
+      <Button size="sm" disabled={busy} onClick={() => setMarking(true)}>
+        {strings.doubt.episodes(files.length)}
+      </Button>
+      <Button size="sm" variant="tonal" disabled={busy} onClick={() => run(splitFiles(paths, false, ''), strings.doubt.apartDone(files.length))}>
+        {strings.doubt.apart}
+      </Button>
+      {/* The person's word puts them with the film: with its other files, or with the first of them. */}
+      <Button size="sm" variant="tonal" disabled={busy} onClick={() => run(joinFiles(sure.length > 0 ? sure : paths.slice(0, 1), paths), strings.doubt.kept(files.length))}>
+        {strings.doubt.keep(files.length)}
+      </Button>
+      <MarkDialog video={marking ? asFile(film, files[0]) : null} others={rest} onClose={() => setMarking(false)} />
     </div>
   );
 }
 
 /**
- * A title's files: what each version is called; files that are not versions of it moved to a title of their own (or
- * made episodes of a series); files that are one film in several parts said to be so, or not; and another title's
- * files put with it. Nothing here touches a file.
+ * A title's files: what each version is called; a copy moved to another title, made an episode, made a title of its
+ * own or removed from the library, from its own menu; several ticked files moved out together or said to be one
+ * film in several parts; and another title's files put with it. Nothing here touches a file.
  */
 function Files({ film, onClose }: { film: LibVideo; onClose: () => void }) {
   const notify = useNotify();
+  const remove = useRemove();
   const library = useLibrary(true);
   // As the library has it now: a name that was just written is in it, and files that were just made parts.
   const current = library?.movies.find((m) => m.id === film.id || hasFile(m, { path: film.path })) ?? film;
@@ -114,28 +210,61 @@ function Files({ film, onClose }: { film: LibVideo; onClose: () => void }) {
   const [how, setHow] = useState<'together' | 'each'>('together');
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
-  const [episodes, setEpisodes] = useState(false);
+  // What is asked about: files to say what they are (in a series already picked, or on Episode), and a copy to move.
+  const [marking, setMarking] = useState<{ files: Named[]; series?: LibSeries; alone?: boolean } | null>(null);
+  const [moving, setMoving] = useState<LibVersion | null>(null);
+  // One file from its own menu: the rest of its folder is offered, as What is this? does. Several: the others of them.
+  const withIt = useMemo(() => (marking?.alone ? undefined : marking?.files.slice(1)), [marking]);
   // In the order they were ticked: the order parts play in.
   const chosen = useMemo(() => picked.flatMap((p) => rows.filter((r) => r.path === p)), [picked, rows]);
-  const first = chosen[0];
-  const rest = useMemo(() => chosen.slice(1), [chosen]);
   const all = chosen.length === rows.length;
   const someParts = chosen.some((r) => r.part !== null);
 
   const failed = (e: unknown) => notify(strings.match.failed(String(e)), 'error');
-  const run = (work: Promise<void>, said: string, close = false) => {
+  /** `left`: how many of the title's files stay with it. With none, there is nothing more to show here. */
+  const run = (work: Promise<void>, said: string, left = rows.length) => {
     setBusy(true);
     void work
       .then(() => {
         notify(said, 'success');
         setPicked([]);
         setName('');
-        if (close) onClose();
+        if (left < 1) onClose();
       }, failed)
       .finally(() => setBusy(false));
   };
   const paths = chosen.map((f) => f.path);
-  const move = () => run(splitFiles(paths, how === 'together', chosen.length > 1 && how === 'each' ? '' : name), strings.versions.moved(chosen.length), rows.length - chosen.length < 1);
+  const move = () => run(splitFiles(paths, how === 'together', chosen.length > 1 && how === 'each' ? '' : name), strings.versions.moved(chosen.length), rows.length - chosen.length);
+
+  const menuOf = (copy: LibVersion): MenuItem[] => {
+    const files = copyFiles(copy);
+    const own = files.map((f) => f.path);
+    const left = rows.length - files.length;
+    return tidyMenuItems([
+      { key: 'move', label: strings.versions.moveTo, icon: <IconShare size={16} />, disabled: busy, onSelect: () => setMoving(copy) },
+      { key: 'episode', label: strings.versions.episode, icon: <IconMonitor size={16} />, disabled: busy, onSelect: () => setMarking({ files, alone: true }) },
+      // The only copy is a title of its own already.
+      ...(copies.length > 1 ? [{ key: 'own', label: strings.versions.own, icon: <IconCopy size={16} />, disabled: busy, onSelect: () => run(splitFiles(own, true, ''), strings.versions.moved(1), left) }] : []),
+      { key: 'line', divider: true },
+      {
+        key: 'remove',
+        label: strings.versions.remove,
+        icon: <IconTrash size={16} />,
+        danger: true,
+        disabled: busy,
+        onSelect: () => {
+          setBusy(true);
+          void remove(own, copy.fileName)
+            .then((done) => {
+              setPicked([]);
+              if (done && left < 1) onClose();
+            })
+            .finally(() => setBusy(false));
+        },
+      },
+    ]);
+  };
+  const moved = moving ? copyFiles(moving) : [];
 
   const others = useMemo(() => {
     const match = matcher(query);
@@ -158,6 +287,7 @@ function Files({ film, onClose }: { film: LibVideo; onClose: () => void }) {
   return (
     <div className="mp-form">
       <p className="mp-match-count">{rows.length > 1 ? strings.versions.hint : strings.versions.hintOne}</p>
+      <DoubtNote film={current} />
       <div role="list" aria-label={strings.versions.files(rows.length)} className="mp-files">
         {rows.map((r) => (
           <FileRow
@@ -168,6 +298,7 @@ function Files({ film, onClose }: { film: LibVideo; onClose: () => void }) {
             order={picked.length > 1 && picked.includes(r.path) ? picked.indexOf(r.path) + 1 : null}
             onPick={(on) => setPicked(on ? [...picked, r.path] : picked.filter((p) => p !== r.path))}
             onName={(text) => void labelVersion(r.copy.path, text).catch(failed)}
+            menu={menuOf(r.copy)}
           />
         ))}
       </div>
@@ -195,7 +326,7 @@ function Files({ film, onClose }: { film: LibVideo; onClose: () => void }) {
                 </Field>
               ) : undefined}
               <div className="mp-files-actions">
-                <Button disabled={busy} onClick={() => setEpisodes(true)}>
+                <Button disabled={busy} onClick={() => setMarking({ files: chosen })}>
                   {strings.versions.episodes}
                 </Button>
                 <Button variant="primary" disabled={busy} onClick={move}>
@@ -231,10 +362,30 @@ function Files({ film, onClose }: { film: LibVideo; onClose: () => void }) {
         <span />
         <Button onClick={onClose}>{strings.details.close}</Button>
       </div>
+      <Modal isOpen={moving !== null} title={strings.versions.moveTitle} onClose={() => setMoving(null)} wide>
+        {moving ? (
+          <MoveForm
+            key={moving.path}
+            file={moving.fileName}
+            from={current}
+            onClose={() => setMoving(null)}
+            onFilm={(to) => {
+              setMoving(null);
+              run(moveFiles(moved.map((f) => f.path), filesOf(to).map((f) => f.path)), strings.versions.movedTo(videoName(to)), rows.length - moved.length);
+            }}
+            onSeries={(series) => {
+              setMoving(null);
+              setMarking({ files: moved, series });
+            }}
+          />
+        ) : undefined}
+      </Modal>
       <MarkDialog
-        video={episodes && first ? { ...film, path: first.path, fileName: first.fileName, versions: [], parts: undefined, marked: false } : null}
-        others={rest}
-        onClose={() => setEpisodes(false)}
+        video={marking ? asFile(film, marking.files[0]) : null}
+        series={marking?.series}
+        others={withIt}
+        episode
+        onClose={() => setMarking(null)}
         onDone={onClose}
       />
     </div>
