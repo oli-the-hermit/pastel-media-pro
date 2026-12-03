@@ -132,7 +132,7 @@ function OpenWatchlist({ list, shelves, onOpen, onBack }: { list: Watchlist; she
   return (
     <div className="mp-page">
       <div className="mp-page-head">
-        <TextButton onClick={onBack} autoFocus>
+        <TextButton onClick={onBack} autoFocus data-back>
           {strings.watchlists.all}
         </TextButton>
         <Combobox

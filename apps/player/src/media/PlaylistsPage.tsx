@@ -131,7 +131,7 @@ function OpenPlaylist({ playlist, library, songs, onBack }: { playlist: Playlist
   return (
     <div className="mp-page">
       <div className="mp-page-head">
-        <TextButton onClick={onBack} autoFocus>
+        <TextButton onClick={onBack} autoFocus data-back>
           {strings.playlists.all}
         </TextButton>
         <Combobox

@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
@@ -129,5 +129,84 @@ describe('The video’s Back button', () => {
     expect(document.querySelector('.mp-video')!.className).not.toContain('has-picture');
     expect(document.documentElement.classList.contains('mp-video-on')).toBe(false);
     expect(document.querySelector('.ps-app-shell')!.getAttribute('data-surface')).toBe('solid');
+  });
+});
+
+describe('Esc and Backspace', () => {
+  const page = (name: string) => screen.queryByRole('heading', { name });
+
+  it('go back from a title’s page to the shelf, with the focus on its tile, and do nothing with no page open', async () => {
+    const user = await openStreaming('movies');
+    await user.click(screen.getByText('Heat'));
+    expect(page('Heat')).toBeTruthy();
+    await user.keyboard('{Escape}');
+    expect(page('Heat')).toBeNull();
+    expect(document.activeElement?.textContent).toContain('Heat');
+    // Nothing is open over the shelf: the keys are left alone.
+    await user.keyboard('{Escape}{Backspace}');
+    expect(heading()).toBe(strings.pages.streaming.label);
+    expect(screen.getByRole('radio', { name: strings.streaming.views.movies.label }).getAttribute('aria-checked')).toBe('true');
+    // The tile has the focus: Enter opens it again, and Backspace goes back as Esc does.
+    await user.keyboard('{Enter}');
+    expect(page('Heat')).toBeTruthy();
+    await user.keyboard('{Backspace}');
+    expect(page('Heat')).toBeNull();
+    expect(document.activeElement?.textContent).toContain('Heat');
+  });
+
+  it('go from an episode’s page to its series, as its Back button does, then to the shelf', async () => {
+    const user = await openStreaming('series');
+    await user.click(screen.getByText('Dark'));
+    await user.click(screen.getByText(strings.videos.episodeRow(1, 'Secrets')));
+    expect(page('Secrets')).toBeTruthy();
+    await user.keyboard('{Escape}');
+    expect(page('Secrets')).toBeNull();
+    expect(screen.getByRole('button', { name: strings.videos.allSeries })).toBeTruthy();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('button', { name: strings.videos.allSeries })).toBeNull();
+  });
+
+  it('leave the video as its Back button does, and the focus goes back to what played it', async () => {
+    const user = await openStreaming('movies');
+    await user.click(screen.getByText('Heat'));
+    await user.click(screen.getByRole('button', { name: strings.videos.play }));
+    expect(player()).toBeTruthy();
+    await user.keyboard('{Escape}');
+    expect(player()).toBeNull();
+    expect(heading()).toBe(strings.pages.streaming.label);
+    // The film's page is still open, and one more Esc leaves that.
+    expect(page('Heat')).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: strings.videos.play })));
+    await user.keyboard('{Escape}');
+    expect(page('Heat')).toBeNull();
+  });
+
+  it('close the list of episodes before they leave the video', async () => {
+    const user = await openStreaming('series');
+    await user.click(screen.getByText('Dark'));
+    await user.click(screen.getByText(strings.videos.episodeRow(1, 'Secrets')));
+    await user.click(screen.getByRole('button', { name: strings.videos.play }));
+    const episodes = () => within(player()!).getByRole('button', { name: strings.watch.episodes });
+    await user.click(episodes());
+    expect(episodes().getAttribute('aria-pressed')).toBe('true');
+    await user.keyboard('{Backspace}');
+    expect(player()).toBeTruthy();
+    expect(episodes().getAttribute('aria-pressed')).toBe('false');
+    await user.keyboard('{Backspace}');
+    expect(player()).toBeNull();
+    expect(page('Secrets')).toBeTruthy();
+  });
+
+  it('are not Back while typing: a slash goes to the search field, and Backspace there deletes', async () => {
+    const user = await openStreaming('movies');
+    await user.click(screen.getByText('Heat'));
+    await user.keyboard('{Escape}');
+    await user.keyboard('/');
+    const search = screen.getByPlaceholderText(strings.streaming.search) as HTMLInputElement;
+    expect(document.activeElement).toBe(search);
+    expect(search.value).toBe('');
+    await user.keyboard('he/{Backspace}');
+    expect(search.value).toBe('he');
+    expect(heading()).toBe(strings.pages.streaming.label);
   });
 });

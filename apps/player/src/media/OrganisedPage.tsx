@@ -86,7 +86,7 @@ export function OrganisedPage({ by, shelves, history, onOpenFilm, onOpenSeries, 
   return (
     <div className="mp-page">
       <div>
-        <TextButton onClick={onBack} autoFocus>
+        <TextButton onClick={onBack} autoFocus data-back>
           {backLabel}
         </TextButton>
       </div>
