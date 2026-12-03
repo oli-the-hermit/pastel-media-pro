@@ -65,6 +65,12 @@ export const joinFiles = (host: string[], paths: string[]) => invoke<void>('file
 export const partFiles = (paths: string[], parts: boolean) => invoke<void>('files_parts', { paths, parts });
 /** What a version is called; nothing for what its file says. */
 export const labelVersion = (path: string, text: string) => invoke<void>('version_label', { path, text: text.trim() || null });
+/** The kind of clip these files are (which makes them clips); nothing lets the app say again. */
+export const setClipKind = (paths: string[], kind: 'music' | 'web' | 'home' | 'short' | null) => invoke<void>('clip_kind_set', { paths, kind });
+/** A file is an extra of the film `of` (by any of that film's files); with none, it is no extra, whatever its name says. */
+export const setExtra = (path: string, of: string | null) => invoke<void>('extra_set', { path, of });
+/** The app says again whether a file is an extra. */
+export const forgetExtra = (path: string) => invoke<void>('extra_forget', { path });
 /** A title to edit: a film or an episode by its file's path, a series by its key. */
 export interface EditWhat {
   kind: 'movie' | 'show' | 'episode';

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Play } from './history';
 import type { LibSeries, LibVersion, LibVideo } from './library';
 import {
-  buildHome, sagasOf, episodesOf, genresOf, keep, nextEpisode, searchEpisodes, searchStreaming, seriesState, shelve, sortSeries, sortVideos, suggestStreaming, videoState, withPeople,
+  buildHome, clipKindsIn, sagasOf, episodesOf, genresOf, keep, nextEpisode, searchEpisodes, searchStreaming, seriesState, shelve, sortSeries, sortVideos, suggestStreaming, videoState, withPeople,
 } from './streaming';
 
 let n = 0;
@@ -284,4 +284,34 @@ it('gathers the films of a saga in the order they came out, where two or more ar
   // Home has a row of them
   expect(buildHome({ films, clips: [], series: [] }, new Map()).sagas.map((c) => c.id)).toEqual([3, 7]);
   expect(sagasOf([])).toEqual([]);
+});
+
+describe('clips', () => {
+  // As the desktop app sends them: on their shelf by its one rule, with a kind when it is sure of one
+  const talk = video('Talk', { year: 2024, duration: 2700, shelf: 'clip', clipKind: 'web', channel: 'Slow Talks' });
+  const song = video('Song', { duration: 240, shelf: 'clip', clipKind: 'music', channel: 'SomeBandVEVO', artist: 'Some Band' });
+  const phone = video('VID_0001', { duration: 40, shelf: 'clip', clipKind: 'short' });
+  const holiday = video('Holiday', { duration: 300, shelf: 'clip' });
+  const short = video('Meshes', { year: 1943, duration: 840, shelf: 'film' });
+  const found = shelve({ movies: [heat, talk, song, phone, holiday, short], series: [] });
+
+  it('are what the desktop app put on that shelf: a long download is one, a short film TMDB knows is not', () => {
+    expect([found.films, found.clips]).toEqual([[heat, short], [talk, song, phone, holiday]]);
+  });
+
+  it('have the kinds some clip is of, in the order of their tabs', () => {
+    expect(clipKindsIn(found.clips)).toEqual(['music', 'web', 'short']);
+    expect(clipKindsIn([holiday])).toEqual([]);
+  });
+
+  it('are found by who put them online, and a music video by its artist; a suggestion says who', () => {
+    expect(searchStreaming(found, 'slow talks').clips).toEqual([talk]);
+    expect(searchStreaming(found, 'some band').clips).toEqual([song]);
+    expect(searchStreaming(found, 'somebandv').clips).toEqual([song]);
+    expect(suggestStreaming(found, 'talk').map((s) => [s.kind, s.label, s.detail])).toEqual([['clip', 'Talk', 'Slow Talks']]);
+    expect(suggestStreaming(found, 'song').map((s) => s.detail)).toEqual(['Some Band']);
+    expect(suggestStreaming(found, 'holi').map((s) => s.detail)).toEqual(['']);
+    // A film is still told apart by its year
+    expect(suggestStreaming(found, 'mesh').map((s) => [s.kind, s.detail])).toEqual([['film', '1943']]);
+  });
 });

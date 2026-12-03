@@ -96,7 +96,7 @@ export const strings = {
   },
   /** What a shelf is narrowed by: one chip each, with a ticked list. */
   browse: {
-    filters: { decade: 'Decade', score: 'Score', picture: 'Picture', age: 'Age rating', label: 'Labels', collection: 'Collections' },
+    filters: { decade: 'Decade', score: 'Score', picture: 'Picture', age: 'Age rating', channel: 'Channel', label: 'Labels', collection: 'Collections' },
     decade: (start: string) => `${start}s`,
     scores: { '8': '8 and up', '7': '7 to 8', '6': '6 to 7', low: 'Under 6' },
     pictures: { '4k': '4K', fhd: 'Full HD', hd: 'HD', sd: 'SD', hdr: 'HDR' },
@@ -262,7 +262,8 @@ export const strings = {
     pictures: { any: 'Any picture', '720': '720p or better', '1080': '1080p or better', '2160': '4K' } as Record<string, string>,
     fileTypes: 'File types',
     fileType: (ext: string, n: number) => `${ext} (${n.toLocaleString()})`,
-    skipExtras: 'Leave out samples, trailers and extras',
+    /** Left in, a film's trailer or making-of is shown on that film's page (clips.rs), not on a shelf. */
+    skipExtras: 'Leave out samples, trailers and extras (left in, they show on their film’s page)',
     hideInLibrary: "Hide what's already in the library",
     finding: (n: number) => (n === 0 ? 'Finding files…' : `Finding files… ${n.toLocaleString()} so far`),
     found: (n: number) => (n === 1 ? '1 file found' : `${n.toLocaleString()} files found`),
@@ -429,6 +430,29 @@ export const strings = {
     countCollections: (n: number) => (n === 1 ? '1 collection' : `${n} collections`),
     labelDetail: (n: number) => (n === 1 ? 'Label · 1 title' : `Label · ${n} titles`),
     collectionDetail: (n: number) => (n === 1 ? 'Collection · 1 title' : `Collection · ${n} titles`),
+  },
+  /** Clips: their kinds, what yt-dlp wrote of a downloaded video, and a film's extras. */
+  clips: {
+    kindsLabel: 'Kind of clip',
+    all: 'All',
+    kinds: { music: 'Music videos', web: 'Web videos', home: 'Home videos', short: 'Shorts' },
+    /** One of a kind, over its name on its page. */
+    one: { music: 'Music video', web: 'Web video', home: 'Home video', short: 'Short' },
+    /** In the dialog that says what a file is. */
+    kind: 'Kind',
+    notSaid: 'Not said',
+    setKind: 'Kind of clip',
+    kindSet: (n: number) => (n === 1 ? 'Saved for 1 clip.' : `Saved for ${n} clips.`),
+    copyLink: 'Copy the link',
+    linkCopied: 'The link to its page was copied.',
+    uploaded: (day: string) => `Uploaded ${day}`,
+    extras: 'Extras',
+    extra: { trailer: 'Trailer', featurette: 'Featurette', behind: 'Behind the scenes', deleted: 'Deleted scene', interview: 'Interview', sample: 'Sample', other: 'Extra' },
+    notExtra: 'Not an extra',
+    notExtraDone: (name: string) => `“${name}” is on the Clips shelf now.`,
+    film: 'The film it belongs to',
+    findFilm: 'Find the film',
+    extraMenu: (name: string) => `More for ${name}`,
   },
   /** A title's files. */
   versions: {
@@ -841,7 +865,8 @@ export const strings = {
   mark: {
     title: 'What is this?',
     kind: 'What this file is',
-    kinds: { movie: 'Film', episode: 'Episode', clip: 'Clip' },
+    kinds: { movie: 'Film', episode: 'Episode', clip: 'Clip', extra: 'Extra' },
+    extraHint: 'A trailer, a making-of or a deleted scene: it shows on that film’s page, not on the Clips shelf.',
     series: 'Series',
     seriesSearch: 'Find a series, or name a new one',
     newSeries: 'New',

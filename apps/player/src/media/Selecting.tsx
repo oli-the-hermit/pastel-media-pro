@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { IconButton, IconChecklist, IconChevronDown, Menu, SelectionBar, TextButton, useSelection, type MenuItem, type Selection } from '@pastel-studio/react';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
@@ -79,7 +79,7 @@ export function SelectButton({ selecting }: { selecting: Selecting }) {
  * The bar of a selection: how many titles are ticked, and what can be done with them all. Labels and collections open
  * their pickers, which stay open over the selection; the rest act at once and say what they did.
  */
-export function SelectionActions({ selecting }: { selecting: Selecting }) {
+export function SelectionActions({ selecting, more }: { selecting: Selecting; /** One more action, of the shelf the selection is on, after the others. */ more?: ReactNode }) {
   const notify = useNotify();
   const dialogs = useOrganiseDialogs();
   const watchlistDialogs = useWatchlistDialogs();
@@ -142,6 +142,7 @@ export function SelectionActions({ selecting }: { selecting: Selecting }) {
       <TextButton disabled={none} onClick={watched}>
         {strings.organise.markWatched}
       </TextButton>
+      {more}
     </SelectionBar>
   );
 }
