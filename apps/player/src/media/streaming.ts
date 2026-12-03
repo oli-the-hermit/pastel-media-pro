@@ -53,12 +53,12 @@ export const clipKindsIn = (clips: LibVideo[]): ClipKind[] => CLIP_KINDS.filter(
  */
 export const isClip = (v: LibVideo) => (v.shelf ? v.shelf === 'clip' : v.duration != null && v.duration > 0 && v.duration < CLIP_MAX);
 
-/** A film as one of its versions: the same title, with that file's path, length and picture. */
+/** A film, or an episode, as one of its versions: the same title, with that file's path, length and picture. */
 export function asVersion(v: LibVideo, of: LibVersion): LibVideo {
   return { ...v, path: of.path, fileName: of.fileName, duration: of.duration, width: of.width, height: of.height, size: of.size, hdr: of.hdr, channels: of.channels, audio: of.audio, subtitles: of.subtitles, missing: of.missing, parts: of.parts };
 }
 
-/** A film with several versions is the one watched last, so it goes on there; before that, the best of them. */
+/** A film, or an episode, with several versions is the one watched last, so it goes on there; before that, the best of them. */
 function lastWatchedVersion(v: LibVideo, history: History): LibVideo {
   if (!v.versions || v.versions.length < 2) return v;
   const at = (x: LibVersion) => (x.missing ? 0 : Math.max(...(partsOf(x) ?? [x]).map((p) => history.get(p.path)?.lastPlayedAt ?? 0)));
@@ -66,12 +66,23 @@ function lastWatchedVersion(v: LibVideo, history: History): LibVideo {
   return at(last) > 0 ? asVersion(v, last) : v;
 }
 
+/** A series with each episode as the copy of it watched last, as a film is; the series itself when that changes nothing. */
+function standing(series: LibSeries, history: History): LibSeries {
+  let changed = false;
+  const episodes = series.episodes.map((e) => {
+    const now = lastWatchedVersion(e, history);
+    if (now !== e) changed = true;
+    return now;
+  });
+  return changed ? { ...series, episodes } : series;
+}
+
 const NO_HISTORY: History = new Map();
 
 /** The library's videos on their shelves. */
 export function shelve(library: Pick<Library, 'movies' | 'series'>, history: History = NO_HISTORY): Shelves {
   const movies = library.movies.map((v) => lastWatchedVersion(v, history));
-  return { films: movies.filter((v) => !isClip(v)), clips: movies.filter(isClip), series: library.series };
+  return { films: movies.filter((v) => !isClip(v)), clips: movies.filter(isClip), series: library.series.map((s) => standing(s, history)) };
 }
 
 export const videoName = (v: LibVideo) => v.title || v.fileName;
@@ -106,7 +117,7 @@ export function seriesState(series: LibSeries, history: History): WatchState {
 /** How much of a series was seen, 0 to 1: its episodes' own progress, together. */
 export function seriesProgress(series: LibSeries, history: History): number {
   if (series.episodes.length === 0) return 0;
-  return series.episodes.reduce((sum, e) => sum + progressOf(history.get(e.path)), 0) / series.episodes.length;
+  return series.episodes.reduce((sum, e) => sum + progressOf(playFor(e, history)), 0) / series.episodes.length;
 }
 
 /**
@@ -118,7 +129,7 @@ export function nextEpisode(series: LibSeries, history: History): LibVideo | nul
   // An episode whose file can't be found is never the one to go on with.
   const episodes = episodesOf(series).filter((e) => !e.missing);
   if (episodes.length === 0) return null;
-  const playedAt = (e: LibVideo) => history.get(e.path)?.lastPlayedAt ?? -1;
+  const playedAt = (e: LibVideo) => playFor(e, history)?.lastPlayedAt ?? -1;
   let last = -1;
   episodes.forEach((e, i) => {
     if (playedAt(e) >= 0 && (last < 0 || playedAt(e) >= playedAt(episodes[last]))) last = i;

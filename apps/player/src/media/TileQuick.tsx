@@ -97,7 +97,7 @@ export function QuickMenu({ title, history, onOpen, onHide, openAt }: { title: Q
       key: 'watched',
       label: watched ? strings.mine.markUnwatched : strings.mine.markWatched,
       icon: <IconCheck size={16} />,
-      onSelect: () => trying(markPlays(episode ? copyPaths(episode) : series ? series.episodes.map((e) => e.path) : copyPaths(video), !watched)),
+      onSelect: () => trying(markPlays(episode ? copyPaths(episode) : series ? series.episodes.flatMap(copyPaths) : copyPaths(video), !watched)),
     },
     {
       key: 'save',

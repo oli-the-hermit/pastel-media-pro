@@ -156,13 +156,14 @@ export function useTitles({ library, shelves, history, backLabel }: { library: L
       );
     }
   } else {
-    const show = library.series.find((s) => seriesKey(s) === top.id);
-    const episode = top.episode ? show?.episodes.find((e) => e.path === top.episode) : undefined;
+    const show = shelves.series.find((s) => seriesKey(s) === top.id);
+    // The same episode, whichever of its copies it is shown by now.
+    const episode = top.episode ? show?.episodes.find((e) => hasFile(e, { path: top.episode })) : undefined;
     const openEpisode = (e: LibVideo) => swap({ kind: 'series', id: top.id, episode: e.path });
     if (show && episode) {
       view = (
         <EpisodeTitle
-          key={episode.path}
+          key={top.episode}
           series={show}
           episode={episode}
           onOpen={openEpisode}

@@ -3,10 +3,13 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NotifyContext } from '../shell/notify';
 import { strings } from '../strings';
-import type { LibPart, LibVersion, LibVideo, Library } from './library';
+import type { LibPart, LibSeries, LibVersion, LibVideo, Library } from './library';
 import { VersionsDialog } from './VersionsDialog';
 
-const calls = vi.hoisted(() => ({ parts: vi.fn(), split: vi.fn(), label: vi.fn(), join: vi.fn(), move: vi.fn(), remove: vi.fn(), restore: vi.fn(), library: { movies: [] as LibVideo[] } }));
+const calls = vi.hoisted(() => ({
+  parts: vi.fn(), split: vi.fn(), label: vi.fn(), join: vi.fn(), move: vi.fn(), remove: vi.fn(), restore: vi.fn(), apart: vi.fn(),
+  library: { movies: [] as LibVideo[], series: [] as LibSeries[] },
+}));
 vi.mock('./corrections', async (original) => ({
   ...(await original<typeof import('./corrections')>()),
   partFiles: (paths: string[], parts: boolean) => calls.parts(paths, parts) as Promise<void>,
@@ -16,12 +19,14 @@ vi.mock('./corrections', async (original) => ({
   moveFiles: (paths: string[], host: string[]) => calls.move(paths, host) as Promise<void>,
   removeFiles: (paths: string[]) => calls.remove(paths) as Promise<number>,
   restoreFiles: (paths: string[]) => calls.restore(paths) as Promise<number>,
+  episodeApart: (paths: string[], apart: boolean) => calls.apart(paths, apart) as Promise<void>,
 }));
 vi.mock('./library', async (original) => {
   const real = await original<typeof import('./library')>();
-  // One object for one list of films, as the real library is: a new one at every render would be a change at every render.
+  // One object for one list of films and series, as the real library is: a new one at every render would be a change at every render.
   let read: Library | undefined;
-  const library = () => (read?.movies === calls.library.movies ? read : (read = { ...real.EMPTY_LIBRARY, movies: calls.library.movies }));
+  const library = () =>
+    read?.movies === calls.library.movies && read.series === calls.library.series ? read : (read = { ...real.EMPTY_LIBRARY, movies: calls.library.movies, series: calls.library.series });
   return { ...real, useLibrary: library, usePosters: (hashes: unknown[]) => hashes.map(() => null) };
 });
 
@@ -45,6 +50,7 @@ const doubted = film({
 
 function open(video: LibVideo, others: LibVideo[] = []) {
   calls.library.movies = [video, ...others];
+  calls.library.series = [];
   const notify = vi.fn();
   const close = vi.fn();
   render(
@@ -63,15 +69,16 @@ async function choose(user: ReturnType<typeof userEvent.setup>, file: string, it
   await user.click(screen.getByRole('menuitem', { name: item }));
 }
 
+beforeEach(() => {
+  for (const call of [calls.parts, calls.split, calls.label, calls.join, calls.move, calls.remove, calls.restore, calls.apart]) {
+    call.mockReset();
+    call.mockResolvedValue(undefined);
+  }
+  calls.remove.mockResolvedValue(1);
+  calls.restore.mockResolvedValue(1);
+});
+
 describe('A film’s files', () => {
-  beforeEach(() => {
-    for (const call of [calls.parts, calls.split, calls.label, calls.join, calls.move, calls.remove, calls.restore]) {
-      call.mockReset();
-      call.mockResolvedValue(undefined);
-    }
-    calls.remove.mockResolvedValue(1);
-    calls.restore.mockResolvedValue(1);
-  });
 
   it('lists the parts of a copy together, each with its number', () => {
     open(inParts);
@@ -175,5 +182,89 @@ describe('A film’s files', () => {
     expect(within(mark).getByRole('radio', { name: strings.mark.kinds.episode }).getAttribute('aria-checked')).toBe('true');
     expect(within(mark).getByText('Stalker 01.mkv')).toBeTruthy();
     expect(within(mark).getByText('Stalker 02.mkv')).toBeTruthy();
+  });
+});
+
+/** An episode of a series, in the folder of its show. */
+const episode = (id: string, n: number, fileName: string, more: Partial<LibVideo> = {}): LibVideo => ({
+  id, title: 'Dark', year: null, season: 1, episode: n, episodeTitle: null, fileName, path: `D:/TV/Dark/${fileName}`, ...more,
+});
+const show = (file: string) => ({ path: `D:/TV/Dark/${file}` });
+/** The first episode in two copies, the second in one; and the first with one of its copies listed on its own. */
+const twice = episode('v20', 1, 'Dark.S01E01.2160p.mkv', {
+  versions: [copy('v20', 'Dark.S01E01.2160p.mkv', show('Dark.S01E01.2160p.mkv')), copy('v21', 'Dark.S01E01.720p.mkv', { ...show('Dark.S01E01.720p.mkv'), height: 720, width: 1280 })],
+});
+const dark = (episodes: LibVideo[]): LibSeries => ({ id: 's0', key: 'dark', title: 'Dark', episodes });
+
+function openEpisode(of: LibVideo, series: LibSeries, films: LibVideo[] = []) {
+  calls.library.movies = films;
+  calls.library.series = [series];
+  const notify = vi.fn();
+  const close = vi.fn();
+  render(
+    <NotifyContext.Provider value={notify}>
+      <VersionsDialog film={of} series={series} onClose={close} />
+    </NotifyContext.Provider>,
+  );
+  return { user: userEvent.setup(), notify, close };
+}
+
+describe('An episode’s files', () => {
+  it('lists its copies, each with a name to give and what can be done with it', async () => {
+    const { user } = openEpisode(twice, dark([twice, episode('v22', 2, 'Dark.S01E02.mkv')]));
+    expect(screen.getByText(strings.versions.hintEpisode)).toBeTruthy();
+    expect(rows().map((r) => within(r).getByTitle(/Dark/).textContent)).toEqual(['Dark.S01E01.2160p.mkv', 'Dark.S01E01.720p.mkv']);
+    expect(screen.getAllByLabelText(strings.versions.nameLabel)).toHaveLength(2);
+    await user.click(screen.getByRole('button', { name: strings.versions.menuOf('Dark.S01E01.720p.mkv') }));
+    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual([strings.versions.moveTo, strings.versions.what, strings.versions.apart, strings.versions.remove]);
+    // Nothing of a film's: no other film's files to put with it
+    expect(screen.queryByText(strings.versions.join)).toBeNull();
+  });
+
+  it('lists a copy on its own, and the toast puts it back', async () => {
+    const { user, notify, close } = openEpisode(twice, dark([twice]));
+    await choose(user, 'Dark.S01E01.720p.mkv', strings.versions.apart);
+    expect(calls.apart).toHaveBeenCalledWith(['D:/TV/Dark/Dark.S01E01.720p.mkv'], true);
+    const [said, tone, options] = notify.mock.calls.at(-1) as [string, string, { action: { label: string; onClick: () => void } }];
+    expect([said, tone, options.action.label]).toEqual([strings.versions.apartDone('Dark.S01E01.720p.mkv'), 'success', strings.removed.undo]);
+    expect(close).not.toHaveBeenCalled();
+    options.action.onClick();
+    expect(calls.apart).toHaveBeenLastCalledWith(['D:/TV/Dark/Dark.S01E01.720p.mkv'], false);
+  });
+
+  it('says when a copy is listed on its own, and puts them together again', async () => {
+    const large = episode('v20', 1, 'Dark.S01E01.2160p.mkv');
+    const small = episode('v21', 1, 'Dark.S01E01.720p.mkv');
+    const { user, notify } = openEpisode(large, dark([large, small, episode('v22', 2, 'Dark.S01E02.mkv')]));
+    expect(screen.getByText(strings.versions.hintEpisodeOne)).toBeTruthy();
+    expect(screen.getByText(strings.versions.others(1))).toBeTruthy();
+    // The only copy here is an entry of its own already
+    await user.click(screen.getByRole('button', { name: strings.versions.menuOf('Dark.S01E01.2160p.mkv') }));
+    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual([strings.versions.moveTo, strings.versions.what, strings.versions.remove]);
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('button', { name: strings.versions.rejoin }));
+    expect(calls.apart).toHaveBeenCalledWith(['D:/TV/Dark/Dark.S01E01.2160p.mkv', 'D:/TV/Dark/Dark.S01E01.720p.mkv'], false);
+    expect(notify).toHaveBeenCalledWith(strings.versions.rejoined, 'success');
+  });
+
+  it('moves a copy to a film, and offers the series too', async () => {
+    const { user } = openEpisode(twice, dark([twice]), [solaris]);
+    await choose(user, 'Dark.S01E01.720p.mkv', strings.versions.moveTo);
+    const dialog = screen.getByRole('dialog', { name: strings.versions.moveTitle });
+    expect(within(dialog).getAllByRole('checkbox')).toHaveLength(2);
+    await user.click(within(dialog).getByRole('checkbox', { name: /Solaris/ }));
+    await user.click(within(dialog).getByRole('button', { name: strings.versions.moveGo }));
+    expect(calls.move).toHaveBeenCalledWith(['D:/TV/Dark/Dark.S01E01.720p.mkv'], ['D:/Films/Solaris.mkv']);
+  });
+
+  it('says files are the parts of one copy', async () => {
+    const { user, notify } = openEpisode(twice, dark([twice]));
+    await user.click(tick('Dark.S01E01.720p.mkv'));
+    // One ticked file that is no part: nothing to do with it here
+    expect(screen.queryByRole('button', { name: strings.versions.makePartsEpisode })).toBeNull();
+    await user.click(tick('Dark.S01E01.2160p.mkv'));
+    await user.click(screen.getByRole('button', { name: strings.versions.makePartsEpisode }));
+    expect(calls.parts).toHaveBeenCalledWith(['D:/TV/Dark/Dark.S01E01.720p.mkv', 'D:/TV/Dark/Dark.S01E01.2160p.mkv'], true);
+    expect(notify).toHaveBeenCalledWith(strings.versions.madePartsEpisode(2), 'success');
   });
 });

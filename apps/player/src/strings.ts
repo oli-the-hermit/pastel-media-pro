@@ -491,7 +491,12 @@ export const strings = {
     madeParts: (n: number) => `${n} files are one film in parts now.`,
     undidParts: 'They are files of their own now.',
     hintOne: 'This title has one file. Its menu moves it to another title, makes it an episode or removes it; other files of the same film can be put with it.',
+    /** For an episode: its copies are the files of its series with its season and number. */
+    hintEpisode: 'These files are copies of this episode. Name each one, or use its menu to move it to another title, say what it is, list it on its own or remove it. Tick files that are one copy in several parts.',
+    hintEpisodeOne: 'This episode has one file. Its menu moves it to another title, says what it is or removes it. Another file of the same series with the same season and number joins it here by itself.',
     files: (n: number) => (n === 1 ? '1 file' : `${n} files`),
+    /** On an episode's row, when it has several. */
+    copies: (n: number) => `${n} copies`,
     pick: (file: string) => `Pick ${file}`,
     nameOf: (file: string) => `Name of ${file}`,
     nameLabel: 'Version name',
@@ -506,6 +511,15 @@ export const strings = {
     series: 'Series',
     episode: 'Make it an episode…',
     own: 'A title of its own',
+    /** For a copy of an episode. */
+    what: 'What is this file?…',
+    apart: 'List it on its own',
+    apartDone: (file: string) => `${file} is listed on its own now.`,
+    others: (n: number) => (n === 1 ? 'Another copy of this episode is listed on its own.' : `${n} other copies of this episode are listed on their own.`),
+    rejoin: 'Put them together',
+    rejoined: 'They are one episode now.',
+    makePartsEpisode: 'These are parts of one copy',
+    madePartsEpisode: (n: number) => `${n} files are one copy in parts now.`,
     remove: 'Remove from the library',
     move: (n: number) => (n === 1 ? 'Move to its own title' : `Move ${n} files out`),
     moved: (n: number) => (n === 1 ? 'The file is a title of its own now.' : `${n} files were moved out.`),

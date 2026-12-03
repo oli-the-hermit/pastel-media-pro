@@ -195,7 +195,12 @@ function playedOf(library: Library, history: History, kind: 'videos' | 'songs'):
     for (const path of copyPaths(m)) videos.set(path, { video: m });
     for (const v of m.versions ?? []) for (const path of copyPaths(asVersion(m, v))) videos.set(path, { video: asVersion(m, v) });
   }
-  for (const series of library.series) for (const e of series.episodes) videos.set(e.path, { video: e, series });
+  for (const series of library.series) {
+    for (const e of series.episodes) {
+      for (const path of copyPaths(e)) videos.set(path, { video: e, series });
+      for (const v of e.versions ?? []) for (const path of copyPaths(asVersion(e, v))) videos.set(path, { video: asVersion(e, v), series });
+    }
+  }
   const songs = new Map(library.tracks.map((t) => [t.path, t]));
   // A film in parts is listed once, by its part played last, with what was watched of the whole film.
   const listed = new Set<string>();

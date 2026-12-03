@@ -78,5 +78,11 @@ describe('What plays next', () => {
     expect(neighbour(list, list[5])?.id).toBe('0-2');
     expect(neighbour(list, list[3], -1)?.id).toBe('1-1');
     expect(neighbour(list, episode(9, 9))).toBeNull();
+    // Another copy of an episode plays than the one the list shows it by: it is found by its files
+    const copies = { id: 'a', path: 'D:/1/3 big.mkv', fileName: '3 big.mkv', duration: 1, width: 1, height: 1, size: 1, missing: false, edition: null };
+    const two = episode(1, 3, { path: 'D:/1/3 big.mkv', versions: [copies, { ...copies, id: 'b', path: 'D:/1/3 small.mkv', fileName: '3 small.mkv' }] });
+    const series = [episode(1, 2), two, episode(1, 4)];
+    expect(neighbour(series, { ...two, id: 'elsewhere', path: 'D:/1/3 small.mkv' })?.id).toBe('1-4');
+    expect(neighbour(series, { ...two, id: 'elsewhere', path: 'D:/1/3 small.mkv' }, -1)?.id).toBe('1-2');
   });
 });

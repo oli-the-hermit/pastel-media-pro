@@ -114,7 +114,10 @@ function MarkForm({ video, series, chosen: picked, episode: asEpisode, onClose, 
         if (video.extraKind) await setExtra(video.path, null);
         return null;
       }
-      const files: MarkedFile[] = [{ path: video.path, season: numberOf(season), episode: numberOf(episode) }];
+      // An episode's copies are one episode: what is said of one is said of all. A film's files are not said to be
+      // one episode together: they are often several, taken for its versions.
+      const copies = series ? filesOf(video).map((f) => f.path) : [video.path];
+      const files: MarkedFile[] = (copies.includes(video.path) ? copies : [video.path]).map((path) => ({ path, season: numberOf(season), episode: numberOf(episode) }));
       if (withOthers) for (const o of others) if (o.checked) files.push({ path: o.path, season: numberOf(season), episode: numberOf(o.episode) });
       const key = await markVideos(files, { kind, title: into.name, year: null, series: into.key });
       // A new series' year and description are the person's own words about it (Edit details has them from now on).

@@ -4,6 +4,7 @@
  */
 import { strings } from '../strings';
 import type { LibVideo } from './library';
+import { hasFile } from './parts';
 
 /** An audio or subtitle track of the file that is open (the desktop app's `engine_tracks`). */
 export interface Track {
@@ -181,10 +182,11 @@ const sameEpisode = (a: LibVideo, b: LibVideo) => a.season === b.season && a.epi
 
 /**
  * What comes after (or before) a video in a list: the next one that can be played and is not another copy of the same
- * episode. A season's end goes on with the next season, never with the specials.
+ * episode. A season's end goes on with the next season, never with the specials. The video is found by any of its
+ * files: the copy that plays may be another than the one the list shows it by.
  */
 export function neighbour(list: LibVideo[], video: LibVideo, dir: 1 | -1 = 1): LibVideo | null {
-  const at = list.findIndex((v) => v.path === video.path);
+  const at = list.findIndex((v) => hasFile(v, video));
   if (at < 0) return null;
   for (let i = at + dir; i >= 0 && i < list.length; i += dir) {
     const v = list[i];
