@@ -888,7 +888,7 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
         .prepare(
             "SELECT f.id, f.path, t.title, t.artist, t.album_artist, t.album, t.track_no, t.disc_no, t.year, t.duration_ms, t.problem, f.added_at,
                     f.missing, f.place_id
-             FROM tracks t JOIN files f ON f.id = t.file_id",
+             FROM tracks t JOIN files f ON f.id = t.file_id WHERE f.removed_at IS NULL",
         )?
         .query_map([], |r| {
             let path: String = r.get(1)?;
@@ -929,7 +929,8 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
              LEFT JOIN metadata m ON m.id = (SELECT id FROM metadata WHERE file_id = f.id AND source IN ('nfo', 'sidecar', 'ytdlp')
                                              ORDER BY CASE source WHEN 'nfo' THEN 0 WHEN 'sidecar' THEN 1 ELSE 2 END LIMIT 1)
              LEFT JOIN metadata t ON t.file_id = f.id AND t.source = 'tmdb'
-             LEFT JOIN file_tech k ON k.file_id = f.id",
+             LEFT JOIN file_tech k ON k.file_id = f.id
+             WHERE f.removed_at IS NULL",
         )?
         .query_map([], |r| {
             let path: String = r.get(1)?;
@@ -1065,7 +1066,7 @@ fn same_film(conn: &Connection, parts: &Parts) -> rusqlite::Result<Same> {
              FROM metadata m JOIN files f ON f.id = m.file_id LEFT JOIN places p ON p.id = f.place_id
              LEFT JOIN videos v ON v.file_id = m.file_id
              LEFT JOIN lookups l ON l.kind = 'movie' AND l.key = CAST(m.file_id AS TEXT) LEFT JOIN overrides o ON o.file_id = m.file_id
-             WHERE m.source = 'tmdb' AND m.external_id IS NOT NULL
+             WHERE m.source = 'tmdb' AND m.external_id IS NOT NULL AND f.removed_at IS NULL
                AND m.external_id IN (SELECT external_id FROM metadata WHERE source = 'tmdb' GROUP BY external_id HAVING count(*) > 1)",
         )?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?)))?
@@ -1140,7 +1141,7 @@ pub fn part_sets(conn: &Connection) -> rusqlite::Result<Parts> {
         .query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?
         .collect::<rusqlite::Result<_>>()?;
     let files: Vec<(i64, String, Option<String>)> = conn
-        .prepare("SELECT f.id, f.path, p.path FROM files f LEFT JOIN places p ON p.id = f.place_id WHERE f.kind = 'video'")?
+        .prepare("SELECT f.id, f.path, p.path FROM files f LEFT JOIN places p ON p.id = f.place_id WHERE f.kind = 'video' AND f.removed_at IS NULL")?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
         .collect::<rusqlite::Result<_>>()?;
     let mut out = Parts::new();
