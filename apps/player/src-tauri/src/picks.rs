@@ -123,7 +123,7 @@ pub fn state(conn: &Connection, lib: &Library, what: &What) -> Result<Vec<Role>,
             let missing = s.episodes.iter().all(|e| e.missing);
             ([s.poster.as_ref(), s.backdrop.as_ref(), None], lib.automatic.get(&edits::series_key(s)), edits::of_series(conn, &s.key).map_err(failed)?, doc.map(|t| (Kind::Show, t)), missing)
         }
-        Target::Episode(e, id) => ([e.still.as_ref(), None, None], lib.automatic.get(&edits::episode_key(e)), edits::of_files(conn, &[*id]).map_err(failed)?, None, e.missing),
+        Target::Episode(e, ids) => ([e.still.as_ref(), None, None], lib.automatic.get(&edits::episode_key(e)), edits::of_files(conn, ids).map_err(failed)?, None, e.missing),
     };
     let language = online::language(conn);
     let mut out = vec![];

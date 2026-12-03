@@ -45,7 +45,7 @@ pub fn file_id(video_id: &str) -> Option<i64> {
     video_id.strip_prefix('v')?.parse().ok()
 }
 
-/// The files of a film as the library shows it: its versions and their parts, or itself.
+/// The files of a film, or of an episode, as the library shows it: its versions and their parts, or itself.
 pub fn film_files(m: &LibVideo) -> Vec<i64> {
     m.files().iter().filter_map(|f| file_id(f.id)).collect()
 }
@@ -110,7 +110,7 @@ pub fn of_series(conn: &Connection, key: &str) -> rusqlite::Result<Edits> {
     conn.prepare("SELECT field, value, source, tone, edited_at FROM series_edits WHERE key = ?1")?.query_map([key], |r| edit(r, 0))?.collect()
 }
 
-/// Writes one field of a film (on every one of its files) or of an episode (its one file).
+/// Writes one field of a film or of an episode: on every one of its files.
 pub fn set_files(conn: &Connection, ids: &[i64], field: &str, e: &Edit) -> rusqlite::Result<()> {
     let now = db::now();
     for id in ids {
@@ -180,7 +180,7 @@ fn settle(conn: &Connection, series: &[LibSeries]) -> rusqlite::Result<()> {
     let mut home: HashMap<i64, &str> = HashMap::new();
     let mut first: HashMap<&str, i64> = HashMap::new();
     for s in series {
-        for id in s.episodes.iter().filter_map(|e| file_id(&e.id)) {
+        for id in s.episodes.iter().flat_map(film_files) {
             home.insert(id, &s.key);
             first.entry(&s.key).or_insert(id);
         }
@@ -357,8 +357,10 @@ pub fn apply(conn: &Connection, lib: &mut Library) -> rusqlite::Result<()> {
             lib.automatic.insert(series_key(s), was);
         }
         for e in &mut s.episodes {
-            if let Some(edits) = file_id(&e.id).and_then(|id| files.get(&id)) {
-                let was = episode(e, edits, &kept);
+            // An episode in several copies: what was written for any of its files, the newest of it.
+            let edits = newest(&files, &film_files(e));
+            if !edits.is_empty() {
+                let was = episode(e, &edits, &kept);
                 lib.automatic.insert(episode_key(e), was);
             }
         }
@@ -423,7 +425,8 @@ pub struct Change {
 pub(crate) enum Target<'a> {
     Film(&'a LibVideo, Vec<i64>),
     Series(&'a LibSeries),
-    Episode(&'a LibVideo, i64),
+    /// An episode, and its files: what is written for it is on each of them, as a film's is.
+    Episode(&'a LibVideo, Vec<i64>),
 }
 
 /// Writes one field of a title, or lets go of it (`None`).
@@ -433,8 +436,8 @@ pub(crate) fn write(conn: &Connection, target: &Target, field: &str, edit: Optio
         (Target::Film(_, ids), None) => clear_files(conn, ids, field),
         (Target::Series(s), Some(e)) => set_series(conn, &s.key, field, e),
         (Target::Series(s), None) => clear_series(conn, &s.key, field),
-        (Target::Episode(_, id), Some(e)) => set_files(conn, &[*id], field, e),
-        (Target::Episode(_, id), None) => clear_files(conn, &[*id], field),
+        (Target::Episode(_, ids), Some(e)) => set_files(conn, ids, field, e),
+        (Target::Episode(_, ids), None) => clear_files(conn, ids, field),
     }
 }
 
@@ -442,7 +445,7 @@ pub(crate) fn target<'a>(lib: &'a Library, what: &What) -> Result<Target<'a>, St
     match what.kind.as_str() {
         "movie" => lib.movies.iter().find(|m| m.path == what.key || m.files().iter().any(|f| f.path == what.key)).map(|m| Target::Film(m, film_files(m))),
         "show" => lib.series.iter().find(|s| s.key == what.key).map(Target::Series),
-        "episode" => lib.series.iter().flat_map(|s| &s.episodes).find(|e| e.path == what.key).and_then(|e| Some(Target::Episode(e, file_id(&e.id)?))),
+        "episode" => lib.series.iter().flat_map(|s| &s.episodes).find(|e| e.path == what.key || e.files().iter().any(|f| f.path == what.key)).map(|e| Target::Episode(e, film_files(e))),
         _ => None,
     }
     .ok_or_else(|| "this title is not in the library".to_string())

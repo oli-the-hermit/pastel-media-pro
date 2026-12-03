@@ -133,6 +133,7 @@ pub fn run() {
             versions::files_split,
             versions::files_join,
             versions::files_move,
+            versions::episode_apart,
             versions::version_label,
             versions::files_parts,
             focus::image_focus,
