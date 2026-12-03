@@ -64,6 +64,20 @@ fn extra_name() -> &'static Regex {
     })
 }
 
+/// Whether a folder's name says it holds extras.
+pub fn extra_folder(name: &str) -> bool {
+    EXTRA_FOLDERS.contains(&name.to_lowercase().trim())
+}
+
+/// The word in a file's name (without its extension) that says it is an extra, in lower case: "trailer" of
+/// "Heat-trailer", and what comes before it ("heat"), which is empty for a file named only for what it is.
+pub fn extra_word(stem: &str) -> Option<(String, String)> {
+    let found = extra_name().find(stem)?;
+    let word = found.as_str().trim_matches(|c: char| "-._ ".contains(c)).to_lowercase();
+    let rest = if found.start() == 0 { &stem[found.end()..] } else { &stem[..found.start()] };
+    Some((word, rest.trim_matches(|c: char| "-._ ".contains(c)).to_lowercase()))
+}
+
 /// Whether a file is a sample, a trailer or another extra, by its name or its folder.
 pub fn is_extra(rel: &str) -> bool {
     let parts: Vec<&str> = rel.split('/').collect();

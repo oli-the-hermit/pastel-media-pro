@@ -20,8 +20,6 @@ use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
-/// Shorter than this and with no year in its name, a video is a clip or a home video: not looked up.
-const CLIP_SECONDS: f64 = 20.0 * 60.0;
 const ANNOUNCE_EVERY: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Debug, PartialEq)]
@@ -95,11 +93,7 @@ fn pending(conn: &Connection, lib: &Library) -> Vec<Job> {
     let (mut jobs, mut later) = (vec![], vec![]);
     for m in lib.movies.iter().filter(|m| !m.missing) {
         let Some(id) = file_id(&m.id) else { continue };
-        let clip = match m.shelf.as_deref() {
-            Some(shelf) => shelf == "clip",
-            None => m.year.is_none() && m.duration.is_some_and(|d| d < CLIP_SECONDS),
-        };
-        if !allowed.contains_key(&id) || clip {
+        if !allowed.contains_key(&id) || !crate::clips::looked_up(m) {
             continue;
         }
         // Asked by what it was called before the person's own edits: those change what is shown, not what it is.

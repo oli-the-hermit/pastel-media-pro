@@ -27,6 +27,7 @@ pub mod online_work;
 mod look;
 mod numbering;
 mod open;
+mod clips;
 mod organise;
 pub mod parse;
 mod people;
@@ -114,6 +115,9 @@ pub fn run() {
             watchlists::watchlist_update,
             watchlists::watchlist_delete,
             watchlists::watchlist_set,
+            clips::clip_kind_set,
+            clips::extra_set,
+            clips::extra_forget,
             organise::organise_list,
             organise::label_set,
             organise::label_rename,
