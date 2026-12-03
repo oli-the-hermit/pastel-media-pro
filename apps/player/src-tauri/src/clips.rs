@@ -266,6 +266,35 @@ pub fn forget_extra(conn: &Connection, file: i64) -> Result<(), String> {
     conn.execute("DELETE FROM extras WHERE file_id = ?1", [file]).map(|_| ()).map_err(|e| e.to_string())
 }
 
+/// The page a downloaded video came from, as yt-dlp wrote it: only a web address is one (the import keeps no other,
+/// and a database written by anything else is not trusted to).
+pub fn page_of(conn: &Connection, file: i64) -> Result<String, String> {
+    let url: Option<String> = conn.query_row("SELECT url FROM clip_details WHERE file_id = ?1", [file], |r| r.get(0)).unwrap_or(None);
+    url.filter(|u| u.starts_with("https://") || u.starts_with("http://")).ok_or_else(|| "this video has no page online".to_string())
+}
+
+/// Opens the page a downloaded video came from in the computer's own browser. The window names the file, never an
+/// address: nothing but what yt-dlp wrote for that file can be opened this way.
+#[tauri::command]
+pub async fn clip_page_open(app: AppHandle, path: String) -> Result<(), String> {
+    library::ensure_ready(&app)?;
+    let url = {
+        let db = app.state::<Db>();
+        let conn = db.conn()?;
+        page_of(&conn, library::video_id(&conn, &path)?)?
+    };
+    tauri_plugin_opener::open_url(url, None::<&str>).map_err(|e| e.to_string())
+}
+
+/// For the browser bridge (checks without a window): the address `clip_page_open` would open, and nothing is opened,
+/// so a check never puts a browser window on the person's desktop.
+pub fn clip_page(app: &AppHandle, path: &str) -> Result<String, String> {
+    library::ensure_ready(app)?;
+    let db = app.state::<Db>();
+    let conn = db.conn()?;
+    page_of(&conn, library::video_id(&conn, path)?)
+}
+
 /// The kind of clip these files are: "music", "web", "home", "short", or nothing for what the app says.
 #[tauri::command]
 pub async fn clip_kind_set(app: AppHandle, paths: Vec<String>, kind: Option<String>) -> Result<(), String> {
@@ -526,5 +555,22 @@ mod tests {
         conn.execute("DELETE FROM files WHERE id = 7", []).unwrap();
         assert_eq!(conn.query_row("SELECT count(*) FROM extras WHERE file_id = 11", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
         assert_eq!(shown(&lib(&conn), "v11"), ("film", None));
+    }
+
+    #[test]
+    fn only_the_page_yt_dlp_wrote_for_a_video_can_be_opened() {
+        let conn = videos();
+        assert_eq!(page_of(&conn, 5).unwrap(), "https://example.org/watch?v=a1");
+        // A download with no address, a video that is no download, a file that is not there
+        for file in [7, 12, 1, 99] {
+            assert!(page_of(&conn, file).is_err(), "file {file}");
+        }
+        // Whatever else got into the database is not handed to the system to open
+        for odd in ["file:///C:/Windows/System32/calc.exe", "C:\\Windows\\System32\\calc.exe", "javascript:alert(1)", " https://example.org", "ms-settings:"] {
+            conn.execute("UPDATE clip_details SET url = ?1 WHERE file_id = 5", [odd]).unwrap();
+            assert!(page_of(&conn, 5).is_err(), "{odd}");
+        }
+        conn.execute("UPDATE clip_details SET url = 'http://example.org/v' WHERE file_id = 5", []).unwrap();
+        assert_eq!(page_of(&conn, 5).unwrap(), "http://example.org/v");
     }
 }

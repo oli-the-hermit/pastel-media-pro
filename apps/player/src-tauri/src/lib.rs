@@ -118,6 +118,7 @@ pub fn run() {
             clips::clip_kind_set,
             clips::extra_set,
             clips::extra_forget,
+            clips::clip_page_open,
             organise::organise_list,
             organise::label_set,
             organise::label_rename,

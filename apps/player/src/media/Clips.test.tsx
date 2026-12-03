@@ -1,6 +1,7 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { NotifyContext } from '../shell/notify';
 import { strings } from '../strings';
 import { resetHistory } from './history';
 import { EMPTY_LIBRARY, type LibVideo, type Library } from './library';
@@ -52,6 +53,7 @@ afterAll(() => {
 });
 beforeEach(() => {
   invoke.mockClear();
+  notify.mockClear();
   window.localStorage.clear();
   resetHistory();
   resetSaved();
@@ -65,14 +67,18 @@ const tiles = (list: HTMLElement) => within(list).getAllByRole('button').filter(
 const titles = (list: HTMLElement) => tiles(list).map((b) => b.querySelector('.ps-title-tile-title')?.textContent);
 const seconds = (list: HTMLElement) => tiles(list).map((b) => b.querySelector('.ps-title-tile-subtitle')?.textContent ?? '');
 
+/** What the page says in passing (a toast in the app). */
+const notify = vi.fn();
 async function open(shelf: 'movies' | 'clips') {
   const user = userEvent.setup();
   render(
-    <PlaybackProvider>
-      <OrganiseDialogs>
-        <StreamingPage library={LIBRARY} />
-      </OrganiseDialogs>
-    </PlaybackProvider>,
+    <NotifyContext.Provider value={notify}>
+      <PlaybackProvider>
+        <OrganiseDialogs>
+          <StreamingPage library={LIBRARY} />
+        </OrganiseDialogs>
+      </PlaybackProvider>
+    </NotifyContext.Provider>,
   );
   await user.click(screen.getByRole('radio', { name: strings.streaming.views[shelf].label }));
   return user;
@@ -164,13 +170,28 @@ describe('The Clips shelf', () => {
 });
 
 describe('A clip’s page', () => {
-  it('says its kind over its name, who put it online and when, and copies the link to its page', async () => {
+  it('says its kind over its name, who put it online and when, and opens its page or copies the link to it', async () => {
     const user = await page('clips', /^Talk/);
     expect(screen.getByRole('heading', { name: 'Talk' })).toBeTruthy();
     expect(screen.getByText(strings.clips.one.web)).toBeTruthy();
     expect(document.querySelector('.ps-title-header-facts')?.textContent).toBe(`Slow Talks · ${strings.clips.uploaded('2024-03-09')} · 45 min`);
     await user.click(screen.getByRole('button', { name: strings.clips.copyLink }));
     expect(await navigator.clipboard.readText()).toBe('https://example.org/watch?v=a1');
+    // Its page opens in the computer's browser: the app is told which file, never an address
+    await user.click(screen.getByRole('button', { name: strings.clips.openPage }));
+    expect(asked('clip_page_open')).toEqual({ path: talk.path });
+  });
+
+  it('says so when its page could not be opened', async () => {
+    const user = await page('clips', /^Talk/);
+    const usual = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (cmd, args) => (cmd === 'clip_page_open' ? Promise.reject('no browser') : usual(cmd, args)));
+    try {
+      await user.click(screen.getByRole('button', { name: strings.clips.openPage }));
+      await vi.waitFor(() => expect(notify).toHaveBeenCalledWith(strings.clips.pageFailed('no browser'), 'error'));
+    } finally {
+      invoke.mockImplementation(usual);
+    }
   });
 
   it('is plainly a clip when nothing more is known of it, with no link to copy', async () => {
@@ -178,6 +199,7 @@ describe('A clip’s page', () => {
     expect(screen.getByRole('heading', { name: 'Holiday' })).toBeTruthy();
     expect(screen.getByText(strings.videos.clip)).toBeTruthy();
     expect(screen.queryByRole('button', { name: strings.clips.copyLink })).toBeNull();
+    expect(screen.queryByRole('button', { name: strings.clips.openPage })).toBeNull();
     expect(screen.queryByRole('region', { name: strings.clips.extras })).toBeNull();
   });
 });

@@ -443,6 +443,8 @@ export const strings = {
     notSaid: 'Not said',
     setKind: 'Kind of clip',
     kindSet: (n: number) => (n === 1 ? 'Saved for 1 clip.' : `Saved for ${n} clips.`),
+    openPage: 'Open its page',
+    pageFailed: (reason: string) => `Its page could not be opened: ${reason}`,
     copyLink: 'Copy the link',
     linkCopied: 'The link to its page was copied.',
     uploaded: (day: string) => `Uploaded ${day}`,

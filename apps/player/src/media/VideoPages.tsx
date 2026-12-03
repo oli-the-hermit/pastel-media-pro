@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import {
-  Button, EpisodeCard, IconBookmark, IconButton, IconCheck, IconCopy, IconFileVideo, IconInfo, IconMonitor, IconPlay, IconPlaylistAdd, IconSearch, IconSettings,
+  Button, EpisodeCard, IconBookmark, IconButton, IconCheck, IconCopy, IconExternal, IconFileVideo, IconInfo, IconMonitor, IconPlay, IconPlaylistAdd, IconSearch, IconSettings,
   IconEdit, IconFileImage, IconLayers, IconRefresh, IconTag, IconViewList, IconViewTiles, IconWarning, iconButtonClass, ListRow, MediaBadge, MediaRow, Menu, PersonCard, Select, TextButton, TitleGrid, TitleHeader, TitleTile, formatBytes, formatDuration, formatTime, formatTimeLeft,
   type MenuItem, type TitleTileShape,
 } from '@pastel-studio/react';
@@ -23,7 +23,7 @@ import type { Selecting } from './Selecting';
 import { PicturesDialog } from './PicturesDialog';
 import { useMissing } from './missing';
 import { lookOk, refreshTitle, useOnline, useTitleInfo, type Credit, type TitleInfo } from './online';
-import { setExtra } from './corrections';
+import { openClipPage, setExtra } from './corrections';
 import { usePlayback } from './playback';
 import { languagesOf, quality, versionText } from './quality';
 import { useRemembered } from './remember';
@@ -634,6 +634,11 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, onSaga,
           {!video.missing && left > 0 ? (
             <Button size="lg" onClick={() => playback.playVideo(video, { fromStart: true })}>
               {strings.videos.startOver}
+            </Button>
+          ) : undefined}
+          {video.url && isDesktop() ? (
+            <Button size="lg" icon={<IconExternal />} onClick={() => void openClipPage(video.path).catch((e) => notify(strings.clips.pageFailed(String(e)), 'error'))}>
+              {strings.clips.openPage}
             </Button>
           ) : undefined}
           {video.url ? (

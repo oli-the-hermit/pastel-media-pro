@@ -80,7 +80,7 @@ Licence: MIT
 https://github.com/facebook/react
   LICENSE (a80c79b8f80e)
 
-The app (Rust crates, 284)
+The app (Rust crates, 288)
 ==========================
 
 adler2 2.0.1
@@ -631,6 +631,12 @@ https://github.com/image-rs/image
   LICENSE-APACHE (4bf96504d6e8)
   LICENSE-MIT (77949ead506e)
 
+image-webp 0.2.5
+Licence: MIT OR Apache-2.0
+https://github.com/image-rs/image-webp
+  LICENSE-APACHE (4bf96504d6e8)
+  LICENSE-MIT (77949ead506e)
+
 indexmap 1.9.3
 Licence: Apache-2.0 OR MIT
 https://github.com/bluss/indexmap
@@ -866,6 +872,11 @@ https://github.com/matklad/once_cell
   LICENSE-APACHE (954f335b8baf)
   LICENSE-MIT (30fefc3a7d6a)
 
+open 5.4.5
+Licence: MIT
+https://github.com/Byron/open-rs
+  LICENSE.md (c3ca23514163)
+
 option-ext 0.2.0
 Licence: MPL-2.0
 https://github.com/soc/option-ext.git
@@ -959,6 +970,12 @@ Licence: BSD-3-Clause OR Apache-2.0
 https://github.com/awxkee/pxfm
   LICENSE-APACHE.md (836a9c1227c6)
   LICENSE.md (2aa92cada643)
+
+quick-error 2.0.1
+Licence: MIT/Apache-2.0
+http://github.com/tailhook/quick-error
+  LICENSE-APACHE (6dc0e068dcf3)
+  LICENSE-MIT (cf798811e9a0)
 
 quick-xml 0.42.0
 Licence: MIT
@@ -1295,6 +1312,13 @@ https://github.com/tauri-apps/plugins-workspace
   LICENSE_MIT (89ff9689dcf9)
 
 tauri-plugin-fs 2.7.1
+Licence: Apache-2.0 OR MIT
+https://github.com/tauri-apps/plugins-workspace
+  LICENSE.spdx (eb8a6c846304)
+  LICENSE_APACHE-2.0 (4bf96504d6e8)
+  LICENSE_MIT (89ff9689dcf9)
+
+tauri-plugin-opener 2.7.3
 Licence: Apache-2.0 OR MIT
 https://github.com/tauri-apps/plugins-workspace
   LICENSE.spdx (eb8a6c846304)
@@ -9405,6 +9429,36 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 
+LICENSE.md (c3ca23514163), first used by open 5.4.5
+-------------------------
+
+The MIT License (MIT)
+=====================
+
+Copyright © `2015` `Sebastian Thiel`
+
+Permission is hereby granted, free of charge, to any person
+obtaining a copy of this software and associated documentation
+files (the “Software”), to deal in the Software without
+restriction, including without limitation the rights to use,
+copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the
+Software is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
+OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
+HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+OTHER DEALINGS IN THE SOFTWARE.
+
+
 LICENSE.txt (fb72181dd024), first used by option-ext 0.2.0
 --------------------------
 
@@ -10098,6 +10152,30 @@ LICENSE (695de7436b47), first used by precomputed-hash 0.1.1
 MIT License
 
 Copyright (c) 2017 Emilio Cobos Álvarez
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+LICENSE-MIT (cf798811e9a0), first used by quick-error 2.0.1
+--------------------------
+
+Copyright (c) 2015 The quick-error Developers
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
