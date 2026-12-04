@@ -61,6 +61,8 @@ export const standAlone = (path: string) => invoke<void>('video_stand_alone', { 
 export const splitFiles = (paths: string[], together: boolean, name: string) => invoke<void>('files_split', { paths, together, name: name.trim() || null, year: null });
 /** Another title's files are versions of this one. */
 export const joinFiles = (host: string[], paths: string[]) => invoke<void>('files_join', { host, paths });
+/** Files are the parts of one copy of a film, in this order; or, with `parts` false, no parts, whatever their names say. */
+export const partFiles = (paths: string[], parts: boolean) => invoke<void>('files_parts', { paths, parts });
 /** What a version is called; nothing for what its file says. */
 export const labelVersion = (path: string, text: string) => invoke<void>('version_label', { path, text: text.trim() || null });
 /** A title to edit: a film or an episode by its file's path, a series by its key. */

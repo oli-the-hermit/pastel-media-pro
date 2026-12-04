@@ -10,6 +10,7 @@ import { useDark } from '../theme';
 import { useNotify } from '../shell/notify';
 import { useFocuses } from './focus';
 import { markPlays, progressOf, resumePoint, useHistory, type Play } from './history';
+import { copyPaths, filesOf, partsOf, playFor } from './parts';
 import { DetailsDialog } from './DetailsDialog';
 import { EditDialog, type EditTarget } from './EditDialog';
 import { usePoster, usePosters, wantFrames, type LibSeries, type LibVersion, type LibVideo } from './library';
@@ -309,7 +310,8 @@ export const lengthOf = (v: LibVideo) => (v.duration ? (v.duration < 60 ? format
 /** A film's facts: year, length, genres. Its file's name only while nothing else says what it is (Details has it). */
 function movieFacts(v: LibVideo): string[] {
   const known = v.matched || v.overview || v.year;
-  return [v.year ? String(v.year) : '', lengthOf(v), genresOf(v).join(', '), known ? '' : v.fileName].filter(Boolean);
+  const parts = partsOf(v);
+  return [v.year ? String(v.year) : '', lengthOf(v), parts ? strings.videos.parts(parts.length) : '', genresOf(v).join(', '), known ? '' : v.fileName].filter(Boolean);
 }
 
 /** A film's picture and sound, as badges. */
@@ -360,7 +362,7 @@ export function VideoTile({ video, history, id, shape = 'poster', title, subtitl
 }) {
   // A film with no poster of its own shows the middle of its backdrop (a frame of the video) rather than nothing.
   const image = usePoster(shape === 'wide' ? (video.backdrop ?? video.still ?? video.poster) : (video.poster ?? video.backdrop ?? video.still));
-  const play = history.get(video.path);
+  const play = playFor(video, history);
   return (
     <TitleTile
       shape={shape}
@@ -450,9 +452,14 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, backLab
   const versions = title.versions ?? [];
   const version = versions.find((v) => v.path === asked);
   const video = version ? asVersion(title, version) : title;
-  const left = resumePoint(history.get(video.path));
+  const seen = playFor(video, history);
+  const left = resumePoint(seen);
+  const watched = seen?.finished ?? false;
   const info = useTitleInfo('movie', title.path, title);
-  const among = (ids: string[]) => films.filter((f) => f.id !== title.id && (ids.includes(f.id) || !!f.versions?.some((v) => ids.includes(v.id))));
+  const among = (ids: string[]) => films.filter((f) => f.id !== title.id && filesOf(f).some((x) => ids.includes(x.id)));
+  const all = filesOf(title).map((f) => f.path);
+  // The file to look for, of a film in parts: the one that isn't there.
+  const lost = (partsOf(video)?.find((p) => p.missing) ?? video).path;
   // No backdrop yet: one is made from the video, ahead of the rest of the library's.
   const { path, backdrop, missing: gone } = video;
   useEffect(() => {
@@ -470,8 +477,8 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, backLab
         saved: filmSaved(saved, title),
         onSave: () => trying(saveFilm(saved, title)),
         item: itemOfFilm(title),
-        watched: history.get(video.path)?.finished ?? false,
-        onWatched: () => trying(markPlays([video.path], !(history.get(video.path)?.finished ?? false))),
+        watched,
+        onWatched: () => trying(markPlays(copyPaths(video), !watched)),
       }}
       onVersions={isClip(video) ? undefined : () => setFiling(true)}
       icon={<IconFileVideo size={48} />}
@@ -480,10 +487,10 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, backLab
       overview={video.overview}
       rating={video.rating ? { value: video.rating, source: video.ratingSource } : null}
       // Looked for by what it was called before the person's own name for it (Edit details).
-      match={video.missing ? undefined : { kind: 'movie', key: video.path, keys: versions.length > 1 ? versions.map((v) => v.path) : undefined, name: title.said?.title ?? videoName(video), year: (title.said ?? video).year, matched: !!video.matched }}
+      match={video.missing ? undefined : { kind: 'movie', key: video.path, keys: all.length > 1 ? all : undefined, name: title.said?.title ?? videoName(video), year: (title.said ?? video).year, matched: !!video.matched }}
       play={
         video.missing
-          ? { label: strings.missing.find, icon: <IconSearch />, onClick: () => missing.find({ path: video.path, name: videoName(video) }) }
+          ? { label: strings.missing.find, icon: <IconSearch />, onClick: () => missing.find({ path: lost, name: videoName(video) }) }
           : { label: left > 0 ? strings.videos.resume(formatTime(left)) : strings.videos.play, onClick: () => playback.playVideo(video) }
       }
       also={

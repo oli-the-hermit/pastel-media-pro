@@ -626,6 +626,16 @@ body {
   background: var(--ps-surface-2);
 }
 
+/* The place a ticked file will have among the parts of one film. */
+.mp-file-order {
+  flex: none;
+  min-width: var(--ps-space-20);
+  color: var(--ps-text);
+  font-size: var(--ps-font-size-sm);
+  font-weight: var(--ps-font-weight-semibold);
+  text-align: center;
+}
+
 .mp-file-badge {
   flex: none;
   width: calc(var(--ps-space-40) + var(--ps-space-4));

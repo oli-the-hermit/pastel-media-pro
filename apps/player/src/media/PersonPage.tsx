@@ -5,6 +5,7 @@ import type { Play } from './history';
 import { usePoster, type LibSeries, type LibVideo } from './library';
 import { personAbout, personInfo, posterOf, type About, type Known, type PersonInfo } from './online';
 import { SeriesGrid, VideoGrid } from './VideoPages';
+import { hasFile } from './parts';
 
 type History = ReadonlyMap<string, Play>;
 
@@ -101,7 +102,7 @@ export function PersonPage({ person, films, series, history, onOpenFilm, onOpenS
     };
   }, [photo]);
   const face = kept ?? fetched;
-  const filmOf = (id: string) => films.find((f) => f.id === id || !!f.versions?.some((v) => v.id === id));
+  const filmOf = (id: string) => films.find((f) => f.id === id || hasFile(f, { id }));
   const seriesOf = (key: string) => series.find((s) => s.key === key);
   const inFilms = [...new Set((info?.films ?? []).map(filmOf).filter((f): f is LibVideo => !!f))];
   const inSeries = (info?.series ?? []).map(seriesOf).filter((s): s is LibSeries => !!s);

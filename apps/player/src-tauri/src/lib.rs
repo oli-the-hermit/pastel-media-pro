@@ -116,6 +116,7 @@ pub fn run() {
             versions::files_split,
             versions::files_join,
             versions::version_label,
+            versions::files_parts,
             focus::image_focus,
             playlists::playlists_list,
             playlists::playlist_create,

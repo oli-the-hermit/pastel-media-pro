@@ -21,7 +21,16 @@ fn put_in(conn: &Connection, id: i64, title: &str) -> rusqlite::Result<()> {
 pub fn split(conn: &Connection, files: &[i64], together: bool, name: Option<&str>, year: Option<u16>) -> rusqlite::Result<()> {
     let Some(first) = files.first() else { return Ok(()) };
     let name = written(name);
+    // A part that leaves without the other parts of its copy is a file of its own from then on.
+    let sets = library::part_sets(conn)?;
+    let whole = |id: &i64| {
+        let Some((set, _)) = sets.get(&format!("v{id}")) else { return true };
+        sets.iter().filter(|(_, (s, _))| s == set).all(|(v, _)| v.strip_prefix('v').and_then(|v| v.parse().ok()).is_some_and(|v: i64| files.contains(&v)))
+    };
     for id in files {
+        if !(together && whole(id)) {
+            not_parts(conn, &[*id])?;
+        }
         put_in(conn, *id, &format!("own:{}", if together { first } else { id }))?;
         lookup::let_go(conn, *id, name.is_some());
         // A person's name for the title it was in is not its name, nor is anything else they wrote or picked for it.
@@ -76,6 +85,27 @@ pub fn label(conn: &Connection, id: i64, label: Option<&str>) -> rusqlite::Resul
     conn.execute("INSERT INTO file_titles(file_id, label) VALUES (?1, ?2) ON CONFLICT(file_id) DO UPDATE SET label = excluded.label", params![id, written(label)]).map(|_| ())
 }
 
+/// Files that are one copy of a film in several files, in the order they play: over what their names say.
+pub fn parts(conn: &Connection, files: &[i64]) -> rusqlite::Result<()> {
+    let [first, _, ..] = files else { return Ok(()) };
+    let set = format!("{first}:{}", crate::db::now());
+    for (i, id) in files.iter().enumerate() {
+        conn.execute(
+            "INSERT INTO file_titles(file_id, part, part_set) VALUES (?1, ?2, ?3) ON CONFLICT(file_id) DO UPDATE SET part = excluded.part, part_set = excluded.part_set",
+            params![id, i as i64 + 1, set],
+        )?;
+    }
+    Ok(())
+}
+
+/// Files that are no parts of anything, whatever their names say: each is a copy of the film by itself.
+pub fn not_parts(conn: &Connection, files: &[i64]) -> rusqlite::Result<()> {
+    for id in files {
+        conn.execute("INSERT INTO file_titles(file_id, part) VALUES (?1, 0) ON CONFLICT(file_id) DO UPDATE SET part = 0, part_set = NULL", [id])?;
+    }
+    Ok(())
+}
+
 fn ids(conn: &Connection, paths: &[String]) -> Result<Vec<i64>, String> {
     paths.iter().map(|p| library::video_id(conn, p)).collect()
 }
@@ -106,6 +136,15 @@ pub async fn files_join(app: AppHandle, host: Vec<String>, paths: Vec<String>) -
 #[tauri::command]
 pub async fn version_label(app: AppHandle, path: String, text: Option<String>) -> Result<(), String> {
     change(&app, |conn| label(conn, library::video_id(conn, &path)?, text.as_deref()).map_err(|e| e.to_string()))
+}
+
+/// The files, in this order, are the parts of one copy of a film; with `parts` false, none of them is a part.
+#[tauri::command]
+pub async fn files_parts(app: AppHandle, paths: Vec<String>, parts: bool) -> Result<(), String> {
+    change(&app, |conn| {
+        let files = ids(conn, &paths)?;
+        if parts { self::parts(conn, &files) } else { not_parts(conn, &files) }.map_err(|e| e.to_string())
+    })
 }
 
 #[cfg(test)]
@@ -159,6 +198,92 @@ mod tests {
         // Into one that was put together before
         join(&conn, &[4, 2], &[3]).unwrap();
         assert_eq!(titles(&conn)[2], (3, Some("own:1".into())));
+    }
+
+    /// A film on two discs, twice (a small copy and a large one), and a film in one file beside them.
+    fn discs() -> Connection {
+        let conn = crate::db::memory();
+        conn.execute_batch(
+            "INSERT INTO places(id, path, created_at) VALUES (1, 'D:\\F', 1);
+             INSERT INTO files(id, place_id, path, size, mtime, kind, added_at, scanned_at) VALUES
+               (1, 1, 'D:\\F\\Stalker (1979) CD1.avi', 10, 1, 'video', 1, 1), (2, 1, 'D:\\F\\Stalker (1979) CD2.avi', 12, 1, 'video', 2, 1),
+               (3, 1, 'D:\\F\\big\\Stalker.1979.1080p.Disc.1.mkv', 40, 1, 'video', 1, 1), (4, 1, 'D:\\F\\big\\Stalker.1979.1080p.Disc.2.mkv', 44, 1, 'video', 1, 1),
+               (5, 1, 'D:\\F\\Solaris (1972).mkv', 30, 1, 'video', 1, 1), (6, 1, 'D:\\F\\Solaris (1972) bonus.mkv', 5, 1, 'video', 1, 1),
+               (7, 1, 'D:\\F\\Mirror\\CD1\\a.avi', 7, 1, 'video', 1, 1), (8, 1, 'D:\\F\\Mirror\\CD2\\b.avi', 8, 1, 'video', 1, 1);
+             INSERT INTO videos(file_id, kind, title, year, width, height, duration_ms, poster) VALUES (1, 'movie', 'Stalker', 1979, 640, 480, 4800000, NULL), (2, 'movie', 'Stalker', 1979, 640, 480, 5000000, 'p'),
+               (3, 'movie', 'Stalker', 1979, 1920, 1080, 4800000, NULL), (4, 'movie', 'Stalker', 1979, 1920, 1080, NULL, NULL),
+               (5, 'movie', 'Solaris', 1972, 1920, 1080, 9000000, NULL), (6, 'movie', 'Solaris', 1972, 1920, 1080, 600000, NULL),
+               (7, 'movie', 'Mirror', NULL, 640, 480, 3000000, NULL), (8, 'movie', 'Mirror', NULL, 640, 480, 3300000, NULL);
+             -- Stalker was found online, each file by its name; nothing was for the others
+             INSERT INTO metadata(file_id, source, external_id, title, fetched_at) SELECT id, 'tmdb', 'tmdb:1', 'Stalker', 1 FROM files WHERE id < 5;",
+        )
+        .unwrap();
+        conn
+    }
+    /// Each film as the library shows it: its id, its parts' ids, and its versions as their parts' ids.
+    fn films(conn: &Connection) -> Vec<(String, Vec<String>, Vec<Vec<String>>)> {
+        let ids = |parts: &[library::LibPart]| parts.iter().map(|p| p.id.clone()).collect::<Vec<_>>();
+        let mut out: Vec<_> = library::from_db(conn).unwrap().0.movies.iter().map(|m| (m.id.clone(), ids(&m.parts), m.versions.iter().map(|v| ids(&v.parts)).collect())).collect();
+        out.sort();
+        out
+    }
+    fn v(ids: &[&str]) -> Vec<String> {
+        ids.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn a_film_in_several_files_is_one_title_by_its_files_names() {
+        let conn = discs();
+        // Two copies of one film, each in two parts
+        let stalker = library::from_db(&conn).unwrap().0.movies.into_iter().find(|m| m.title == "Stalker").unwrap();
+        assert_eq!((stalker.id.as_str(), stalker.versions.len()), ("v3", 2), "the larger copy first");
+        assert_eq!(stalker.versions.iter().map(|c| c.parts.iter().map(|p| p.id.as_str()).collect::<Vec<_>>()).collect::<Vec<_>>(), [["v3", "v4"], ["v1", "v2"]]);
+        // A copy's size is its parts' together; so is its length, unless one of them has none
+        assert_eq!((stalker.versions[1].size, stalker.versions[1].duration, stalker.versions[0].duration, stalker.size), (22, Some(9800.0), None, 84));
+        assert_eq!(stalker.poster.as_deref(), Some("p"), "what one part lacks comes from another");
+        assert_eq!(stalker.files().iter().map(|f| f.id).collect::<Vec<_>>(), ["v3", "v4", "v1", "v2"]);
+        assert_eq!(library::files_of_film(&conn, 2).unwrap(), [1, 2, 3, 4]);
+        // Nothing was found online for Mirror: its folders' names alone say it is one film, and its length is both parts'
+        let mirror = library::from_db(&conn).unwrap().0.movies.into_iter().find(|m| m.title == "Mirror").unwrap();
+        assert_eq!((mirror.id.as_str(), mirror.parts.iter().map(|p| p.file_name.as_str()).collect::<Vec<_>>(), mirror.duration, mirror.versions.len()), ("v7", vec!["a.avi", "b.avi"], Some(6300.0), 0));
+        assert_eq!(library::files_of_film(&conn, 8).unwrap(), [7, 8]);
+        // The two of Solaris are two films, as before: nothing says they are parts
+        assert_eq!(films(&conn).len(), 4);
+        // One part gone from the folder: the other is a film in one file
+        conn.execute("DELETE FROM files WHERE id IN (3, 4, 2)", []).unwrap();
+        assert_eq!(films(&conn)[0], ("v1".into(), vec![], vec![]));
+    }
+
+    #[test]
+    fn parts_are_what_the_person_says_over_the_names() {
+        let conn = discs();
+        // Not parts: four copies of one film (the names still say it is one)
+        not_parts(&conn, &[1, 2]).unwrap();
+        let stalker = films(&conn).into_iter().find(|f| f.0 == "v3").unwrap();
+        assert_eq!(stalker.2, [v(&["v3", "v4"]), vec![], vec![]]);
+        // Parts by hand, in the order given: the second disc first
+        parts(&conn, &[2, 1]).unwrap();
+        assert!(films(&conn).into_iter().any(|f| f.2.contains(&v(&["v2", "v1"]))));
+        // Two files whose names say nothing, joined to one title, then said to be its parts
+        join(&conn, &[5], &[6]).unwrap();
+        parts(&conn, &[5, 6]).unwrap();
+        assert!(films(&conn).contains(&("v5".into(), v(&["v5", "v6"]), vec![])));
+        // One file alone is no copy in parts
+        parts(&conn, &[5]).unwrap();
+        assert!(films(&conn).contains(&("v5".into(), v(&["v5", "v6"]), vec![])));
+    }
+
+    #[test]
+    fn a_part_moved_away_alone_is_a_file_of_its_own() {
+        let conn = discs();
+        // Both parts of a copy, together: they stay its parts, in a title of their own
+        split(&conn, &[1, 2], true, Some("Stalker, the small one"), None).unwrap();
+        assert!(films(&conn).contains(&("v1".into(), v(&["v1", "v2"]), vec![])));
+        assert!(films(&conn).contains(&("v3".into(), v(&["v3", "v4"]), vec![])));
+        // One part alone: neither is a part any more, and the other is not pulled along
+        split(&conn, &[4], true, None, None).unwrap();
+        let now = films(&conn);
+        assert!(now.contains(&("v3".into(), vec![], vec![])) && now.contains(&("v4".into(), vec![], vec![])), "{now:?}");
     }
 
     #[test]

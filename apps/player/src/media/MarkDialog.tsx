@@ -5,6 +5,7 @@ import { strings } from '../strings';
 import { editSave, folderOf, guessNumbers, markVideos, unmarkVideo, type EditChange, type MarkKind, type MarkedFile } from './corrections';
 import { useLibrary, type LibSeries, type LibVideo } from './library';
 import { isClip } from './streaming';
+import { filesOf } from './parts';
 
 const KINDS = (['movie', 'episode', 'clip'] as const).map((value) => ({ value, label: strings.mark.kinds[value] }));
 
@@ -55,7 +56,7 @@ function MarkForm({ video, series, chosen: picked, onClose, onDone }: {
   useEffect(() => {
     if (!library) return;
     const here = folderOf(video.path);
-    const files = picked ?? library.movies.flatMap((m): { path: string; fileName: string }[] => (m.versions?.length ? m.versions : [m])).filter((m) => m.path !== video.path && folderOf(m.path) === here);
+    const files = picked ?? library.movies.flatMap((m): { path: string; fileName: string }[] => filesOf(m)).filter((m) => m.path !== video.path && folderOf(m.path) === here);
     setOthers(
       files
         .map((m) => ({ path: m.path, fileName: m.fileName, checked: true, episode: textOf(guessNumbers(m.fileName).episode) }))
@@ -86,7 +87,7 @@ function MarkForm({ video, series, chosen: picked, onClose, onDone }: {
     const work = async () => {
       if (kind !== 'episode' || !into) {
         // A film's copies are one title: what is said of one is said of all.
-        const paths = kind === 'movie' && video.versions?.length ? video.versions.map((v) => v.path) : [video.path];
+        const paths = kind === 'movie' ? filesOf(video).map((f) => f.path) : [video.path];
         await markVideos(paths.map((path) => ({ path, season: null, episode: null })), { kind, title: title.trim() || null, year: numberOf(year), series: null });
         return null;
       }

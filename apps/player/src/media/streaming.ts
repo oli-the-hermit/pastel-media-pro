@@ -7,6 +7,7 @@ import { progressOf, resumePoint, type Play } from './history';
 import type { LibSeries, LibVersion, LibVideo, Library } from './library';
 import { strings } from '../strings';
 import { byName, firstFew, latestFirst, matcher } from './listing';
+import { filesOf, partsOf, playFor } from './parts';
 
 export type StreamingSection = 'home' | 'movies' | 'series' | 'clips';
 export const STREAMING_SECTIONS: StreamingSection[] = ['home', 'movies', 'series', 'clips'];
@@ -41,13 +42,13 @@ export const isClip = (v: LibVideo) => (v.shelf ? v.shelf === 'clip' : v.duratio
 
 /** A film as one of its versions: the same title, with that file's path, length and picture. */
 export function asVersion(v: LibVideo, of: LibVersion): LibVideo {
-  return { ...v, path: of.path, fileName: of.fileName, duration: of.duration, width: of.width, height: of.height, size: of.size, hdr: of.hdr, channels: of.channels, audio: of.audio, subtitles: of.subtitles, missing: of.missing };
+  return { ...v, path: of.path, fileName: of.fileName, duration: of.duration, width: of.width, height: of.height, size: of.size, hdr: of.hdr, channels: of.channels, audio: of.audio, subtitles: of.subtitles, missing: of.missing, parts: of.parts };
 }
 
 /** A film with several versions is the one watched last, so it goes on there; before that, the best of them. */
 function lastWatchedVersion(v: LibVideo, history: History): LibVideo {
   if (!v.versions || v.versions.length < 2) return v;
-  const at = (x: LibVersion) => (x.missing ? 0 : (history.get(x.path)?.lastPlayedAt ?? 0));
+  const at = (x: LibVersion) => (x.missing ? 0 : Math.max(...(partsOf(x) ?? [x]).map((p) => history.get(p.path)?.lastPlayedAt ?? 0)));
   const last = v.versions.reduce((a, b) => (at(b) > at(a) ? b : a));
   return at(last) > 0 ? asVersion(v, last) : v;
 }
@@ -62,9 +63,9 @@ export function shelve(library: Pick<Library, 'movies' | 'series'>, history: His
 
 export const videoName = (v: LibVideo) => v.title || v.fileName;
 
-/** A video is in progress once enough of it was seen to pick it up there (history.ts `resumePoint`). */
+/** A video is in progress once enough of it was seen to pick it up there (history.ts `resumePoint`). A film in parts is one video. */
 export function videoState(v: LibVideo, history: History): WatchState {
-  const play = history.get(v.path);
+  const play = playFor(v, history);
   if (!play) return 'unwatched';
   if (play.finished) return 'watched';
   return resumePoint(play) > 0 ? 'progress' : 'unwatched';
@@ -72,7 +73,7 @@ export function videoState(v: LibVideo, history: History): WatchState {
 
 /** Seconds left of a video that was started; 0 when its length is not known. */
 export function leftOf(v: LibVideo, history: History): number {
-  const play = history.get(v.path);
+  const play = playFor(v, history);
   const length = play?.duration || v.duration || 0;
   return play && length > 0 ? Math.max(0, length - play.position) : 0;
 }
@@ -148,7 +149,7 @@ export const genresOf = (t: { genres?: string[]; categories?: string[] }): strin
 
 const seriesName = (s: LibSeries) => s.title;
 const newestOf = (s: LibSeries) => s.episodes.reduce((m, e) => Math.max(m, e.addedAt ?? 0), 0);
-const lastWatched = (v: LibVideo, history: History) => history.get(v.path)?.lastPlayedAt ?? 0;
+const lastWatched = (v: LibVideo, history: History) => playFor(v, history)?.lastPlayedAt ?? 0;
 const seriesWatched = (s: LibSeries, history: History) => s.episodes.reduce((m, e) => Math.max(m, lastWatched(e, history)), 0);
 
 /** Films or clips in an order: the latest added or watched first, by name, or the newest year first (no year last). */
@@ -185,7 +186,7 @@ export function withPeople(found: Shelves, all: Shelves, people: { films: string
   if (people.length === 0) return found;
   const films = new Set(people.flatMap((p) => p.films));
   const series = new Set(people.flatMap((p) => p.series));
-  const theirs = (v: LibVideo) => films.has(v.id) || !!v.versions?.some((x) => films.has(x.id));
+  const theirs = (v: LibVideo) => films.has(v.id) || filesOf(v).some((x) => films.has(x.id));
   const also = <T>(mine: T[], more: T[]) => [...mine, ...more.filter((x) => !mine.includes(x))];
   return {
     films: also(found.films, all.films.filter(theirs)),

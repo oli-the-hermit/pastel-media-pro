@@ -364,7 +364,15 @@ export const strings = {
       hd: { short: 'HD', name: 'HD' },
       sd: { short: 'SD', name: 'Standard definition' },
     },
-    hint: 'Give each version a name, or pick the files that are something else and move them out.',
+    hint: 'Give each version a name, pick the files that are something else and move them out, or pick the files that are one film in several parts.',
+    /** A file that is one part of a copy, and the place a ticked file will have among the parts. */
+    part: (n: number) => `Part ${n}`,
+    order: (n: number, file: string) => `${file} plays as part ${n}`,
+    makeParts: 'These are parts of one film',
+    partsHint: 'They play one after the other, in the order you ticked them.',
+    notParts: 'Not parts',
+    madeParts: (n: number) => `${n} files are one film in parts now.`,
+    undidParts: 'They are files of their own now.',
     hintOne: 'This title has one file. Other files of the same film can be put with it.',
     files: (n: number) => (n === 1 ? '1 file' : `${n} files`),
     pick: (file: string) => `Pick ${file}`,
@@ -642,6 +650,10 @@ export const strings = {
     details: 'Details',
     /** The choice between a film's files. */
     versions: (n: number) => `Version: ${n} to choose from`,
+    /** A film in several files: among its facts, and over the video as it plays. */
+    parts: (n: number) => `${n} parts`,
+    partOf: (n: number, of: number) => `Part ${n} of ${of}`,
+    previousPart: 'Previous part',
     episodeMenu: (name: string) => `More for ${name}`,
     /** An episode's own page: over its name, when it aired, the episodes beside it, and who is only in this one. */
     episodeOf: (series: string, season: string, episode: string) => [series, season, episode].filter(Boolean).join(' · '),

@@ -9,6 +9,7 @@ import { useTitleInfo } from './online';
 import { isClip, videoName } from './streaming';
 import type { UpNextState } from './useUpNext';
 import { EpisodeTile, seasonName, seasonOf, seasonsOf, VideoTile } from './VideoPages';
+import { filesOf, hasFile } from './parts';
 
 /** The next episode, over the end of one. */
 export function UpNext({ next, series, state }: { next: LibVideo; series?: LibSeries; state: UpNextState }) {
@@ -83,12 +84,12 @@ export function EndScreen({ video, next, library, onNext, onAgain, onPlay }: {
 }) {
   const history = useHistory();
   // A film of the library, whichever of its versions played.
-  const film = library?.movies.find((m) => m.path === video.path || m.versions?.some((v) => v.path === video.path));
+  const film = library?.movies.find((m) => hasFile(m, { path: video.path }));
   const info = useTitleInfo('movie', film && !isClip(film) ? film.path : undefined, film);
   const among = [...(info?.inCollection ?? []), ...(info?.similar ?? [])];
-  const like = film ? (library?.movies ?? []).filter((m) => m.id !== film.id && !m.missing && (among.includes(m.id) || m.versions?.some((v) => among.includes(v.id)))) : [];
+  const like = film ? (library?.movies ?? []).filter((m) => m.id !== film.id && !m.missing && filesOf(m).some((f) => among.includes(f.id))) : [];
   // As TMDB orders them: the collection first.
-  const place = (m: LibVideo) => Math.min(...[m.id, ...(m.versions ?? []).map((v) => v.id)].map((id) => among.indexOf(id)).filter((i) => i >= 0));
+  const place = (m: LibVideo) => Math.min(...filesOf(m).map((f) => among.indexOf(f.id)).filter((i) => i >= 0));
   like.sort((a, b) => place(a) - place(b));
   return (
     <div className="mp-end">

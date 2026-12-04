@@ -8,7 +8,8 @@ import { useMediaElement, type MediaController } from '@pastel-studio/react';
 import { isDesktop } from '@pastel-studio/desktop';
 import { getSettings } from '../settings';
 import { choiceOf, engine, hasPicture, useEngine, type Engine, type EngineStatus } from './engine';
-import { playOf, recordPlay, resumePoint } from './history';
+import { playOf, recordPlay, resumePoint, type Play } from './history';
+import { asPart, currentPart, nextPart, partsOf, playFor } from './parts';
 import type { LibSeries, LibTrack, LibVideo } from './library';
 import type { Opened } from './opened';
 import { readLastSession, saveLastPosition, saveLastQueue } from './session';
@@ -327,8 +328,24 @@ export function PlaybackProvider({ children, greet = true }: { children: React.R
 
   // A video left part-way picks up there by itself; its page offers "Start over".
   const asked = useRef(0);
+  const playPart = useRef<Playback['playVideo']>(() => {});
   const playVideo = useCallback(
     (v: LibVideo, opts?: { fromStart?: boolean; source?: VideoSource; watched?: boolean }) => {
+      // A film in several files plays the part it was left in; from its start, or once it was seen to its end, the first.
+      const parts = v.part ? null : partsOf(v);
+      if (parts) {
+        const mine = ++asked.current;
+        void Promise.all(parts.map((p) => playOf(p.path).catch(() => undefined))).then((plays) => {
+          if (mine !== asked.current) return;
+          const history = new Map(plays.filter((p): p is Play => !!p).map((p) => [p.path, p]));
+          const again = opts?.fromStart || !!playFor(v, history)?.finished;
+          const at = again ? 0 : currentPart(parts, history);
+          // Reached because the part before it was seen to its end: it starts at its own beginning.
+          const fresh = again || !!history.get(parts[at].path)?.finished;
+          playPart.current(asPart(v, at), { ...opts, fromStart: fresh });
+        });
+        return;
+      }
       if (v.missing) {
         setMissing(v.path);
         return;
@@ -348,7 +365,8 @@ export function PlaybackProvider({ children, greet = true }: { children: React.R
         else void play.then((p) => mine === asked.current && load(v.path, resumePoint(p)));
         return;
       }
-      void Promise.all([play, choiceOf(v.path, opts?.source?.series?.key)]).then(([p, chosen]) => {
+      // The audio and subtitles chosen for a film in parts are the film's: kept with its first part.
+      void Promise.all([play, choiceOf(v.parts?.[0]?.path ?? v.path, opts?.source?.series?.key)]).then(([p, chosen]) => {
         if (mine !== asked.current) return;
         setChoice(chosen);
         const { audioLanguage, subtitleLanguage } = getSettings();
@@ -357,9 +375,11 @@ export function PlaybackProvider({ children, greet = true }: { children: React.R
     },
     [load, native],
   );
+  playPart.current = playVideo;
 
-  // What comes after and before the video, where it was started from.
+  // What comes after and before the video: its film's next and previous part, or else where it was started from.
   const { nextVideo, previousVideo } = useMemo(() => {
+    if (video?.part) return { nextVideo: nextPart(video, 1), previousVideo: nextPart(video, -1) };
     const list = source?.series ? episodesOf(source.series) : (source?.list ?? []);
     return { nextVideo: video ? neighbour(list, video, 1) : null, previousVideo: video ? neighbour(list, video, -1) : null };
   }, [source, video]);
@@ -367,7 +387,9 @@ export function PlaybackProvider({ children, greet = true }: { children: React.R
     (dir: 1 | -1) => {
       if (!video) return step(dir);
       const to = dir > 0 ? nextVideo : previousVideo;
-      if (to && source) playVideo(to, { source });
+      // Another part of the film starts at its beginning, wherever it was left before.
+      if (to?.part) playVideo(to, { source: source ?? undefined, fromStart: true });
+      else if (to && source) playVideo(to, { source });
     },
     [video, nextVideo, previousVideo, source, playVideo, step],
   );

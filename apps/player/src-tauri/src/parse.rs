@@ -59,6 +59,37 @@ re!(
     r"(?i)\b(?:2160p|1080p|1080i|720p|576p|480p|4K|UHD|BluRay|BDRip|BRRip|BD|DVDRip|R2DVD|DVD|WEB-?DL|WEBRip|WEB|HDTV|HDRip|REMUX|REPACK|PROPER|EXTENDED|UNRATED|x264|x265|h\.?264|h\.?265|HEVC|AVC|AAC\d?(?:\.\d)?|AC-?3|DTS(?:-HD)?|FLAC\d?(?:\.\d)?|DD\d(?:\.\d)?|5\.1|7\.1|10bit|Hi10p?|Hi10|35mm|Dual[ ._-]?Audio|Multi|YTS(?:\.\w+)?|YIFY|RARBG|Scan)\b"
 );
 
+// "Film CD1", "Film.Disc.2", a folder "CD 2": one film in several files. Not "Part 2": that is often a film of its own.
+re!(PART_MARK, r"(?i)(?:^|[ ._\-\[(])(?:cd|dis[ck])[ ._-]?(\d{1,2})(?:$|[ ._\-\])])");
+re!(PART_FOLDER, r"(?i)^(?:cd|dis[ck])[ ._-]?(\d{1,2})$");
+
+fn part_number(text: &str) -> Option<u32> {
+    text.parse().ok().filter(|n| (1..=20).contains(n))
+}
+
+/// A name without its mark of a part ("Film CD1" is "Film"), and the part's number.
+fn without_part(stem: &str) -> (String, Option<u32>) {
+    let found = PART_MARK.captures(stem).and_then(|c| Some((c.get(0)?, part_number(&c[1])?)));
+    match found {
+        Some((m, n)) => (format!("{} {}", &stem[..m.start()], &stem[m.end()..]).trim().to_string(), Some(n)),
+        None => (stem.to_string(), None),
+    }
+}
+
+/// The part of a film a file is, by its name or its folder's ("Film CD1.avi", "Film/CD2/film.avi"): what is the same
+/// for every part of that copy, and its number. `rel` as for `parse`.
+pub fn part_of(rel: &str) -> Option<(String, u32)> {
+    let parts: Vec<&str> = rel.split('/').collect();
+    let file = parts.last().copied().unwrap_or("");
+    let stem = file.rsplit_once('.').map_or(file, |(s, _)| s);
+    let folders = &parts[..parts.len().saturating_sub(1)];
+    if let (rest, Some(n)) = without_part(stem) {
+        return Some((format!("{}/{}", folders.join("/"), rest).to_lowercase(), n));
+    }
+    let n = part_number(&PART_FOLDER.captures(folders.last()?.trim())?[1])?;
+    Some((format!("{}/", folders[..folders.len() - 1].join("/")).to_lowercase(), n))
+}
+
 fn is_generic(title: &str) -> bool {
     let t = title.trim().to_lowercase();
     t.is_empty()
@@ -239,8 +270,13 @@ fn parse_movie(stem: &str) -> Parsed {
 pub fn parse(rel: &str) -> Parsed {
     let parts: Vec<&str> = rel.split('/').collect();
     let file = parts.last().copied().unwrap_or("");
-    let stem = file.rsplit_once('.').map_or(file, |(s, _)| s);
-    let folders = &parts[..parts.len().saturating_sub(1)];
+    // A part's mark is not of the name: "Film CD1" is "Film", and a folder "CD 2" is not the film's folder.
+    let (stem, _) = without_part(file.rsplit_once('.').map_or(file, |(s, _)| s));
+    let stem = stem.as_str();
+    let folders: Vec<&str> = parts[..parts.len().saturating_sub(1)].iter().copied().filter(|f| !PART_FOLDER.is_match(f.trim())).collect();
+    let folders = &folders[..];
+    // In a part's own folder ("Film/CD1/a.avi") the files are often named anything: the film is the folder's.
+    let in_part_folder = parts.len() >= 2 && PART_FOLDER.is_match(parts[parts.len() - 2].trim());
 
     let season_hint = folders.iter().rev().take(2).find_map(|f| season_of(f)).map(|(n, _)| n);
     // The show, from the folders: the one above the season folder, or the season folder's own name when it
@@ -277,7 +313,7 @@ pub fn parse(rel: &str) -> Parsed {
         };
     }
     let mut p = parse_movie(stem);
-    if is_generic(&p.title) {
+    if is_generic(&p.title) || in_part_folder {
         if let Some(folder) = folders.last() {
             let fp = parse_movie(folder);
             if !is_generic(&fp.title) {
@@ -461,6 +497,11 @@ mod tests {
             m("Movie 43 (2013).mp4", "Movie 43", Some(2013)),
             m("2012 (2009).mkv", "2012", Some(2009)),
             m("2012.mkv", "2012", None),
+            // A film in several files: the part's mark is not of its name
+            m("Stalker CD1.avi", "Stalker", None),
+            m("Das.Boot.1981.CD2.DVDRip.avi", "Das Boot", Some(1981)),
+            m("Fanny and Alexander (1982)/Disc 2/fanny.mkv", "Fanny and Alexander", Some(1982)),
+            m("Ben-Hur - Disk 1.mkv", "Ben-Hur", None),
             m("The.Matrix.Reloaded.2003.REMUX.1080p.mkv", "The Matrix Reloaded", Some(2003)),
             m("Amélie (2001).mkv", "Amélie", Some(2001)),
             m("千と千尋の神隠し (2001).mkv", "千と千尋の神隠し", Some(2001)),
@@ -702,5 +743,32 @@ mod tests {
         }
         // A name that is a numeral stays itself
         assert_eq!(name_key("X"), "x");
+    }
+
+    #[test]
+    fn a_files_name_or_folder_says_which_part_of_a_film_it_is() {
+        let part = |rel: &str| part_of(rel).map(|(_, n)| n);
+        for (rel, n) in [
+            ("Stalker CD1.avi", 1),
+            ("Stalker.cd2.avi", 2),
+            ("Das.Boot.1981.CD2.DVDRip.avi", 2),
+            ("Ben-Hur - Disk 1.mkv", 1),
+            ("Ben-Hur (1959) [Disc 2].mkv", 2),
+            ("Fanny and Alexander (1982)/Disc 2/fanny.mkv", 2),
+            ("Films/Solaris/cd_1/solaris.avi", 1),
+        ] {
+            assert_eq!(part(rel), Some(n), "{rel}");
+        }
+        // "Part 2" is often a film of its own; letters inside a word and numbers that are no part's are nothing
+        for rel in ["The Godfather Part II.mkv", "Kill Bill Vol. 2.mkv", "Dune Part 2 (2024).mkv", "ABCD 2 (2015).mkv", "Discovery 1.mkv", "Film CD0.avi", "Film CD99.avi", "Film.mkv"] {
+            assert_eq!(part(rel), None, "{rel}");
+        }
+        // The parts of one copy have the same key; another copy, or another film beside it, has another
+        let key = |rel: &str| part_of(rel).unwrap().0;
+        assert_eq!(key("Films/Stalker CD1.avi"), key("Films/Stalker.CD2.avi"));
+        assert_eq!(key("Das.Boot.CD1.DVDRip.avi"), key("Das.Boot.CD2.DVDRip.avi"));
+        assert_eq!(key("Solaris/CD1/a.avi"), key("Solaris/CD2/b.avi"));
+        assert_ne!(key("Films/Stalker CD1.avi"), key("Films/Solaris CD1.avi"));
+        assert_ne!(key("Films/Stalker 720p CD1.avi"), key("Films/Stalker 1080p CD1.avi"));
     }
 }

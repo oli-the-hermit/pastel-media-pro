@@ -23,7 +23,15 @@ vi.mock('./library', async (original) => {
   const library: Library = {
     ...real.EMPTY_LIBRARY,
     roots: ['D:/Videos'],
-    movies: [video('m1', 'Heat', { year: 1995 })],
+    movies: [
+      video('m1', 'Heat', { year: 1995 }),
+      // A film on two discs: one title, its first file with both as its parts
+      video('m2', 'Stalker', {
+        path: 'D:/Videos/Stalker CD1.avi',
+        duration: 8000,
+        parts: [1, 2].map((n) => ({ id: `p${n}`, path: `D:/Videos/Stalker CD${n}.avi`, fileName: `Stalker CD${n}.avi`, duration: 4000, size: 1, missing: false })),
+      }),
+    ],
     series: [{ id: 's1', title: 'Dark', episodes: [video('e1', 'Dark', { season: 1, episode: 1, episodeTitle: 'Secrets' })] }],
   };
   return { ...real, useLibrary: () => library };
@@ -81,6 +89,27 @@ describe('The video’s Back button', () => {
     await user.click(screen.getByRole('button', { name: 'Dark' }));
     expect(screen.getByRole('button', { name: strings.videos.allSeries })).toBeTruthy();
     expect(screen.getByText(strings.videos.episodeRow(1, 'Secrets'))).toBeTruthy();
+  });
+
+  it('plays a film in several files part by part, and comes back to its one page', async () => {
+    const user = await openStreaming('movies');
+    await user.click(screen.getByText('Stalker'));
+    expect(screen.getByText(new RegExp(strings.videos.parts(2)))).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: strings.videos.play }));
+    // Never played: its first part, named as the film
+    expect(await within(player()!).findByText(strings.videos.partOf(1, 2))).toBeTruthy();
+    expect(within(player()!).getByText('Stalker')).toBeTruthy();
+    // Next is the film's next part; after the last there is none
+    await user.click(within(player()!).getByRole('button', { name: 'Next' }));
+    expect(await within(player()!).findByText(strings.videos.partOf(2, 2))).toBeTruthy();
+    expect(within(player()!).queryByRole('button', { name: 'Next' })).toBeNull();
+    // From its second part there is a way back to the one before
+    await user.click(within(player()!).getByRole('button', { name: strings.videos.previousPart }));
+    expect(await within(player()!).findByText(strings.videos.partOf(1, 2))).toBeTruthy();
+    expect(within(player()!).queryByRole('button', { name: strings.videos.previousPart })).toBeNull();
+
+    await user.click(within(player()!).getByRole('button', { name: 'Back' }));
+    expect(screen.getByRole('heading', { name: 'Stalker' })).toBeTruthy();
   });
 
   it('stays on the page picked in the drawer when the video is left that way', async () => {

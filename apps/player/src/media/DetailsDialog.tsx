@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import { Button, EmptyState, Modal, formatBytes, formatTime } from '@pastel-studio/react';
+import { Button, EmptyState, Modal, SegmentedControl, formatBytes, formatTime } from '@pastel-studio/react';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
 import { standAlone, videoDetails, type Details, type Stream } from './corrections';
 import type { LibVideo } from './library';
+import { partsOf } from './parts';
 import { languageName } from './watching';
 
 const day = (seconds: number) => (seconds > 0 ? new Date(seconds * 1000).toLocaleDateString(undefined, { dateStyle: 'medium' }) : '');
@@ -38,11 +39,20 @@ function factsOf(d: Details): [string, string[]][] {
   return all.map(([name, values]): [string, string[]] => [name, values.filter(Boolean)]).filter(([, values]) => values.length > 0);
 }
 
-/** A video's file: its name, where it is and what is in it. For one copy of a film, also "this is not a copy of it". */
+/**
+ * A video's file: its name, where it is and what is in it. For one copy of a film, also "this is not a copy of it".
+ * A film in several files has one of these for each part, chosen at the top.
+ */
 export function DetailsDialog({ video, onClose }: { video: LibVideo | null; onClose: () => void }) {
   const notify = useNotify();
   const [details, setDetails] = useState<Details | 'failed' | null>(null);
-  const path = video?.path;
+  const parts = video ? partsOf(video) : null;
+  const [part, setPart] = useState(0);
+  const opened = video?.path;
+  const playing = video?.part?.index ?? 0;
+  // Opened anew: the part that plays, or the first.
+  useEffect(() => setPart(playing), [opened, playing]);
+  const path = parts ? (parts[part] ?? parts[0]).path : video?.path;
   useEffect(() => {
     setDetails(null);
     if (!path) return;
@@ -66,6 +76,15 @@ export function DetailsDialog({ video, onClose }: { video: LibVideo | null; onCl
     <Modal isOpen={video !== null} title={strings.details.title} onClose={onClose} dismissible wide>
       {video ? (
         <div className="mp-form">
+          {parts ? (
+            <SegmentedControl
+              options={parts.map((_, i) => ({ value: String(i), label: strings.versions.part(i + 1) }))}
+              value={String(part)}
+              onChange={(v) => setPart(Number(v))}
+              ariaLabel={strings.videos.parts(parts.length)}
+              surface={1}
+            />
+          ) : undefined}
           {details === null ? (
             <EmptyState size="sm">{strings.details.reading}</EmptyState>
           ) : details === 'failed' ? (
@@ -83,7 +102,7 @@ export function DetailsDialog({ video, onClose }: { video: LibVideo | null; onCl
             </dl>
           )}
           <div className="mp-match-foot">
-            {(video.versions?.length ?? 0) > 1 ? <Button onClick={apart}>{strings.details.apart}</Button> : <span />}
+            {(video.versions?.length ?? 0) > 1 && !parts ? <Button onClick={apart}>{strings.details.apart}</Button> : <span />}
             <Button onClick={onClose}>{strings.details.close}</Button>
           </div>
         </div>

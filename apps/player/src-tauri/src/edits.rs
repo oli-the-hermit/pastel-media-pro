@@ -45,13 +45,9 @@ pub fn file_id(video_id: &str) -> Option<i64> {
     video_id.strip_prefix('v')?.parse().ok()
 }
 
-/// The files of a film as the library shows it: its versions, or itself.
+/// The files of a film as the library shows it: its versions and their parts, or itself.
 pub fn film_files(m: &LibVideo) -> Vec<i64> {
-    if m.versions.is_empty() {
-        file_id(&m.id).into_iter().collect()
-    } else {
-        m.versions.iter().filter_map(|v| file_id(&v.id)).collect()
-    }
+    m.files().iter().filter_map(|f| file_id(f.id)).collect()
 }
 
 /// A film's key in `Library::automatic`, a series' and an episode's.
@@ -432,7 +428,7 @@ pub(crate) fn write(conn: &Connection, target: &Target, field: &str, edit: Optio
 
 pub(crate) fn target<'a>(lib: &'a Library, what: &What) -> Result<Target<'a>, String> {
     match what.kind.as_str() {
-        "movie" => lib.movies.iter().find(|m| m.path == what.key || m.versions.iter().any(|v| v.path == what.key)).map(|m| Target::Film(m, film_files(m))),
+        "movie" => lib.movies.iter().find(|m| m.path == what.key || m.files().iter().any(|f| f.path == what.key)).map(|m| Target::Film(m, film_files(m))),
         "show" => lib.series.iter().find(|s| s.key == what.key).map(Target::Series),
         "episode" => lib.series.iter().flat_map(|s| &s.episodes).find(|e| e.path == what.key).and_then(|e| Some(Target::Episode(e, file_id(&e.id)?))),
         _ => None,

@@ -117,6 +117,10 @@ pub struct LibVideo {
     pub file_title: Option<String>,
     /// The files of one film, the best first, when there are several (this one among them); empty for a single file.
     pub versions: Vec<LibVersion>,
+    /// The files of a film that is in several (CD 1, CD 2), in the order they play; empty for a film in one file. This
+    /// one is then the first of them, with the length and the size of them all.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<LibPart>,
     /// Its name and year from before the person's own, when they gave it one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub said: Option<Said>,
@@ -142,6 +146,46 @@ pub struct LibVersion {
     pub label: Option<String>,
     /// What its name says it is ("Director's cut", "Extended"), when it does.
     pub edition: Option<String>,
+    /// Its files, when this copy is in several: as `LibVideo::parts`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<LibPart>,
+}
+
+/// One file of a film that is in several.
+#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LibPart {
+    pub id: String,
+    pub path: String,
+    pub file_name: String,
+    pub duration: Option<f64>,
+    pub size: u64,
+    pub missing: bool,
+}
+
+/// A file of a title: its id ("v12"), its path, and whether it can't be found.
+pub struct TitleFile<'a> {
+    pub id: &'a str,
+    pub path: &'a str,
+    pub missing: bool,
+}
+
+impl LibVideo {
+    /// Every file of the title: its versions, each with its parts; itself when it is one file.
+    pub fn files(&self) -> Vec<TitleFile<'_>> {
+        fn of<'a>(parts: &'a [LibPart], id: &'a str, path: &'a str, missing: bool) -> Vec<TitleFile<'a>> {
+            if parts.is_empty() {
+                vec![TitleFile { id, path, missing }]
+            } else {
+                parts.iter().map(|p| TitleFile { id: &p.id, path: &p.path, missing: p.missing }).collect()
+            }
+        }
+        if self.versions.is_empty() {
+            of(&self.parts, &self.id, &self.path, self.missing)
+        } else {
+            self.versions.iter().flat_map(|v| of(&v.parts, &v.id, &v.path, v.missing)).collect()
+        }
+    }
 }
 
 /// What a title was called before the person gave it a name or a year of their own in Edit details (`edits.rs`):
@@ -897,6 +941,7 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
                     marked: over_kind.is_some() || over_title.is_some(),
                     file_title: parsed.episode_title.clone(),
                     versions: vec![],
+                    parts: vec![],
                     said: None,
                 },
                 kind,
@@ -910,8 +955,9 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let (mut lib, sources) = assemble(roots, audio, videos);
     describe_series(conn, &mut lib.series)?;
-    let same = same_film(conn)?;
-    lib.movies = group_versions(std::mem::take(&mut lib.movies), &same, &version_labels(conn)?);
+    let parts = part_sets(conn)?;
+    let same = same_film(conn, &parts)?;
+    lib.movies = group_versions(std::mem::take(&mut lib.movies), &same, &version_labels(conn)?, &parts);
     crate::categories::describe(conn, &mut lib)?;
     // What the person wrote or picked themselves is over all of it.
     crate::edits::apply(conn, &mut lib)?;
@@ -931,7 +977,7 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
 
 /// The film each file is a copy of, for the files that are sure to be: matched by the person, or by a file name that is
 /// the title's own. Not those the person said stand alone (`overrides.external_id` = "alone").
-fn same_film(conn: &Connection) -> rusqlite::Result<HashMap<String, String>> {
+fn same_film(conn: &Connection, parts: &Parts) -> rusqlite::Result<HashMap<String, String>> {
     type Row = (i64, String, String, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>);
     let rows: Vec<Row> = conn
         .prepare(
@@ -954,12 +1000,70 @@ fn same_film(conn: &Connection) -> rusqlite::Result<HashMap<String, String>> {
     // Where the person put a file is where it is.
     let put: Vec<(i64, String)> = conn.prepare("SELECT file_id, title FROM file_titles WHERE title IS NOT NULL")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
     out.extend(put.into_iter().map(|(id, title)| (format!("v{id}"), title)));
+    // The parts of one copy are one film, also where nothing was found for them, or only for some of them. Parts that
+    // are of different films already (the person moved one away) stay where they are.
+    let mut sets: std::collections::BTreeMap<&str, Vec<&String>> = Default::default();
+    for (id, (set, _)) in parts {
+        sets.entry(set.as_str()).or_default().push(id);
+    }
+    for (set, mut ids) in sets {
+        ids.sort();
+        let mut films: Vec<&String> = ids.iter().filter_map(|id| out.get(*id)).collect();
+        films.sort();
+        films.dedup();
+        let film = match films[..] {
+            [] => format!("parts:{set}"),
+            [one] => one.clone(),
+            _ => continue,
+        };
+        for id in ids {
+            out.entry(id.clone()).or_insert_with(|| film.clone());
+        }
+    }
+    Ok(out)
+}
+
+/// The copy of a film each file is a part of, and its place in it, by the file's id ("v12").
+pub type Parts = HashMap<String, (String, u32)>;
+
+/// The films that are in several files: as the person said (`versions::parts`), or as the files' names say ("CD1",
+/// "Disc 2": `parse::part_of`). A copy is two files or more, each with a number of its own: a file alone, or two that
+/// say the same number, are not parts.
+pub fn part_sets(conn: &Connection) -> rusqlite::Result<Parts> {
+    let said: HashMap<i64, (u32, Option<String>)> = conn
+        .prepare("SELECT file_id, part, part_set FROM file_titles WHERE part IS NOT NULL")?
+        .query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?
+        .collect::<rusqlite::Result<_>>()?;
+    let files: Vec<(i64, String, Option<String>)> = conn
+        .prepare("SELECT f.id, f.path, p.path FROM files f LEFT JOIN places p ON p.id = f.place_id WHERE f.kind = 'video'")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut out = Parts::new();
+    for (id, path, place) in files {
+        let part = match said.get(&id) {
+            // The person said it is not a part, whatever its name says.
+            Some((0, _)) => None,
+            Some((n, Some(set))) => Some((format!("said:{set}"), *n)),
+            _ => parse::part_of(&crate::import::rel_of(place.as_deref().map(Path::new), Path::new(&path))).map(|(key, n)| (format!("name:{}|{key}", place.as_deref().unwrap_or("")), n)),
+        };
+        if let Some(part) = part {
+            out.insert(format!("v{id}"), part);
+        }
+    }
+    let mut numbers: HashMap<String, Vec<u32>> = HashMap::new();
+    for (set, n) in out.values() {
+        numbers.entry(set.clone()).or_default().push(*n);
+    }
+    out.retain(|_, (set, _)| {
+        let of = &numbers[set.as_str()];
+        of.len() > 1 && of.iter().all(|n| of.iter().filter(|m| *m == n).count() == 1)
+    });
     Ok(out)
 }
 
 /// The files of the film a file is one of, itself among them: what the person wrote for it is on each (`edits.rs`).
 pub fn files_of_film(conn: &Connection, id: i64) -> rusqlite::Result<Vec<i64>> {
-    let same = same_film(conn)?;
+    let same = same_film(conn, &part_sets(conn)?)?;
     let Some(film) = same.get(&format!("v{id}")) else { return Ok(vec![id]) };
     let mut ids: Vec<i64> = same.iter().filter(|(_, f)| *f == film).filter_map(|(v, _)| v.strip_prefix('v')?.parse().ok()).collect();
     ids.sort_unstable();
@@ -993,9 +1097,52 @@ fn edition_of(file_name: &str) -> Option<String> {
     .map(|(_, name)| name.to_string())
 }
 
-/// Several files of one film become one title with its versions, the best picture first (a file that can't be found
-/// last). What one of them lacks (a poster, words) comes from another.
-fn group_versions(movies: Vec<LibVideo>, same: &HashMap<String, String>, labels: &HashMap<String, String>) -> Vec<LibVideo> {
+/// What one file of a film lacks (a poster, words) comes from another of its files.
+fn lend(main: &mut LibVideo, other: LibVideo) {
+    main.poster = main.poster.take().or(other.poster);
+    main.backdrop = main.backdrop.take().or(other.backdrop);
+    main.overview = main.overview.take().or(other.overview);
+    main.year = main.year.or(other.year);
+    main.added_at = main.added_at.max(other.added_at);
+}
+
+/// A film's files as its copies: the parts of one copy become one, which is its first part with the length and the
+/// size of them all. Parts whose others are not of this film stay files of their own.
+fn copies(files: Vec<LibVideo>, parts: &Parts) -> Vec<LibVideo> {
+    let mut sets: HashMap<&str, Vec<(u32, LibVideo)>> = HashMap::new();
+    let mut out = vec![];
+    for f in files {
+        match parts.get(&f.id) {
+            Some((set, n)) => sets.entry(set.as_str()).or_default().push((*n, f)),
+            None => out.push(f),
+        }
+    }
+    for (_, mut of) in sets {
+        of.sort_by(|a, b| (a.0, &a.1.path).cmp(&(b.0, &b.1.path)));
+        if of.len() < 2 {
+            out.extend(of.into_iter().map(|(_, f)| f));
+            continue;
+        }
+        let list: Vec<LibPart> =
+            of.iter().map(|(_, f)| LibPart { id: f.id.clone(), path: f.path.clone(), file_name: f.file_name.clone(), duration: f.duration, size: f.size, missing: f.missing }).collect();
+        let mut rest = of.into_iter().map(|(_, f)| f);
+        let Some(mut main) = rest.next() else { continue };
+        for other in rest {
+            lend(&mut main, other);
+        }
+        // A length that is not known of one part is not known of the film.
+        main.duration = list.iter().map(|p| p.duration).sum();
+        main.size = list.iter().map(|p| p.size).sum();
+        main.missing = list.iter().any(|p| p.missing);
+        main.parts = list;
+        out.push(main);
+    }
+    out
+}
+
+/// Several files of one film become one title: the parts of a copy together (`copies`), and several copies as its
+/// versions, the best picture first (one that can't be found last).
+fn group_versions(movies: Vec<LibVideo>, same: &HashMap<String, String>, labels: &HashMap<String, String>, parts: &Parts) -> Vec<LibVideo> {
     let mut groups: HashMap<String, Vec<LibVideo>> = HashMap::new();
     let mut order: Vec<(Option<String>, Option<LibVideo>)> = vec![];
     for m in movies {
@@ -1009,7 +1156,8 @@ fn group_versions(movies: Vec<LibVideo>, same: &HashMap<String, String>, labels:
             None => order.push((None, Some(m))),
         }
     }
-    let one = |mut files: Vec<LibVideo>| {
+    let one = |files: Vec<LibVideo>| {
+        let mut files = copies(files, parts);
         files.sort_by(|a, b| (a.missing, b.height.unwrap_or(0), b.width.unwrap_or(0), b.size, &a.path).cmp(&(b.missing, a.height.unwrap_or(0), a.width.unwrap_or(0), a.size, &b.path)));
         if files.len() < 2 {
             return files.into_iter().next();
@@ -1031,16 +1179,13 @@ fn group_versions(movies: Vec<LibVideo>, same: &HashMap<String, String>, labels:
                 missing: v.missing,
                 label: labels.get(&v.id).cloned(),
                 edition: edition_of(&v.file_name),
+                parts: v.parts.clone(),
             })
             .collect();
         let mut rest = files.into_iter();
         let mut main = rest.next()?;
         for other in rest {
-            main.poster = main.poster.take().or(other.poster);
-            main.backdrop = main.backdrop.take().or(other.backdrop);
-            main.overview = main.overview.take().or(other.overview);
-            main.year = main.year.or(other.year);
-            main.added_at = main.added_at.max(other.added_at);
+            lend(&mut main, other);
         }
         main.versions = versions;
         Some(main)
