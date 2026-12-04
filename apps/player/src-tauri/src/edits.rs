@@ -254,6 +254,14 @@ fn categories(edits: &Edits, slot: &mut Vec<String>, genres: &mut Vec<String>, w
     }
 }
 
+/// The person's own age rating is what the shelves filter by too (what it was before is the title page's to say:
+/// `look.rs own`).
+fn rating(edits: &Edits, slot: &mut Option<String>) {
+    if edits.contains_key("certification") {
+        *slot = words(edits, "certification").map(String::from);
+    }
+}
+
 fn film(m: &mut LibVideo, edits: &Edits, kept: &HashSet<String>) -> Was {
     let mut was = Was::new();
     if let Some(title) = words(edits, "title") {
@@ -262,6 +270,7 @@ fn film(m: &mut LibVideo, edits: &Edits, kept: &HashSet<String>) -> Was {
     year(edits, &mut m.year, &mut was);
     text(edits, "overview", &mut m.overview, &mut was);
     categories(edits, &mut m.categories, &mut m.genres, &mut was);
+    rating(edits, &mut m.certification);
     picture(edits, "poster", kept, &mut m.poster, &mut was);
     picture(edits, "backdrop", kept, &mut m.backdrop, &mut was);
     m.said = before(&was, &m.title, m.year);
@@ -293,6 +302,7 @@ fn series(s: &mut LibSeries, edits: &Edits, kept: &HashSet<String>) -> Was {
     year(edits, &mut s.year, &mut was);
     text(edits, "overview", &mut s.overview, &mut was);
     categories(edits, &mut s.categories, &mut s.genres, &mut was);
+    rating(edits, &mut s.certification);
     picture(edits, "poster", kept, &mut s.poster, &mut was);
     picture(edits, "backdrop", kept, &mut s.backdrop, &mut was);
     s.said = before(&was, &s.title, s.year);

@@ -17,10 +17,10 @@ export type WatchState = 'unwatched' | 'progress' | 'watched';
 export type Watch = 'all' | WatchState;
 export const WATCH_FILTERS: Watch[] = ['all', 'unwatched', 'progress', 'watched'];
 
-export type VideoSort = 'added' | 'watched' | 'az' | 'za' | 'year';
-/** Films and clips; a series has no year of its own, so it has no Year order. */
-export const VIDEO_SORTS: VideoSort[] = ['added', 'watched', 'az', 'za', 'year'];
-export const SERIES_SORTS: VideoSort[] = ['added', 'watched', 'az', 'za'];
+export type VideoSort = 'added' | 'watched' | 'az' | 'za' | 'year' | 'rating' | 'length';
+/** Films and clips; a series has no year of its own, so it has no Year order, and no length. */
+export const VIDEO_SORTS: VideoSort[] = ['added', 'watched', 'az', 'za', 'year', 'rating', 'length'];
+export const SERIES_SORTS: VideoSort[] = ['added', 'watched', 'az', 'za', 'rating'];
 
 /** A video that is not an episode and is shorter than this (seconds) is a clip, not a film (open question O19). */
 export const CLIP_MAX = 20 * 60;
@@ -159,6 +159,9 @@ export function sortVideos(videos: LibVideo[], sort: VideoSort, history: History
   if (sort === 'added') out.sort(latestFirst((v) => v.addedAt ?? 0, videoName));
   else if (sort === 'watched') out.sort(latestFirst((v) => lastWatched(v, history), videoName));
   else if (sort === 'year') out.sort(latestFirst((v) => v.year ?? 0, videoName));
+  // The best and the longest first; what has no score, or no known length, last.
+  else if (sort === 'rating') out.sort(latestFirst((v) => v.rating ?? 0, videoName));
+  else if (sort === 'length') out.sort(latestFirst((v) => v.duration ?? 0, videoName));
   else out.sort(sort === 'za' ? (a, b) => az(b, a) : az);
   return out;
 }
@@ -169,6 +172,7 @@ export function sortSeries(series: LibSeries[], sort: VideoSort, history: Histor
   const out = [...series];
   if (sort === 'added') out.sort(latestFirst(newestOf, seriesName));
   else if (sort === 'watched') out.sort(latestFirst((s) => seriesWatched(s, history), seriesName));
+  else if (sort === 'rating') out.sort(latestFirst((s) => s.rating ?? 0, seriesName));
   else out.sort(sort === 'za' ? (a, b) => az(b, a) : az);
   return out;
 }
@@ -217,6 +221,33 @@ export function suggestStreaming(shelves: Shelves, query: string, each = 4): Str
   ];
 }
 
+/** A collection with the films of it that are in the library, in the order they came out. */
+export interface FilmCollection {
+  id: number;
+  name: string;
+  films: LibVideo[];
+}
+
+/**
+ * The collections two or more films of the library are of, by name. One film alone is no collection here: its page
+ * says what it is of.
+ */
+export function collectionsOf(films: LibVideo[]): FilmCollection[] {
+  const byId = new Map<number, FilmCollection>();
+  for (const film of films) {
+    if (!film.collection) continue;
+    const { id, name } = film.collection;
+    const of = byId.get(id) ?? { id, name, films: [] };
+    of.films.push(film);
+    byId.set(id, of);
+  }
+  const az = byName(videoName);
+  return [...byId.values()]
+    .filter((c) => c.films.length > 1)
+    .map((c) => ({ ...c, films: [...c.films].sort((a, b) => (a.year ?? 9999) - (b.year ?? 9999) || az(a, b)) }))
+    .sort(byName((c: FilmCollection) => c.name));
+}
+
 /** One title Home suggests: a film or a clip, or a series with the episode it goes on with. */
 export interface HomePick {
   /** The title's id: the film's, or the series'. */
@@ -239,6 +270,8 @@ export interface Home {
   unwatched: HomePick[];
   /** A row per genre that several films share (genres come from a `.nfo` beside the file). */
   genres: { genre: string; films: LibVideo[] }[];
+  /** The collections several films are of. */
+  collections: FilmCollection[];
 }
 
 /** How a title taken off Continue watching is remembered: by its series' key, or by the film's id. */
@@ -325,5 +358,5 @@ export function buildHome(all: Shelves, history: History, hidden: ReadonlyMap<st
   take(continuing, HERO_MAX);
   take(fresh, HERO_MAX);
 
-  return { hero, continuing: continuing.slice(0, ROW_MAX), newFilms, newSeries, unwatched: waiting.slice(0, ROW_MAX), genres };
+  return { hero, continuing: continuing.slice(0, ROW_MAX), newFilms, newSeries, unwatched: waiting.slice(0, ROW_MAX), genres, collections: collectionsOf(shelves.films).slice(0, ROW_MAX) };
 }

@@ -82,6 +82,12 @@ pub struct LibVideo {
     pub genres: Vec<String>,
     /// What it is grouped by (`categories.rs`).
     pub categories: Vec<String>,
+    /// Its age rating, as TMDB has it for the country of the app's language ("R", "12"), or the person's own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub certification: Option<String>,
+    /// The collection a film is of (TMDB's), when it is of one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub collection: Option<LibCollection>,
     /// Images (`library_image`): the art beside the file, or for a backdrop that has none, a frame of the video.
     pub poster: Option<String>,
     pub backdrop: Option<String>,
@@ -151,6 +157,13 @@ pub struct LibVersion {
     pub parts: Vec<LibPart>,
 }
 
+/// A collection of films, as TMDB has it: its number and its name.
+#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+pub struct LibCollection {
+    pub id: u64,
+    pub name: String,
+}
+
 /// One file of a film that is in several.
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -213,6 +226,9 @@ pub struct LibSeries {
     pub genres: Vec<String>,
     /// What it is grouped by (`categories.rs`).
     pub categories: Vec<String>,
+    /// Its age rating, as a film's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub certification: Option<String>,
     pub rating: Option<f64>,
     /// "IMDb" (through OMDb), "TMDB", or nothing for a rating from `tvshow.nfo`.
     pub rating_source: Option<String>,
@@ -942,6 +958,8 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
                     file_title: parsed.episode_title.clone(),
                     versions: vec![],
                     parts: vec![],
+                    certification: None,
+                    collection: None,
                     said: None,
                 },
                 kind,

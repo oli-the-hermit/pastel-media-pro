@@ -154,6 +154,8 @@ function useWebBackend(el: React.RefObject<HTMLVideoElement>, onError: (e: strin
 }
 
 const Ctx = createContext<Playback | null>(null);
+/** Only `playVideo`, which stays the same while something plays: a grid of tiles can hold it without being drawn again at every tick. */
+const PlayCtx = createContext<Playback['playVideo'] | null>(null);
 
 const playableFrom = (tracks: LibTrack[], start: number, step: 1 | -1) => {
   for (let i = start; i >= 0 && i < tracks.length; i += step) if (!tracks[i].unplayable && !tracks[i].missing) return i;
@@ -559,6 +561,7 @@ export function PlaybackProvider({ children, greet = true }: { children: React.R
   const shown = !!video && !!box;
   return (
     <Ctx.Provider value={value}>
+      <PlayCtx.Provider value={playVideo}>
       {/* First in the page, so the app's layer after it paints above it (no z-index needed). */}
       {!native && (
         <video
@@ -569,8 +572,16 @@ export function PlaybackProvider({ children, greet = true }: { children: React.R
         />
       )}
       <div className="mp-app-layer">{children}</div>
+      </PlayCtx.Provider>
     </Ctx.Provider>
   );
+}
+
+/** Plays a video, for what does nothing else with what plays (a tile's Play): see `PlayCtx`. */
+export function usePlayVideo(): Playback['playVideo'] {
+  const play = useContext(PlayCtx);
+  if (!play) throw new Error('usePlayVideo needs a PlaybackProvider');
+  return play;
 }
 
 export function usePlayback(): Playback {

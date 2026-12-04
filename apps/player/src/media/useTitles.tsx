@@ -1,10 +1,11 @@
 import { useCallback, useState, type ReactNode } from 'react';
+import { CollectionPage } from './CollectionPage';
 import { EpisodeTitle } from './EpisodePage';
 import type { Play } from './history';
 import type { LibVideo, Library } from './library';
 import { PersonPage, type PersonRef } from './PersonPage';
 import { seriesKey } from './saved';
-import type { Shelves } from './streaming';
+import { collectionsOf, type Shelves } from './streaming';
 import { strings } from '../strings';
 import { SeriesTitle, VideoTitle, seasonOf } from './VideoPages';
 import { hasFile } from './parts';
@@ -18,20 +19,37 @@ export type Opened = { kind: 'video' | 'series'; id: string; episode?: string; s
 
 /**
  * Titles and people opened on pages of their own, over the page that opened them: a film's, a clip's or a series'
- * page, an episode's over its series', and someone's page over that. `view` is what is open, or nothing.
+ * page, an episode's over its series', and someone's page or a collection's over that. `view` is what is open, or
+ * nothing.
  */
 export function useTitles({ library, shelves, history, backLabel }: { library: Library | null; shelves: Shelves; history: ReadonlyMap<string, Play>; backLabel: string }) {
   const [opened, setOpened] = useState<Opened | null>(null);
   const [person, setPerson] = useState<PersonRef | null>(null);
+  /** A collection, by TMDB's number of it. */
+  const [collection, setCollection] = useState<number | null>(null);
   const close = useCallback(() => setOpened(null), []);
   const openPerson = useCallback((p: PersonRef) => setPerson({ id: p.id, name: p.name, face: p.face }), []);
+  const openCollection = useCallback((id: number) => setCollection(id), []);
   const go = (to: Opened) => {
     setPerson(null);
+    setCollection(null);
     setOpened(to);
   };
+  const films = library && collection !== null ? collectionsOf(shelves.films).find((c) => c.id === collection) : undefined;
 
   let view: ReactNode = null;
-  if (library && person) {
+  if (films) {
+    view = (
+      <CollectionPage
+        key={films.id}
+        collection={films}
+        history={history}
+        onOpenFilm={(v) => go({ kind: 'video', id: v.id })}
+        onBack={() => setCollection(null)}
+        backLabel={opened ? strings.videos.backTitle : backLabel}
+      />
+    );
+  } else if (library && person) {
     view = (
       <PersonPage
         key={person.id}
@@ -59,6 +77,7 @@ export function useTitles({ library, shelves, history, backLabel }: { library: L
           films={shelves.films}
           onOpen={(v) => setOpened({ kind: 'video', id: v.id })}
           onPerson={openPerson}
+          onCollection={openCollection}
           backLabel={backLabel}
           onBack={close}
           onMarked={marked}
@@ -86,5 +105,5 @@ export function useTitles({ library, shelves, history, backLabel }: { library: L
       view = <SeriesTitle key={opened.id} series={show} season={opened.season} backLabel={backLabel} onBack={close} onPerson={openPerson} onEpisode={openEpisode} />;
     }
   }
-  return { opened, open: setOpened, openPerson, view };
+  return { opened, open: setOpened, openPerson, openCollection, view };
 }

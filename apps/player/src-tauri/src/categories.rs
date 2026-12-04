@@ -2,7 +2,7 @@
 //! words come in, and Anime, which TMDB has no genre for. What is not matched goes by the genres beside it (`.nfo`),
 //! and any title by a folder that says it ("Anime").
 
-use crate::library::Library;
+use crate::library::{LibCollection, Library};
 use rusqlite::Connection;
 use std::collections::HashMap;
 
@@ -106,11 +106,14 @@ pub fn all(series: bool) -> Vec<&'static str> {
     keys
 }
 
-/// What TMDB says of a title: its genres by number, and the language it was made in.
+/// What TMDB says of a title: its genres by number, the language it was made in, its age rating, and the
+/// collection a film is of.
 #[derive(Default)]
 struct Facts {
     genres: Vec<u64>,
     language: Option<String>,
+    certification: Option<String>,
+    collection: Option<LibCollection>,
 }
 
 fn of(facts: Option<&Facts>, names: &[String], path: &str, series: bool) -> Vec<String> {
@@ -135,26 +138,37 @@ fn of(facts: Option<&Facts>, names: &[String], path: &str, series: bool) -> Vec<
 /// The facts of each matched title: films by their file's number, series by their key.
 fn facts(conn: &Connection, kind: &str, doc: &str) -> rusqlite::Result<HashMap<String, Facts>> {
     conn.prepare(
-        "SELECT l.key, f.genres, f.language FROM lookups l JOIN title_facts f ON f.kind = ?2 AND l.external_id = 'tmdb:' || f.id
+        "SELECT l.key, f.genres, f.language, f.certification, f.collection, f.collection_name
+         FROM lookups l JOIN title_facts f ON f.kind = ?2 AND l.external_id = 'tmdb:' || f.id
          WHERE l.kind = ?1 AND l.state IN ('matched', 'chosen')",
     )?
     .query_map([kind, doc], |r| {
         let genres = r.get::<_, Option<String>>(1)?.and_then(|g| serde_json::from_str(&g).ok()).unwrap_or_default();
-        Ok((r.get(0)?, Facts { genres, language: r.get(2)? }))
+        let certification = r.get::<_, Option<String>>(3)?.filter(|c| !c.trim().is_empty());
+        let collection = match (r.get::<_, Option<i64>>(4)?, r.get::<_, Option<String>>(5)?) {
+            (Some(id), Some(name)) if id > 0 => Some(LibCollection { id: id as u64, name }),
+            _ => None,
+        };
+        Ok((r.get(0)?, Facts { genres, language: r.get(2)?, certification, collection }))
     })?
     .collect()
 }
 
-/// Puts every film and series of a library in its categories.
+/// Puts every film and series of a library in its categories, and says what else the shelves go by: its age rating,
+/// and the collection a film is of.
 pub fn describe(conn: &Connection, lib: &mut Library) -> rusqlite::Result<()> {
     let (films, shows) = (facts(conn, "movie", "movie")?, facts(conn, "show", "tv")?);
     for m in &mut lib.movies {
         // Any of a film's files may be the one that was matched.
         let known = films.get(m.id.trim_start_matches('v')).or_else(|| m.versions.iter().find_map(|v| films.get(v.id.trim_start_matches('v'))));
         m.categories = of(known, &m.genres, &m.path, false);
+        m.certification = known.and_then(|f| f.certification.clone());
+        m.collection = known.and_then(|f| f.collection.clone());
     }
     for s in &mut lib.series {
-        s.categories = of(shows.get(&s.key), &s.genres, s.episodes.first().map_or("", |e| e.path.as_str()), true);
+        let known = shows.get(&s.key);
+        s.categories = of(known, &s.genres, s.episodes.first().map_or("", |e| e.path.as_str()), true);
+        s.certification = known.and_then(|f| f.certification.clone());
     }
     Ok(())
 }
@@ -208,5 +222,34 @@ mod tests {
         conn.execute("DELETE FROM tmdb_docs WHERE id = 10", []).unwrap();
         describe(&conn, &mut lib).unwrap();
         assert_eq!((lib.movies[0].categories.len(), lib.movies[1].categories.join(" ").as_str()), (0, "comedy"));
+    }
+
+    #[test]
+    fn a_title_has_tmdbs_age_rating_and_a_film_its_collection() {
+        let conn = crate::db::memory();
+        conn.execute_batch(
+            r#"INSERT INTO tmdb_docs(kind, id, sub, lang, json, fetched_at) VALUES
+                 ('movie', 10, '', 'en-US', '{"id":10,"certification":"R","collection":[7,"The saga"]}', 1),
+                 ('movie', 11, '', 'en-US', '{"id":11,"certification":"","collection":null}', 1),
+                 ('tv', 20, '', 'en-US', '{"id":20,"certification":"TV-MA"}', 1);
+               INSERT INTO lookups(kind, key, state, external_id, tried_at) VALUES ('movie', '1', 'matched', 'tmdb:10', 1), ('movie', '2', 'chosen', 'tmdb:11', 1),
+                 ('movie', '5', 'chosen', 'tmdb:10', 1), ('show', 'dark', 'matched', 'tmdb:20', 1);"#,
+        )
+        .unwrap();
+        let mut lib = Library {
+            // The third is known by another of its files
+            movies: vec![film("v1", "a", &[]), film("v2", "b", &[]), LibVideo { versions: vec![crate::library::LibVersion { id: "v5".into(), ..Default::default() }], ..film("v4", "c", &[]) }, film("v9", "d", &[])],
+            series: vec![LibSeries { key: "dark".into(), ..Default::default() }, LibSeries { key: "other".into(), ..Default::default() }],
+            ..Default::default()
+        };
+        describe(&conn, &mut lib).unwrap();
+        let saga = Some(LibCollection { id: 7, name: "The saga".into() });
+        let films: Vec<_> = lib.movies.iter().map(|m| (m.certification.as_deref(), m.collection.clone())).collect();
+        assert_eq!(films, [(Some("R"), saga.clone()), (None, None), (Some("R"), saga), (None, None)]);
+        assert_eq!(lib.series.iter().map(|s| s.certification.as_deref()).collect::<Vec<_>>(), [Some("TV-MA"), None]);
+        // An answer kept anew is read anew
+        conn.execute(r#"INSERT OR REPLACE INTO tmdb_docs(kind, id, sub, lang, json, fetched_at) VALUES ('movie', 11, '', 'en-US', '{"id":11,"certification":"PG","collection":[8,"Two"]}', 2)"#, []).unwrap();
+        describe(&conn, &mut lib).unwrap();
+        assert_eq!((lib.movies[1].certification.as_deref(), lib.movies[1].collection.as_ref().map(|c| c.id)), (Some("PG"), Some(8)));
     }
 }

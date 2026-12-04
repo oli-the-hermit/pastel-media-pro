@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Play } from './history';
 import type { LibSeries, LibVersion, LibVideo } from './library';
 import {
-  buildHome, episodesOf, genresOf, keep, nextEpisode, searchStreaming, seriesState, shelve, sortSeries, sortVideos, suggestStreaming, videoState, withPeople,
+  buildHome, collectionsOf, episodesOf, genresOf, keep, nextEpisode, searchStreaming, seriesState, shelve, sortSeries, sortVideos, suggestStreaming, videoState, withPeople,
 } from './streaming';
 
 let n = 0;
@@ -202,4 +202,25 @@ it('shows a title’s genres as they were found, or the categories the person ch
   // Chosen in Edit details: the found words are left out, the categories say it
   expect(genresOf({ genres: [], categories: ['science-fiction', 'anime', 'made-up'] })).toEqual(['Sci-fi', 'Anime', 'made-up']);
   expect(genresOf({})).toEqual([]);
+});
+
+it('gathers the films of a collection in the order they came out, where two or more are here', () => {
+  const saga = { id: 7, name: 'The saga' };
+  const films = [
+    video('The return', { year: 1983, collection: saga }),
+    video('A new start', { year: 1977, collection: saga }),
+    video('Undated', { collection: saga }),
+    video('Alone', { year: 2001, collection: { id: 9, name: 'A lonely collection' } }),
+    video('Alien', { year: 1979, collection: { id: 3, name: 'Alien' } }),
+    video('Aliens', { year: 1986, collection: { id: 3, name: 'Alien' } }),
+    video('Heat', { year: 1995 }),
+  ];
+  const found = collectionsOf(films);
+  expect(found.map((c) => [c.name, c.films.map((f) => f.title)])).toEqual([
+    ['Alien', ['Alien', 'Aliens']],
+    ['The saga', ['A new start', 'The return', 'Undated']],
+  ]);
+  // Home has a row of them
+  expect(buildHome({ films, clips: [], series: [] }, new Map()).collections.map((c) => c.id)).toEqual([3, 7]);
+  expect(collectionsOf([])).toEqual([]);
 });

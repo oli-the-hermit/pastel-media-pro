@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Combobox, EmptyState, FilterChips, IconButton, IconFileVideo, IconMonitor, IconUser, IconWarning, MediaRow, SegmentedControl, type ComboboxOption } from '@pastel-studio/react';
+import { Combobox, EmptyState, FilterChips, FilterMenu, IconButton, IconFileVideo, IconMonitor, IconUser, IconWarning, MediaRow, SegmentedControl, TextButton, type ComboboxOption } from '@pastel-studio/react';
 import { strings } from '../strings';
 import { useHistory } from './history';
 import { AddButtons } from './LibraryFolders';
@@ -8,6 +8,7 @@ import { LookDialog } from './LookDialog';
 import { refreshOnline, useOnline, usePeople } from './online';
 import { useRemembered } from './remember';
 import { SortMenu } from './SortMenu';
+import { FILTER_KEYS, NO_FILTERS, anyFilter, filterOptions, narrow, offered, type FilterKey, type Filters } from './browse';
 import {
   SERIES_SORTS, STREAMING_SECTIONS, VIDEO_SORTS, WATCH_FILTERS, categoriesIn, inCategory, keep, searchStreaming, seriesState, shelve, sortSeries, sortVideos,
   suggestStreaming, videoState, withPeople, type Category, type StreamingSection, type VideoSort, type Watch,
@@ -64,6 +65,7 @@ export function StreamingPage({ library }: { library: Library | null }) {
   const [query, setQuery] = useState('');
   const [watch, setWatch] = useState<Watch>('all');
   const [picked, setPicked] = useState<{ movies: Category; series: Category }>({ movies: 'all', series: 'all' });
+  const [filters, setFilters] = useState<Record<Shelf, Filters>>({ movies: NO_FILTERS, series: NO_FILTERS, clips: NO_FILTERS });
   const [sorts, setSorts] = useRemembered<Record<Shelf, VideoSort>>('pastelmedia_streaming_sort', DEFAULT_SORTS, (v) => !!v && typeof v === 'object');
   const [hero, setHero] = useState(0);
   const history = useHistory(library != null);
@@ -84,15 +86,25 @@ export function StreamingPage({ library }: { library: Library | null }) {
   const tabs = useMemo(() => (section === 'movies' ? categoriesIn(shelves.films) : section === 'series' ? categoriesIn(shelves.series) : []), [section, shelves]);
   const asked = section === 'movies' || section === 'series' ? picked[section] : 'all';
   const category = tabs.includes(asked) ? asked : 'all';
-  const films = useMemo(
-    () => sortVideos(keep(inCategory(found.films, section === 'movies' ? category : 'all'), watch, (v) => videoState(v, history)), sort, history),
-    [found, section, category, watch, sort, history],
+  // What the open shelf lists before its filters: found, of the category, in the watch state asked for.
+  const listed = useMemo(
+    () => ({
+      films: keep(inCategory(found.films, section === 'movies' ? category : 'all'), watch, (v) => videoState(v, history)),
+      clips: keep(found.clips, watch, (v) => videoState(v, history)),
+      series: keep(inCategory(found.series, section === 'series' ? category : 'all'), watch, (s) => seriesState(s, history)),
+    }),
+    [found, section, category, watch, history],
   );
-  const clips = useMemo(() => sortVideos(keep(found.clips, watch, (v) => videoState(v, history)), sort, history), [found, watch, sort, history]);
-  const series = useMemo(
-    () => sortSeries(keep(inCategory(found.series, section === 'series' ? category : 'all'), watch, (s) => seriesState(s, history)), sort, history),
-    [found, section, category, watch, sort, history],
+  // The filters of the open shelf: what they offer for what is listed, and what of the chosen is still offered.
+  const asking = section === 'home' ? NO_FILTERS : filters[section];
+  const choices = useMemo(
+    () => filterOptions(section === 'movies' ? listed.films : section === 'series' ? listed.series : section === 'clips' ? listed.clips : [], asking),
+    [listed, section, asking],
   );
+  const chosen = useMemo(() => offered(asking, choices), [asking, choices]);
+  const films = useMemo(() => sortVideos(narrow(listed.films, section === 'movies' ? chosen : NO_FILTERS), sort, history), [listed, chosen, section, sort, history]);
+  const clips = useMemo(() => sortVideos(narrow(listed.clips, section === 'clips' ? chosen : NO_FILTERS), sort, history), [listed, chosen, section, sort, history]);
+  const series = useMemo(() => sortSeries(narrow(listed.series, section === 'series' ? chosen : NO_FILTERS), sort, history), [listed, chosen, section, sort, history]);
 
   const titles = useMemo(() => suggestStreaming(shelves, query), [shelves, query]);
   const art = usePosters(
@@ -173,6 +185,7 @@ export function StreamingPage({ library }: { library: Library | null }) {
         hero={hero}
         onHero={setHero}
         onOpen={open}
+        onCollection={(id) => stack.openCollection(id)}
         onSeeAll={(to, order) => {
           setWatch('all');
           setPicked({ movies: 'all', series: 'all' });
@@ -244,7 +257,23 @@ export function StreamingPage({ library }: { library: Library | null }) {
         </div>
         {section !== 'home' && (
           <div className="mp-page-head">
-            <FilterChips options={WATCH_OPTIONS} value={watch} onChange={setWatch} ariaLabel={strings.streaming.watchLabel} />
+            <div className="mp-filters">
+              <FilterChips options={WATCH_OPTIONS} value={watch} onChange={setWatch} ariaLabel={strings.streaming.watchLabel} />
+              {FILTER_KEYS.filter((key) => choices[key].length > 0).map((key: FilterKey) => (
+                <FilterMenu
+                  key={key}
+                  label={strings.browse.filters[key]}
+                  options={choices[key]}
+                  value={chosen[key]}
+                  onChange={(values) => setFilters({ ...filters, [section]: { ...chosen, [key]: values } })}
+                />
+              ))}
+              {anyFilter(chosen) ? (
+                <TextButton aria-label={strings.browse.clearFilters} onClick={() => setFilters({ ...filters, [section]: NO_FILTERS })}>
+                  {strings.browse.clear}
+                </TextButton>
+              ) : undefined}
+            </div>
             <SortMenu orders={orders} labels={strings.streaming.sorts} value={sort} onChange={(order) => setSorts({ ...sorts, [section]: order })} />
           </div>
         )}

@@ -52,7 +52,7 @@ function open(view: 'movies' | 'series') {
 describe('Streaming title pages', () => {
   it('opens a film on its title page, with Play and a way back', async () => {
     const user = await open('movies');
-    await user.click(screen.getByRole('button', { name: /Heat/ }));
+    await user.click(screen.getByRole('button', { name: /^Heat/ }));
     expect(screen.getByRole('heading', { name: 'Heat' })).toBeTruthy();
     // The facts are one line: the year, the length, the file
     expect(screen.getByText(/1995/)).toBeTruthy();
@@ -63,7 +63,7 @@ describe('Streaming title pages', () => {
 
   it('shows the score as stars, and not the file name of a film that is known', async () => {
     const user = await open('movies');
-    await user.click(screen.getByRole('button', { name: /Heat/ }));
+    await user.click(screen.getByRole('button', { name: /^Heat/ }));
     expect(screen.getByRole('img', { name: strings.videos.ratingLabel('TMDB', '7.9') })).toBeTruthy();
     expect(screen.queryByText(/Heat \(1995\)\.mkv/)).toBeNull();
   });
@@ -82,11 +82,11 @@ describe('Streaming title pages', () => {
 
   it('keeps a keyboard user’s place: Back takes focus on open, the tile gets it back after', async () => {
     const user = await open('movies');
-    screen.getByRole('button', { name: /Heat/ }).focus();
+    screen.getByRole('button', { name: /^Heat/ }).focus();
     await user.keyboard('{Enter}');
     expect(document.activeElement).toBe(screen.getByRole('button', { name: strings.videos.allMovies }));
     await user.keyboard('{Enter}');
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: /Heat/ }));
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Heat/ }));
   });
 
   it('opens a series on its first season, with its episodes and the other seasons to pick', async () => {

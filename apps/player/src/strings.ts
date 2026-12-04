@@ -67,7 +67,7 @@ export const strings = {
       'scifi-fantasy': 'Sci-fi & fantasy',
       'war-politics': 'War & politics',
     },
-    sorts: { added: 'Recently added', watched: 'Recently watched', az: 'A–Z', za: 'Z–A', year: 'Year' },
+    sorts: { added: 'Recently added', watched: 'Recently watched', az: 'A–Z', za: 'Z–A', year: 'Year', rating: 'Score', length: 'Length' },
     nothingFound: (query: string) => (query ? `Nothing found for “${query}”.` : 'Nothing here matches this filter.'),
     home: {
       banner: 'Suggested for you',
@@ -78,6 +78,22 @@ export const strings = {
       unwatched: 'Not watched yet',
       details: 'Details',
     },
+  },
+  /** Films that belong together, as TMDB has them: a row on Home, and a page of their own. */
+  collections: {
+    one: 'Collection',
+    row: 'Collections',
+    films: (n: number) => (n === 1 ? '1 film' : `${n} films`),
+    watched: (n: number, of: number) => (n === of ? 'All watched' : `${n} of ${of} watched`),
+  },
+  /** What a shelf is narrowed by: one chip each, with a ticked list. */
+  browse: {
+    filters: { decade: 'Decade', score: 'Score', picture: 'Picture', age: 'Age rating' },
+    decade: (start: string) => `${start}s`,
+    scores: { '8': '8 and up', '7': '7 to 8', '6': '6 to 7', low: 'Under 6' },
+    pictures: { '4k': '4K', fhd: 'Full HD', hd: 'HD', sd: 'SD', hdr: 'HDR' },
+    clear: 'Clear',
+    clearFilters: 'Clear the filters',
   },
   /** Every list's sort menu: its name, with the order in use. */
   lists: {
@@ -654,6 +670,8 @@ export const strings = {
     parts: (n: number) => `${n} parts`,
     partOf: (n: number, of: number) => `Part ${n} of ${of}`,
     previousPart: 'Previous part',
+    /** A tile's Play, named by its title: several tiles have one. */
+    playTitle: (name: string) => `Play ${name}`,
     episodeMenu: (name: string) => `More for ${name}`,
     /** An episode's own page: over its name, when it aired, the episodes beside it, and who is only in this one. */
     episodeOf: (series: string, season: string, episode: string) => [series, season, episode].filter(Boolean).join(' · '),
