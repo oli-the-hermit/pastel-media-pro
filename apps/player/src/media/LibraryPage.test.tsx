@@ -220,4 +220,18 @@ describe('The Library', () => {
     await user.click(screen.getByRole('radio', { name: strings.mine.history.videos }));
     expect(await screen.findByText(strings.mine.noWatched)).toBeTruthy();
   });
+
+  it('keeps the focus in its sections while they are gone through with the arrow keys, Playlists too', async () => {
+    const user = open();
+    const section = (name: string) => screen.getByRole('radio', { name });
+    section(strings.mine.sections.labels).focus();
+    // Playlists is drawn by another page, which draws the sections anew.
+    await user.keyboard('{ArrowRight}');
+    expect(section(strings.mine.sections.playlists).getAttribute('aria-checked')).toBe('true');
+    expect(document.activeElement).toBe(section(strings.mine.sections.playlists));
+    await user.keyboard('{ArrowRight}');
+    expect(document.activeElement).toBe(section(strings.mine.sections.saved));
+    await user.keyboard('{ArrowLeft}{ArrowLeft}');
+    expect(document.activeElement).toBe(section(strings.mine.sections.labels));
+  });
 });

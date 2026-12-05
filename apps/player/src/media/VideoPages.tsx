@@ -166,7 +166,7 @@ export function TitlePage({ kind, title, named, facts, badges, languages, keep, 
   return (
     <div className="mp-page">
       <div>
-        <TextButton onClick={onBack} autoFocus>
+        <TextButton onClick={onBack} autoFocus data-back>
           {backLabel}
         </TextButton>
       </div>

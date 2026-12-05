@@ -36,6 +36,7 @@ pub mod probe;
 pub mod relink;
 mod saved;
 mod score;
+mod scrub;
 pub mod search;
 mod tech;
 pub mod tmdb;
@@ -71,6 +72,7 @@ pub fn run() {
         .manage(import::ImportState::default())
         .manage(open::OpenState::default())
         .manage(frames::Frames::default())
+        .manage(scrub::Scrub::default())
         .manage(art::Arts::default())
         .manage(tech::Tech::default())
         .manage(online_work::Lookups::default())
@@ -154,6 +156,7 @@ pub fn run() {
             relink::file_forget,
             relink::place_relink,
             frames::frames_want,
+            scrub::scrub_want,
             cache::cache_info,
             cache::cache_set_cap,
             cache::cache_clear,

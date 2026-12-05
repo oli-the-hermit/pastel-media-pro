@@ -348,6 +348,17 @@ function askAddress(): Promise<boolean> {
   return asking;
 }
 
+/**
+ * Something else the app answers at its pictures' address (a sheet of a video's small frames: `scrub/<key>/<n>`),
+ * where that address reaches the window; nothing where it does not.
+ */
+export function ownAddress(name: string): Promise<string | undefined> {
+  return askAddress().then(
+    (yes) => (yes ? address(name) : undefined),
+    () => undefined,
+  );
+}
+
 const nameOf = (hash: string, size: PictureSize) => (size === 'tile' ? `${hash}-s` : hash);
 const images = new Map<string, Promise<string | undefined>>();
 
