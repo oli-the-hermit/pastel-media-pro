@@ -118,8 +118,36 @@ pub struct LibVideo {
     /// The languages of its audio and of its subtitles, as the file says them: "eng,jpn".
     pub audio: Option<String>,
     pub subtitles: Option<String>,
-    /// "film" or "clip", when the person said which (`corrections.rs`); otherwise its length says it.
+    /// "film" or "clip": the shelf it is on (`clips.rs` has the one rule for it).
     pub shelf: Option<String>,
+    /// What the person said it is, "film" or "clip" (`corrections.rs`), when they said; not for the pages.
+    #[serde(skip)]
+    pub said_shelf: Option<String>,
+    /// A clip's kind, when the app is sure of it or the person said it: "music", "web", "home" or "short".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clip_kind: Option<String>,
+    /// What yt-dlp wrote of a video it downloaded: who put it online, the day ("2024-03-09"), the page it is from,
+    /// and a music video's artist.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub channel: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub uploaded: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub artist: Option<String>,
+    /// yt-dlp's file is beside it; not for the pages.
+    #[serde(skip)]
+    pub web: bool,
+    /// A film's extras (its trailer, a making-of): files of the library that are shown with the film, not on a shelf.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub extras: Vec<LibVideo>,
+    /// What an extra is: "trailer", "featurette", "behind", "deleted", "interview", "sample" or "other".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extra_kind: Option<String>,
+    /// Its path below its place, with `/`; not for the pages.
+    #[serde(skip)]
+    pub rel: String,
     /// The person said what this file is.
     pub marked: bool,
     /// What an episode's file name calls it, before anything was looked up; not for the pages.
@@ -895,8 +923,8 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
              FROM videos v JOIN files f ON f.id = v.file_id
              LEFT JOIN places p ON p.id = f.place_id
              LEFT JOIN overrides o ON o.file_id = f.id
-             LEFT JOIN metadata m ON m.id = (SELECT id FROM metadata WHERE file_id = f.id AND source IN ('nfo', 'sidecar')
-                                             ORDER BY CASE source WHEN 'nfo' THEN 0 ELSE 1 END LIMIT 1)
+             LEFT JOIN metadata m ON m.id = (SELECT id FROM metadata WHERE file_id = f.id AND source IN ('nfo', 'sidecar', 'ytdlp')
+                                             ORDER BY CASE source WHEN 'nfo' THEN 0 WHEN 'sidecar' THEN 1 ELSE 2 END LIMIT 1)
              LEFT JOIN metadata t ON t.file_id = f.id AND t.source = 'tmdb'
              LEFT JOIN file_tech k ON k.file_id = f.id",
         )?
@@ -972,6 +1000,16 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
                         Some("clip") => Some("clip".into()),
                         _ => None,
                     },
+                    said_shelf: None,
+                    clip_kind: None,
+                    channel: None,
+                    uploaded: None,
+                    url: None,
+                    artist: None,
+                    web: false,
+                    extras: vec![],
+                    extra_kind: None,
+                    rel: rel.clone(),
                     marked: over_kind.is_some() || over_title.is_some(),
                     file_title: parsed.episode_title.clone(),
                     versions: vec![],
@@ -996,6 +1034,8 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
     let same = same_film(conn, &parts)?;
     lib.movies = group_versions(std::mem::take(&mut lib.movies), &same, &version_labels(conn)?, &parts);
     crate::categories::describe(conn, &mut lib)?;
+    // What is a clip, of which kind, and which files are a film's extras.
+    crate::clips::apply(conn, &mut lib)?;
     // What the person wrote or picked themselves is over all of it.
     crate::edits::apply(conn, &mut lib)?;
     // An album with no year in its tags takes the one found online with its cover.

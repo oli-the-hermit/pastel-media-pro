@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import {
-  Button, EpisodeCard, IconBookmark, IconButton, IconCheck, IconCopy, IconFileVideo, IconInfo, IconMonitor, IconPlay, IconPlaylistAdd, IconSearch, IconSettings,
+  Button, EpisodeCard, IconBookmark, IconButton, IconCheck, IconCopy, IconExternal, IconFileVideo, IconInfo, IconMonitor, IconPlay, IconPlaylistAdd, IconSearch, IconSettings,
   IconEdit, IconFileImage, IconLayers, IconRefresh, IconTag, IconViewList, IconViewTiles, IconWarning, iconButtonClass, ListRow, MediaBadge, MediaRow, Menu, PersonCard, Select, TextButton, TitleGrid, TitleHeader, TitleTile, formatBytes, formatDuration, formatTime, formatTimeLeft,
   type MenuItem, type TitleTileShape,
 } from '@pastel-studio/react';
@@ -23,6 +23,7 @@ import type { Selecting } from './Selecting';
 import { PicturesDialog } from './PicturesDialog';
 import { useMissing } from './missing';
 import { lookOk, refreshTitle, useOnline, useTitleInfo, type Credit, type TitleInfo } from './online';
+import { openClipPage, setExtra } from './corrections';
 import { usePlayback } from './playback';
 import { languagesOf, quality, versionText } from './quality';
 import { useRemembered } from './remember';
@@ -330,7 +331,48 @@ export const lengthOf = (v: LibVideo) => (v.duration ? (v.duration < 60 ? format
 function movieFacts(v: LibVideo): string[] {
   const known = v.matched || v.overview || v.year;
   const parts = partsOf(v);
-  return [v.year ? String(v.year) : '', lengthOf(v), parts ? strings.videos.parts(parts.length) : '', genresOf(v).join(', '), known ? '' : v.fileName].filter(Boolean);
+  // A downloaded video: who put it online, and the day, in place of the year alone.
+  const when = v.uploaded ? strings.clips.uploaded(v.uploaded) : v.year ? String(v.year) : '';
+  return [v.channel ?? '', when, lengthOf(v), parts ? strings.videos.parts(parts.length) : '', genresOf(v).join(', '), known ? '' : v.fileName].filter(Boolean);
+}
+
+/** What a film or a clip is called over its name: a clip by its kind, when it has one. */
+const kindName = (v: LibVideo) => (isClip(v) ? (v.clipKind ? strings.clips.one[v.clipKind] : strings.videos.clip) : strings.videos.film);
+
+/** A clip's second line on its tile: who put it online, or its year. */
+export const clipLine = (v: LibVideo) => [v.artist ?? v.channel ?? '', v.year ? String(v.year) : ''].filter(Boolean).join(' · ') || undefined;
+
+/**
+ * One of a film's extras as a wide tile: a click plays it. Its menu takes it back to the Clips shelf, for a file that
+ * was taken for an extra and is none.
+ */
+function ExtraTile({ extra, history }: { extra: LibVideo; history: History }) {
+  const playback = usePlayback();
+  const notify = useNotify();
+  const name = videoName(extra);
+  const not = () => void setExtra(extra.path, null).then(() => notify(strings.clips.notExtraDone(name), 'info'), (e) => notify(strings.playlists.failed(String(e)), 'error'));
+  return (
+    <VideoTile
+      shape="wide"
+      video={extra}
+      history={history}
+      id={`extra:${extra.id}`}
+      subtitle={[strings.clips.extra[extra.extraKind ?? 'other'], lengthOf(extra)].filter(Boolean).join(' · ')}
+      menu={
+        <Menu
+          align="end"
+          ariaLabel={strings.clips.extraMenu(name)}
+          triggerSize="sm"
+          triggerSurface="overlay"
+          items={[
+            { key: 'play', label: strings.videos.play, icon: <IconPlay size={16} />, onSelect: () => playback.playVideo(extra) },
+            { key: 'not', label: strings.clips.notExtra, onSelect: not },
+          ]}
+        />
+      }
+      onClick={() => playback.playVideo(extra)}
+    />
+  );
 }
 
 /** A film's picture and sound, as badges. */
@@ -397,7 +439,7 @@ function useQuick(title: QuickTitle, history: History, quick: Quick | undefined,
  * mark of one watched to its end. `id` is the tile's own, which the focus returns to after its page closes.
  * `quick` gives it its quick actions: for a film or a clip, not for an episode.
  */
-export function VideoTile({ video, history, id, shape = 'poster', title, subtitle, current = false, quick, selected, ...rest }: TileRest & {
+export function VideoTile({ video, history, id, shape = 'poster', title, subtitle, current = false, quick, selected, menu, ...rest }: TileRest & {
   video: LibVideo;
   history: History;
   id?: string;
@@ -408,6 +450,8 @@ export function VideoTile({ video, history, id, shape = 'poster', title, subtitl
   quick?: Quick;
   /** While several titles are chosen: whether this one is ticked. */
   selected?: boolean;
+  /** A menu of its own at the picture's corner, in place of the quick actions. */
+  menu?: ReactNode;
 }) {
   // A film with no poster of its own shows the middle of its backdrop (a frame of the video) rather than nothing.
   const image = usePoster(shape === 'wide' ? (video.backdrop ?? video.still ?? video.poster) : (video.poster ?? video.backdrop ?? video.still));
@@ -416,6 +460,7 @@ export function VideoTile({ video, history, id, shape = 'poster', title, subtitl
   return (
     <TitleTile
       {...over}
+      {...(menu ? { menu } : {})}
       shape={shape}
       title={title ?? videoName(video)}
       subtitle={subtitle ?? (video.year ? String(video.year) : undefined)}
@@ -459,16 +504,26 @@ export function SeriesTile({ series, history, id, quick, selected, ...rest }: Ti
  * Films or clips as a grid of posters; one opens on its title page. While several are being chosen (`selecting`), a
  * click ticks a tile instead, with Shift for a range, and the tiles have no actions of their own.
  */
-export function VideoGrid({ videos, history, label, onOpen, selecting }: { videos: LibVideo[]; history: History; label: string; onOpen: (video: LibVideo) => void; selecting?: Selecting }) {
+export function VideoGrid({ videos, history, label, onOpen, selecting, shape = 'poster' }: {
+  videos: LibVideo[];
+  history: History;
+  label: string;
+  onOpen: (video: LibVideo) => void;
+  selecting?: Selecting;
+  /** `wide` for clips: their pictures are thumbnails and frames, not posters. */
+  shape?: 'poster' | 'wide';
+}) {
   const playing = usePlayback().video?.id;
   const picking = selecting?.on ? selecting : undefined;
   return (
-    <TitleGrid shape="poster" aria-label={label}>
+    <TitleGrid shape={shape} aria-label={label}>
       {videos.map((v) => (
         <VideoTile
           key={v.id}
           video={v}
           history={history}
+          shape={shape}
+          subtitle={shape === 'wide' ? clipLine(v) : undefined}
           current={playing === v.id}
           quick={!picking}
           selected={picking?.has({ video: v })}
@@ -529,6 +584,7 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, onSaga,
   const [filing, setFiling] = useState(false);
   const saved = useSaved();
   const trying = useTrying();
+  const notify = useNotify();
   const versions = title.versions ?? [];
   const version = versions.find((v) => v.path === asked);
   const video = version ? asVersion(title, version) : title;
@@ -547,7 +603,7 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, onSaga,
   }, [path, backdrop, gone]);
   return (
     <TitlePage
-      kind={isClip(video) ? strings.videos.clip : strings.videos.film}
+      kind={kindName(video)}
       title={videoName(video)}
       named={!!title.said && title.said.title !== title.title}
       facts={movieFacts(video)}
@@ -578,6 +634,16 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, onSaga,
           {!video.missing && left > 0 ? (
             <Button size="lg" onClick={() => playback.playVideo(video, { fromStart: true })}>
               {strings.videos.startOver}
+            </Button>
+          ) : undefined}
+          {video.url && isDesktop() ? (
+            <Button size="lg" icon={<IconExternal />} onClick={() => void openClipPage(video.path).catch((e) => notify(strings.clips.pageFailed(String(e)), 'error'))}>
+              {strings.clips.openPage}
+            </Button>
+          ) : undefined}
+          {video.url ? (
+            <Button size="lg" icon={<IconCopy />} onClick={() => void navigator.clipboard?.writeText(video.url ?? '').then(() => notify(strings.clips.linkCopied, 'info'), () => {})}>
+              {strings.clips.copyLink}
             </Button>
           ) : undefined}
           {versions.length > 1 ? (
@@ -612,6 +678,13 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, onSaga,
       <EditDialog target={editing} onClose={() => setEditing(null)} />
       <PicturesDialog target={picturing} onClose={() => setPicturing(null)} />
       <VersionsDialog film={filing ? title : null} onClose={() => setFiling(false)} />
+      {title.extras?.length ? (
+        <MediaRow title={strings.clips.extras} headingLevel={3}>
+          {title.extras.map((extra) => (
+            <ExtraTile key={extra.id} extra={extra} history={history} />
+          ))}
+        </MediaRow>
+      ) : undefined}
       {info && onOpen ? (
         <>
           <Cast info={info} onOpen={onPerson} />

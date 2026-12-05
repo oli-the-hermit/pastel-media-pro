@@ -109,7 +109,8 @@ fn pending(lib: &Library) -> Vec<Job> {
             }
         }
     }
-    for m in lib.movies.iter().filter(|m| !m.missing && !m.frames_tried && m.backdrop.is_none()) {
+    // A film's extras are shown with a picture too.
+    for m in lib.movies.iter().flat_map(|m| std::iter::once(m).chain(&m.extras)).filter(|m| !m.missing && !m.frames_tried && m.backdrop.is_none()) {
         jobs.extend(file_id(&m.id).map(Job::Backdrop));
     }
     for e in lib.series.iter().flat_map(|s| &s.episodes).filter(|e| !e.missing && !e.frames_tried && e.still.is_none()) {

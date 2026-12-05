@@ -1,6 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Combobox, EmptyState, FilterChips, FilterMenu, FilterToggle, IconButton, IconFileVideo, IconLayers, IconMonitor, IconTag, IconUser, IconWarning, MediaRow, SegmentedControl, TextButton, type ComboboxOption } from '@pastel-studio/react';
+import {
+  Combobox, EmptyState, FilterChips, FilterMenu, FilterToggle, IconButton, IconChevronDown, IconFileVideo, IconLayers, IconMonitor, IconTag, IconUser, IconWarning, MediaRow, Menu, SegmentedControl,
+  TextButton, type ComboboxOption,
+} from '@pastel-studio/react';
+import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
+import { setClipKind } from './corrections';
 import { useHistory } from './history';
 import { AddButtons } from './LibraryFolders';
 import { EMPTY_LIBRARY, usePosters, type LibSeries, type LibVideo, type Library } from './library';
@@ -13,7 +18,7 @@ import { useRemembered } from './remember';
 import { SortMenu } from './SortMenu';
 import { FILTER_KEYS, NO_FILTERS, NO_VIEW, anyFilter, filterOptions, narrow, offered, restoreView, type FilterKey, type ShelfView } from './browse';
 import {
-  SERIES_SORTS, STREAMING_SECTIONS, VIDEO_SORTS, WATCH_FILTERS, categoriesIn, inCategory, keep, searchEpisodes, searchStreaming, seriesState, shelve, sortSeries,
+  CLIP_KINDS, SERIES_SORTS, STREAMING_SECTIONS, VIDEO_SORTS, WATCH_FILTERS, categoriesIn, clipKindsIn, inCategory, keep, searchEpisodes, searchStreaming, seriesState, shelve, sortSeries,
   sortVideos, suggestStreaming, videoState, withPeople, type AlsoBy, type Category, type StreamingSection, type VideoSort, type Watch,
 } from './streaming';
 import { StreamingHome, type OpenTitle } from './StreamingHome';
@@ -122,14 +127,18 @@ export function StreamingPage({ library }: { library: Library | null }) {
   const tabs = useMemo(() => (section === 'movies' ? categoriesIn(shelves.films) : section === 'series' ? categoriesIn(shelves.series) : []), [section, shelves]);
   const asked = (section === 'movies' || section === 'series' ? view.category : 'all') as Category;
   const category = tabs.includes(asked) ? asked : 'all';
+  // Clips have their kinds where films have their categories: only the kinds some clip is of.
+  const kinds = useMemo(() => clipKindsIn(shelves.clips), [shelves]);
+  const kind = section === 'clips' ? kinds.find((k) => k === view.category) ?? 'all' : 'all';
+  const notify = useNotify();
   // What the open shelf has before Saved and its filters: found, of the category, in the watch state asked for.
   const watched = useMemo(
     () => ({
       films: keep(inCategory(found.films, section === 'movies' ? category : 'all'), watch, (v) => videoState(v, history)),
-      clips: keep(found.clips, watch, (v) => videoState(v, history)),
+      clips: keep(kind === 'all' ? found.clips : found.clips.filter((c) => c.clipKind === kind), watch, (v) => videoState(v, history)),
       series: keep(inCategory(found.series, section === 'series' ? category : 'all'), watch, (s) => seriesState(s, history)),
     }),
-    [found, section, category, watch, history],
+    [found, section, category, kind, watch, history],
   );
   // Only what was saved, on the shelf that asks for it; how many that is says whether the chip is worth showing.
   const savedOf = useMemo(
@@ -243,7 +252,29 @@ export function StreamingPage({ library }: { library: Library | null }) {
   const openSeries = (s: { id: string }) => open({ kind: 'series', id: s.id }, s.id);
   const filmsGrid = <VideoGrid videos={films} history={history} label={strings.streaming.views.movies.label} onOpen={openVideo} selecting={selecting} />;
   const seriesGrid = <SeriesGrid series={series} history={history} label={strings.streaming.views.series.label} onOpen={openSeries} selecting={selecting} />;
-  const clipsGrid = <VideoGrid videos={clips} history={history} label={strings.streaming.views.clips.label} onOpen={openVideo} selecting={selecting} />;
+  const clipsGrid = <VideoGrid videos={clips} history={history} label={strings.streaming.views.clips.label} onOpen={openVideo} selecting={selecting} shape="wide" />;
+  // The kind of the clips that are ticked: said for them all at once.
+  const kindMenu =
+    section === 'clips' && selecting.titles.length > 0 ? (
+      <Menu
+        align="end"
+        ariaLabel={strings.clips.setKind}
+        triggerClassName="mp-sort mp-bar-menu"
+        trigger={
+          <>
+            {strings.clips.setKind}
+            <IconChevronDown size={16} />
+          </>
+        }
+        items={[...CLIP_KINDS.map((k) => ({ key: k as string, label: strings.clips.one[k] })), { key: 'none', label: strings.clips.notSaid }].map((item) => ({
+          ...item,
+          onSelect: () => {
+            const paths = selecting.titles.flatMap((t) => (t.video ? [t.video.path] : []));
+            void setClipKind(paths, item.key === 'none' ? null : (item.key as (typeof CLIP_KINDS)[number])).then(() => notify(strings.clips.kindSet(paths.length), 'success'), (e) => notify(strings.playlists.failed(String(e)), 'error'));
+          },
+        }))}
+      />
+    ) : undefined;
 
   let content;
   if (section === 'home' && library.movies.length === 0 && library.series.length === 0) {
@@ -338,6 +369,15 @@ export function StreamingPage({ library }: { library: Library | null }) {
             ariaLabel={strings.streaming.categoriesLabel}
           />
         )}
+        {section === 'clips' && kinds.length > 0 && (
+          <FilterChips
+            variant="tabs"
+            options={[{ value: 'all', label: strings.clips.all }, ...kinds.map((k) => ({ value: k as string, label: strings.clips.kinds[k] }))]}
+            value={kind}
+            onChange={(k: string) => setView('clips', { category: k })}
+            ariaLabel={strings.clips.kindsLabel}
+          />
+        )}
         <div className="mp-page-head">
           <Combobox
             variant="search"
@@ -379,7 +419,7 @@ export function StreamingPage({ library }: { library: Library | null }) {
         )}
       </div>
       {content}
-      {section !== 'home' ? <SelectionActions selecting={selecting} /> : undefined}
+      {section !== 'home' ? <SelectionActions selecting={selecting} more={kindMenu} /> : undefined}
     </div>
   );
 }

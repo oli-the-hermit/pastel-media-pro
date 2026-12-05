@@ -247,8 +247,11 @@ mod tests {
         let mirror = library::from_db(&conn).unwrap().0.movies.into_iter().find(|m| m.title == "Mirror").unwrap();
         assert_eq!((mirror.id.as_str(), mirror.parts.iter().map(|p| p.file_name.as_str()).collect::<Vec<_>>(), mirror.duration, mirror.versions.len()), ("v7", vec!["a.avi", "b.avi"], Some(6300.0), 0));
         assert_eq!(library::files_of_film(&conn, 8).unwrap(), [7, 8]);
-        // The two of Solaris are two films, as before: nothing says they are parts
-        assert_eq!(films(&conn).len(), 4);
+        // The two of Solaris are not parts: nothing says so. The one named "bonus" after the film's own name is that
+        // film's extra (`clips.rs`), so three titles are on the shelves
+        assert_eq!(films(&conn), [("v3".into(), v(&["v3", "v4"]), vec![v(&["v3", "v4"]), v(&["v1", "v2"])]), ("v5".into(), vec![], vec![]), ("v7".into(), v(&["v7", "v8"]), vec![])]);
+        let solaris = library::from_db(&conn).unwrap().0.movies.into_iter().find(|m| m.title == "Solaris").unwrap();
+        assert_eq!(solaris.extras.iter().map(|x| (x.id.as_str(), x.extra_kind.as_deref())).collect::<Vec<_>>(), [("v6", Some("other"))]);
         // One part gone from the folder: the other is a film in one file
         conn.execute("DELETE FROM files WHERE id IN (3, 4, 2)", []).unwrap();
         assert_eq!(films(&conn)[0], ("v1".into(), vec![], vec![]));

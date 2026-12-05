@@ -9,7 +9,7 @@ use crate::db::{self, Db};
 use crate::filters::{self, Candidate, Filters};
 use crate::formats::{self, MediaKind};
 use crate::library::{self, LibTrack};
-use crate::matching::{self, Details};
+use crate::matching::{self, Details, Web};
 use crate::parse::{self, Kind, Parsed};
 use crate::probe::{self, Probe};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -41,7 +41,13 @@ fn mtime_of(meta: &std::fs::Metadata) -> i64 {
 }
 
 /// Every media file under a folder, in a stable order (hidden and system folders included: they are the person's).
-pub fn walk(root: &Path, stop: &AtomicBool, mut each: impl FnMut(OnDisk)) {
+pub fn walk(root: &Path, stop: &AtomicBool, each: impl FnMut(OnDisk)) {
+    walk_all(root, stop, each, |_| {});
+}
+
+/// The same walk, which also names every file that is not media (`other`): what stands beside the videos is seen
+/// without asking the disk about it again.
+fn walk_all(root: &Path, stop: &AtomicBool, mut each: impl FnMut(OnDisk), mut other: impl FnMut(&Path)) {
     for e in WalkDir::new(root).sort_by_file_name().into_iter().filter_map(|e| e.ok()) {
         if stop.load(Ordering::Relaxed) {
             return;
@@ -49,7 +55,10 @@ pub fn walk(root: &Path, stop: &AtomicBool, mut each: impl FnMut(OnDisk)) {
         if !e.file_type().is_file() {
             continue;
         }
-        let Some(kind) = formats::kind_of(e.path()) else { continue };
+        let Some(kind) = formats::kind_of(e.path()) else {
+            other(e.path());
+            continue;
+        };
         let Ok(meta) = e.metadata() else { continue };
         each(OnDisk { path: e.path().to_path_buf(), kind, size: meta.len(), mtime: mtime_of(&meta) });
     }
@@ -365,6 +374,8 @@ pub struct VideoFacts {
     pub show: Option<(String, Details)>,
     pub poster: Option<Picture>,
     pub backdrop: Option<Picture>,
+    /// What yt-dlp wrote beside it, when it wrote anything (`<name>.info.json`).
+    pub web: Option<Web>,
 }
 
 pub struct Record {
@@ -432,12 +443,17 @@ pub fn read_file(f: &OnDisk, root: Option<&Path>, cache: &Path, counts: &FolderC
             let show_dir = show_folder.as_ref().and_then(|_| f.path.parent()?.parent().map(Path::to_path_buf));
             let art = matching::art(&f.path, lone, show_dir.as_deref());
             let show = show_dir.as_deref().and_then(matching::show_details).map(|d| (parse::series_key(show_folder.as_deref().unwrap_or(&parsed.title)), d));
+            // What stands beside it in Kodi's way comes first; a downloaded video has yt-dlp's words.
+            let (web_details, web) = matching::web(&f.path).map_or((None, None), |(d, w)| (d, Some(w)));
+            // The thumbnail yt-dlp saved under the video's name is wide: it is the clip's picture in both shapes.
+            let wide = art.backdrop.clone().or_else(|| art.poster.clone().filter(|_| web.is_some()));
             rec.video = Some(VideoFacts {
                 show,
                 probe: probe::probe(&f.path).unwrap_or_default(),
-                details: matching::details(&f.path, lone),
+                details: matching::details(&f.path, lone).or(web_details),
+                web,
                 poster: art.poster.and_then(|p| picture(&p, "poster", 780, cache)),
-                backdrop: art.backdrop.and_then(|p| picture(&p, "backdrop", 1920, cache)),
+                backdrop: wide.and_then(|p| picture(&p, "backdrop", 1920, cache)),
                 parsed,
                 show_folder,
             });
@@ -549,7 +565,15 @@ pub fn write_record(conn: &Connection, rec: &Record, place_id: Option<i64>, cach
                 params![key, d.external_id, d.title, d.year, d.overview, (!d.genres.is_empty()).then(|| d.genres.join(", ")), d.rating, now],
             )?;
         }
-        conn.execute("DELETE FROM metadata WHERE file_id = ?1 AND source IN ('nfo', 'sidecar')", [id])?;
+        conn.execute("DELETE FROM metadata WHERE file_id = ?1 AND source IN ('nfo', 'sidecar', 'ytdlp')", [id])?;
+        // With yt-dlp's file gone, so is what it said. A file that said nothing keeps an empty row: it was read.
+        conn.execute("DELETE FROM clip_details WHERE file_id = ?1", [id])?;
+        if let Some(w) = &v.web {
+            conn.execute(
+                "INSERT INTO clip_details(file_id, channel, uploaded, url, site, artist, track, categories) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![id, w.channel, w.uploaded, w.url, w.site, w.artist, w.track, (!w.categories.is_empty()).then(|| w.categories.join(", "))],
+            )?;
+        }
         if let Some(d) = &v.details {
             conn.execute(
                 "INSERT INTO metadata(file_id, source, external_id, title, original_title, year, overview, runtime_min, genres, rating, fetched_at)
@@ -790,17 +814,32 @@ pub fn stat(path: &Path) -> Option<OnDisk> {
     Some(OnDisk { path: path.to_path_buf(), kind: formats::kind_of(path)?, size: meta.len(), mtime: mtime_of(&meta) })
 }
 
-/// The files the library has now, by path: (size, mtime, missing).
-fn known_files(conn: &Connection, place_id: Option<i64>) -> HashMap<String, (u64, i64, bool)> {
-    let sql = if place_id.is_some() { "SELECT path, size, mtime, missing FROM files WHERE place_id = ?1" } else { "SELECT path, size, mtime, missing FROM files WHERE ?1 IS NULL OR 1" };
-    let Ok(mut st) = conn.prepare(sql) else { return HashMap::new() };
-    st.query_map([place_id], |r| Ok((r.get::<_, String>(0)?, (r.get::<_, i64>(1)? as u64, r.get::<_, i64>(2)?, r.get::<_, bool>(3)?))))
+/// The files the library has now, by path: (size, mtime, missing, read for what yt-dlp wrote beside it).
+pub type Known = HashMap<String, (u64, i64, bool, bool)>;
+
+fn known_files(conn: &Connection, place_id: Option<i64>) -> Known {
+    let columns = "path, size, mtime, missing, EXISTS(SELECT 1 FROM clip_details c WHERE c.file_id = files.id)";
+    let sql = format!("SELECT {columns} FROM files WHERE {}", if place_id.is_some() { "place_id = ?1" } else { "?1 IS NULL OR 1" });
+    let Ok(mut st) = conn.prepare(&sql) else { return HashMap::new() };
+    st.query_map([place_id], |r| Ok((r.get::<_, String>(0)?, (r.get::<_, i64>(1)? as u64, r.get::<_, i64>(2)?, r.get::<_, bool>(3)?, r.get::<_, bool>(4)?))))
         .map(|m| m.flatten().collect())
         .unwrap_or_default()
 }
 
-fn unchanged(known: &HashMap<String, (u64, i64, bool)>, f: &OnDisk) -> bool {
-    known.get(&path_string(&f.path)).is_some_and(|&(size, mtime, missing)| !missing && size == f.size && mtime == f.mtime)
+fn unchanged(known: &Known, f: &OnDisk) -> bool {
+    known.get(&path_string(&f.path)).is_some_and(|&(size, mtime, missing, _)| !missing && size == f.size && mtime == f.mtime)
+}
+
+/// A video of the library that was never read for what yt-dlp wrote beside it: one that was there before the app
+/// read those files, or whose file was put there later. With such a file beside it, it is read again, once.
+fn web_unread(known: &Known, f: &OnDisk) -> bool {
+    f.kind == MediaKind::Video && known.get(&path_string(&f.path)).is_some_and(|k| !k.3)
+}
+
+/// What a video and yt-dlp's file of it have in common: the path without its ending, in lower case.
+fn beside_key(path: &Path, ending: &str) -> Option<String> {
+    let p = path_string(path).to_lowercase();
+    Some(p.strip_suffix(ending)?.to_string())
 }
 
 fn run_import(app: &AppHandle, id: i64, place: Option<Place>, paths: Vec<PathBuf>) -> Result<Outcome, String> {
@@ -841,7 +880,7 @@ pub fn plan_rescan(conn: &Connection, place: &Place, stop: &AtomicBool) -> (Vec<
 }
 
 /// A place's files in the library and its unchecked files: read before the walk, so the walk holds no lock.
-pub fn place_rows(conn: &Connection, place_id: i64) -> (HashMap<String, (u64, i64, bool)>, HashSet<String>) {
+pub fn place_rows(conn: &Connection, place_id: i64) -> (Known, HashSet<String>) {
     let skipped = conn
         .prepare("SELECT path FROM skipped WHERE place_id = ?1")
         .and_then(|mut st| st.query_map([place_id], |r| r.get::<_, String>(0)).map(|m| m.flatten().collect()))
@@ -849,16 +888,21 @@ pub fn place_rows(conn: &Connection, place_id: i64) -> (HashMap<String, (u64, i6
     (known_files(conn, Some(place_id)), skipped)
 }
 
-fn plan_walk(known: &HashMap<String, (u64, i64, bool)>, skipped: &HashSet<String>, place: &Place, stop: &AtomicBool) -> (Vec<OnDisk>, HashSet<String>) {
+fn plan_walk(known: &Known, skipped: &HashSet<String>, place: &Place, stop: &AtomicBool) -> (Vec<OnDisk>, HashSet<String>) {
     let f = &place.filters;
     let needs_probe = f.min_duration.is_some() || f.max_duration.is_some() || f.min_height.is_some();
     let (mut todo, mut seen) = (vec![], HashSet::new());
-    walk(&place.root, stop, |file| {
+    // The videos that may have yt-dlp's file beside them, and the files of that kind the walk met: no file is asked
+    // about twice for it, however large the folder.
+    let (mut unread, mut webs): (Vec<OnDisk>, HashSet<String>) = (vec![], HashSet::new());
+    let each = |file: OnDisk| {
         let p = path_string(&file.path);
         seen.insert(p.clone());
         if known.contains_key(&p) {
             if !unchanged(known, &file) {
                 todo.push(file);
+            } else if web_unread(known, &file) {
+                unread.push(file);
             }
             return;
         }
@@ -878,7 +922,9 @@ fn plan_walk(known: &HashMap<String, (u64, i64, bool)>, skipped: &HashSet<String
         if filters::passes(f, &c) {
             todo.push(file);
         }
-    });
+    };
+    walk_all(&place.root, stop, each, |path| webs.extend(beside_key(path, ".info.json")));
+    todo.extend(unread.into_iter().filter(|f| f.path.extension().and_then(|x| beside_key(&f.path, &format!(".{}", x.to_string_lossy().to_lowercase()))).is_some_and(|k| webs.contains(&k))));
     (todo, seen)
 }
 
@@ -992,7 +1038,7 @@ pub fn import_discover(
     let stop = Arc::new(AtomicBool::new(false));
     let db = app.state::<Db>();
     let conn = db.conn()?;
-    let known: HashSet<String> = known_files(&conn, None).into_iter().filter(|(_, (_, _, missing))| !missing).map(|(p, _)| p).collect();
+    let known: HashSet<String> = known_files(&conn, None).into_iter().filter(|(_, (_, _, missing, _))| !missing).map(|(p, _)| p).collect();
     let (root, list, start) = if let Some(folder) = folder {
         let root = PathBuf::from(&folder).canonicalize().map_err(|e| e.to_string())?;
         if !root.is_dir() {
@@ -1350,6 +1396,91 @@ mod tests {
         assert_eq!(now(&conn).0, None);
         let due: i64 = conn.query_row("SELECT tried_at FROM lookups", [], |r| r.get(0)).unwrap();
         assert_eq!(due, 0);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn a_downloaded_video_keeps_what_yt_dlp_wrote_beside_it_and_is_read_for_it_once() {
+        let info = br#"{"title": "A walk through the old town", "channel": "Slow Walks", "upload_date": "20240309", "webpage_url": "https://example.org/watch?v=a1",
+            "extractor_key": "Youtube", "description": "Filmed in March.", "categories": ["Travel & Events", "Music"]}"#;
+        let root = tree(
+            "web",
+            &[
+                ("Walks/Old town [a1].mp4", b"video-1"),
+                ("Walks/Old town [a1].info.json", info),
+                ("Walks/Broken [b2].mp4", b"video-2"),
+                ("Walks/Broken [b2].info.json", b"{ not json"),
+                ("Walks/Plain.mp4", b"video-3"),
+                ("Walks/Kodi (2001).mkv", b"video-4"),
+                ("Walks/Kodi (2001).nfo", b"<movie><title>Kodi's name</title><year>2001</year></movie>"),
+                ("Walks/Kodi (2001).info.json", br#"{"title": "yt-dlp's name", "channel": "Someone"}"#),
+            ],
+        );
+        // The thumbnail yt-dlp saves beside the video, under its name
+        image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(32, 18, image::Rgb([200, 120, 40]))).save(root.join("Walks/Old town [a1].webp")).unwrap();
+        let cache = root.join(".cache");
+        std::fs::create_dir_all(&cache).unwrap();
+        let mut conn = db::memory();
+        let filters = Filters::everything();
+        let id = adopt_folder(&conn, &root, &filters).unwrap();
+        let place = Place { id, root: root.clone(), filters };
+        assert_eq!(import_all(&mut conn, &place, &cache).0, 4);
+
+        type Row = (Option<String>, Option<String>, Option<String>, Option<String>, Option<String>);
+        let details = |conn: &Connection, name: &str| -> Option<Row> {
+            conn.query_row(
+                "SELECT c.channel, c.uploaded, c.url, c.site, c.categories FROM clip_details c JOIN files f ON f.id = c.file_id WHERE f.path LIKE ?1",
+                [format!("%{name}%")],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .optional()
+            .unwrap()
+        };
+        let some = |s: &str| Some(s.to_string());
+        assert_eq!(details(&conn, "Old town"), Some((some("Slow Walks"), some("2024-03-09"), some("https://example.org/watch?v=a1"), some("Youtube"), some("Travel & Events, Music"))));
+        // A file that can't be read leaves a row with nothing in it: the video was read for it. No file, no row
+        assert_eq!(details(&conn, "Broken"), Some((None, None, None, None, None)));
+        assert_eq!(details(&conn, "Plain"), None);
+        // Its words are the video's, and its thumbnail (a .webp) is its picture in both shapes
+        let (title, overview, poster, backdrop): (String, String, Option<String>, Option<String>) = conn
+            .query_row(
+                "SELECT m.title, m.overview, v.poster, v.backdrop FROM metadata m JOIN videos v ON v.file_id = m.file_id JOIN files f ON f.id = m.file_id WHERE m.source = 'ytdlp' AND f.path LIKE '%Old town%'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!((title.as_str(), overview.as_str(), poster.is_some(), backdrop.is_some()), ("A walk through the old town", "Filmed in March.", true, true));
+        // What stands beside a video in Kodi's way comes before yt-dlp's words; it is still a downloaded video
+        let sources: Vec<String> = conn.prepare("SELECT m.source FROM metadata m JOIN files f ON f.id = m.file_id WHERE f.path LIKE '%Kodi%'").unwrap().query_map([], |r| r.get(0)).unwrap().flatten().collect();
+        assert_eq!((sources, details(&conn, "Kodi").unwrap().0), (vec!["nfo".to_string()], some("Someone")));
+        // The library shows them so: named by the page's title (or by the file, less the site's id in brackets), each
+        // a web video or a music video
+        let (lib, _) = library::from_db(&conn).unwrap();
+        let shown: Vec<(&str, Option<u16>, Option<&str>, Option<&str>)> = lib.movies.iter().map(|m| (m.title.as_str(), m.year, m.shelf.as_deref(), m.clip_kind.as_deref())).collect();
+        assert_eq!(shown, [("A walk through the old town", Some(2024), Some("clip"), Some("music")), ("Broken", None, Some("clip"), Some("web")), ("Kodi's name", Some(2001), Some("clip"), Some("web")), ("Plain", None, Some("film"), None)]);
+
+        // Nothing changed: nothing is read again
+        let stop = AtomicBool::new(false);
+        assert_eq!(plan_rescan(&conn, &place, &stop).0.len(), 0);
+        // yt-dlp's file is put beside a video the library has: that video is read again, once
+        std::fs::write(root.join("Walks/Plain.info.json"), br#"{"title": "Plain, in full", "uploader": "Me"}"#).unwrap();
+        let again: Vec<String> = plan_rescan(&conn, &place, &stop).0.iter().map(|f| f.path.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        assert_eq!(again, ["Plain.mp4"]);
+        assert_eq!(import_all(&mut conn, &place, &cache), (0, 0));
+        assert_eq!(details(&conn, "Plain").unwrap().0, some("Me"));
+        assert_eq!(plan_rescan(&conn, &place, &stop).0.len(), 0);
+        // A library from before the app read these files (no rows): each video with such a file is read again, the
+        // others are left alone, also when the file's name is written in other letters' case
+        conn.execute("DELETE FROM clip_details", []).unwrap();
+        std::fs::rename(root.join("Walks/Plain.info.json"), root.join("Walks/PLAIN.INFO.JSON")).unwrap();
+        assert_eq!(plan_rescan(&conn, &place, &stop).0.len(), 4);
+        import_all(&mut conn, &place, &cache);
+        assert_eq!((plan_rescan(&conn, &place, &stop).0.len(), conn.query_row("SELECT count(*) FROM clip_details", [], |r| r.get::<_, i64>(0)).unwrap()), (0, 4));
+        // The file is taken away and the video changes: what it said goes with it
+        std::fs::remove_file(root.join("Walks/Broken [b2].info.json")).unwrap();
+        std::fs::write(root.join("Walks/Broken [b2].mp4"), b"video-2, cut again").unwrap();
+        import_all(&mut conn, &place, &cache);
+        assert_eq!(details(&conn, "Broken"), None);
         std::fs::remove_dir_all(&root).ok();
     }
 

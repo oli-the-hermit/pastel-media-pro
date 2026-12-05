@@ -40,6 +40,9 @@ the interface, and only after the switch named here.
 | **OMDb** | Saving an OMDb key in Settings → Online (optional; only asked for titles TMDB matched) | An IMDb id; your key | The IMDb rating, shown in place of TMDB's score | Free key: 1,000 requests a day; content under CC BY-NC 4.0 |
 | **MusicBrainz** and the **Cover Art Archive** | "Look for missing album covers" in Settings → Online (off by default; no key) | An album's artist and title, for an album with no cover in its files or folder, when a page first shows it | The album's front cover (500 px) and its year, kept in the app's data folder | MusicBrainz asks for one request a second at most and a user agent naming the app; the app sends `PastelMediaPro/<version>` with this repository's address, nothing about you |
 
+- "Open its page", on a video downloaded with yt-dlp, hands the address yt-dlp wrote beside that video to your own
+  browser (through `tauri-plugin-opener`). The app itself asks nothing of that site, and only an `http` or `https`
+  address kept for that file can be opened this way.
 - Your keys are kept in Windows' credential manager, not in the app's files, and never appear in a log or an error.
 - Short videos with no year in their name (clips, home videos) are never looked up, and a folder you switch off is
   never asked about.

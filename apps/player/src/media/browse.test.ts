@@ -104,6 +104,18 @@ describe('The filters of a shelf', () => {
     expect(filterOptions(FILMS, NO_FILTERS).label).toEqual([]);
   });
 
+  it('narrows downloaded videos by who put them online, once there are two channels to choose from', () => {
+    const clips = [film('Talk', { channel: 'Slow Talks' }), film('Walk', { channel: ' Slow Walks ' }), film('Talk 2', { channel: 'Slow Talks' }), film('Holiday', {}), film('Blank', { channel: '  ' })];
+    expect(valuesOf(clips[1]).channel).toEqual(['Slow Walks']);
+    expect([valuesOf(clips[3]).channel, valuesOf(clips[4]).channel]).toEqual([[], []]);
+    expect(filterOptions(clips, NO_FILTERS).channel).toEqual([{ value: 'Slow Talks', label: 'Slow Talks', count: 2 }, { value: 'Slow Walks', label: 'Slow Walks', count: 1 }]);
+    expect(names(narrow(clips, only({ channel: ['Slow Talks'] })))).toEqual(['Talk', 'Talk 2']);
+    expect(names(narrow(clips, only({ channel: ['Slow Talks', 'Slow Walks'] })))).toEqual(['Talk', 'Walk', 'Talk 2']);
+    // One channel alone is nothing to choose from; a kept view with one is read back
+    expect(filterOptions(clips.slice(0, 1), NO_FILTERS).channel).toEqual([]);
+    expect(restoreView({ category: 'web', saved: false, filters: { channel: ['Slow Talks'] } })).toEqual({ category: 'web', saved: false, filters: only({ channel: ['Slow Talks'] }) });
+  });
+
   it('lets go of a chosen value that is no longer offered', () => {
     const options = filterOptions(FILMS, NO_FILTERS);
     const chosen = only({ decade: ['1990', '1920'], age: ['X'] });

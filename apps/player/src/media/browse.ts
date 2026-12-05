@@ -6,11 +6,11 @@
 import { strings } from '../strings';
 import { lines } from './import/filters';
 
-export type FilterKey = 'decade' | 'score' | 'picture' | 'age' | 'label' | 'collection';
-export const FILTER_KEYS: FilterKey[] = ['decade', 'score', 'picture', 'age', 'label', 'collection'];
+export type FilterKey = 'decade' | 'score' | 'picture' | 'age' | 'channel' | 'label' | 'collection';
+export const FILTER_KEYS: FilterKey[] = ['decade', 'score', 'picture', 'age', 'channel', 'label', 'collection'];
 /** The values chosen of each filter; none of one narrows nothing by it. */
 export type Filters = Record<FilterKey, string[]>;
-export const NO_FILTERS: Filters = { decade: [], score: [], picture: [], age: [], label: [], collection: [] };
+export const NO_FILTERS: Filters = { decade: [], score: [], picture: [], age: [], channel: [], label: [], collection: [] };
 
 /** A title's own labels and the collections it is in, by name: they are kept apart from the library (organise.ts). */
 export type Own<T> = (title: T) => { label: string[]; collection: string[] };
@@ -26,6 +26,8 @@ export interface Filterable extends Picture {
   year?: number | null;
   rating?: number | null;
   certification?: string | null;
+  /** Who put a downloaded video online. */
+  channel?: string | null;
   versions?: Picture[];
 }
 
@@ -62,6 +64,7 @@ export function valuesOf<T extends Filterable>(t: T, own?: Own<T>): Filters {
     score: score ? [score] : [],
     picture: [...new Set((t.versions?.length ? t.versions : [t]).flatMap(pictureOf))],
     age: age ? [age] : [],
+    channel: t.channel?.trim() ? [t.channel.trim()] : [],
     label: mine?.label ?? [],
     collection: mine?.collection ?? [],
   };
@@ -81,7 +84,7 @@ function inOrder(key: FilterKey, values: string[]): string[] {
   if (key === 'decade') return values.sort((a, b) => Number(b) - Number(a));
   if (key === 'score') return SCORES.filter((v) => values.includes(v));
   if (key === 'picture') return PICTURES.filter((v) => values.includes(v));
-  if (key === 'label' || key === 'collection') return values.sort(numbered.compare);
+  if (key === 'label' || key === 'collection' || key === 'channel') return values.sort(numbered.compare);
   const known = (v: string) => (AGES.indexOf(v) + 1 || AGES.length + 1);
   return values.sort((a, b) => known(a) - known(b) || numbered.compare(a, b));
 }

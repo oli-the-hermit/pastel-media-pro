@@ -26,6 +26,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/016_browse.sql"),
     include_str!("../migrations/017_original.sql"),
     include_str!("../migrations/018_organise.sql"),
+    include_str!("../migrations/019_clips.sql"),
 ];
 
 /// Brings a database up to the latest version.
@@ -45,7 +46,7 @@ fn configure(conn: &Connection) -> rusqlite::Result<()> {
 }
 
 /// Before a library that is in use is changed to a new shape, a copy of it is kept beside it, once per version
-/// ("library-before-018.db"): what a person matched and wrote is theirs. Without a copy nothing is changed.
+/// ("library-before-019.db"): what a person matched and wrote is theirs. Without a copy nothing is changed.
 fn keep_copy(conn: &Connection, path: &Path) -> rusqlite::Result<()> {
     let have: usize = conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? as usize;
     if have == 0 || have >= MIGRATIONS.len() {
@@ -164,7 +165,7 @@ mod tests {
             .unwrap()
             .collect::<Result<_, _>>()
             .unwrap();
-        for t in ["album_art", "app_settings", "files", "images", "import_items", "import_jobs", "lookups", "metadata", "overrides", "place_filters", "places", "shows", "skipped", "tmdb_docs", "episode_map", "art", "file_tech", "people", "credits", "file_choices", "series_choices", "title_facts", "saved", "watchlists", "watchlist_items", "file_titles", "image_focus", "file_edits", "series_edits", "tracks", "videos"] {
+        for t in ["album_art", "app_settings", "files", "images", "import_items", "import_jobs", "lookups", "metadata", "overrides", "place_filters", "places", "shows", "skipped", "tmdb_docs", "episode_map", "art", "file_tech", "people", "credits", "file_choices", "series_choices", "title_facts", "saved", "watchlists", "watchlist_items", "file_titles", "image_focus", "file_edits", "series_edits", "labels", "title_labels", "collections", "collection_items", "clip_details", "extras", "tracks", "videos"] {
             assert!(tables.iter().any(|x| x == t), "missing table {t}");
         }
     }
@@ -211,7 +212,7 @@ mod tests {
             assert_eq!(rows[1].2.as_deref(), Some("tmdb:2"));
         }
         // The copy is the library as it was
-        let copy = Connection::open(dir.join("library-before-018.db")).unwrap();
+        let copy = Connection::open(dir.join("library-before-019.db")).unwrap();
         let version: i64 = copy.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
         let rows: i64 = copy.query_row("SELECT count(*) FROM lookups", [], |r| r.get(0)).unwrap();
         assert_eq!((version, rows), (7, 7));
@@ -223,7 +224,54 @@ mod tests {
         drop(conn);
         // A new library has nothing to copy
         open(&dir.join("new").join("library.db")).unwrap();
-        assert!(!dir.join("new").join("library-before-018.db").exists());
+        assert!(!dir.join("new").join("library-before-019.db").exists());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_library_from_before_clips_takes_the_new_tables_and_keeps_what_was_said() {
+        let dir = std::env::temp_dir().join(format!("pmp-db-clips-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("library.db");
+        {
+            // As version 18 left it: a film TMDB knows, and a video the person called a clip
+            let mut conn = Connection::open(&path).unwrap();
+            for (i, sql) in MIGRATIONS.iter().enumerate().take(18) {
+                let tx = conn.transaction().unwrap();
+                tx.execute_batch(sql).unwrap();
+                tx.pragma_update(None, "user_version", (i + 1) as i64).unwrap();
+                tx.commit().unwrap();
+            }
+            conn.execute_batch(
+                "INSERT INTO places(id, path, created_at) VALUES (1, 'D:\\F', 1);
+                 INSERT INTO files(id, place_id, path, size, mtime, kind, added_at, scanned_at) VALUES (1, 1, 'D:\\F\\Heat (1995).mkv', 1, 1, 'video', 1, 1), (2, 1, 'D:\\F\\Evening.mkv', 1, 1, 'video', 1, 1);
+                 INSERT INTO videos(file_id, kind, title, duration_ms) VALUES (1, 'movie', 'Heat', 10200000), (2, 'movie', 'Evening', 5400000);
+                 INSERT INTO metadata(file_id, source, external_id, title, fetched_at) VALUES (1, 'tmdb', 'tmdb:949', 'Heat', 1);
+                 INSERT INTO overrides(file_id, kind) VALUES (2, 'clip');",
+            )
+            .unwrap();
+        }
+        let conn = open(&path).unwrap();
+        let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(version as usize, MIGRATIONS.len());
+        // Nothing is said of any clip's kind or of any extra yet, and no video was read for yt-dlp's file
+        let rows: (i64, i64, i64) = conn.query_row("SELECT (SELECT count(*) FROM clip_details), (SELECT count(*) FROM extras), (SELECT count(*) FROM overrides WHERE clip_kind IS NOT NULL)", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+        assert_eq!(rows, (0, 0, 0));
+        // The library reads as before: the film a film, the person's clip a clip
+        let (lib, _) = crate::library::from_db(&conn).unwrap();
+        let shown: Vec<(&str, Option<&str>, Option<&str>)> = lib.movies.iter().map(|m| (m.title.as_str(), m.shelf.as_deref(), m.clip_kind.as_deref())).collect();
+        assert_eq!(shown, [("Evening", Some("clip"), None), ("Heat", Some("film"), None)]);
+        // The new tables go with their files
+        conn.execute_batch("INSERT INTO clip_details(file_id, channel) VALUES (2, 'Me'); INSERT INTO extras(file_id, host) VALUES (2, 1); DELETE FROM files WHERE id = 1;").unwrap();
+        assert_eq!(conn.query_row("SELECT count(*) FROM extras", [], |r| r.get::<_, i64>(0)).unwrap(), 0, "said to be an extra of a film that is gone");
+        conn.execute("DELETE FROM files WHERE id = 2", []).unwrap();
+        assert_eq!(conn.query_row("SELECT count(*) FROM clip_details", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+        drop(conn);
+        // The library as it was is kept beside it
+        let copy = Connection::open(dir.join("library-before-019.db")).unwrap();
+        assert_eq!(copy.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 18);
+        drop(copy);
         std::fs::remove_dir_all(&dir).ok();
     }
 

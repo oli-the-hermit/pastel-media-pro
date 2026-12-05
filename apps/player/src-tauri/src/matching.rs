@@ -1,6 +1,7 @@
 //! Local matching (architecture.md §4, "Import, places and metadata"): a video's details from what sits beside it,
-//! in this order: a Kodi `.nfo`, a small JSON sidecar, folder art, then the file name (`parse.rs`). Nothing goes
-//! online (TMDB is Phase 5, opt-in per place, D13). Read-only: nothing here writes next to the files.
+//! in this order: a Kodi `.nfo`, a small JSON sidecar, what yt-dlp wrote of a video it downloaded, folder art, then
+//! the file name (`parse.rs`). Nothing goes online (TMDB is Phase 5, opt-in per place, D13). Read-only: nothing here
+//! writes next to the files.
 
 use regex::Regex;
 use serde::Deserialize;
@@ -10,7 +11,7 @@ use std::sync::OnceLock;
 /// Details found for one video, from one source.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Details {
-    /// nfo or sidecar.
+    /// nfo, sidecar or ytdlp.
     pub source: &'static str,
     /// "tmdb:603", "imdb:tt0133093".
     pub external_id: Option<String>,
@@ -137,6 +138,71 @@ pub fn details(video: &Path, lone_in_folder: bool) -> Option<Details> {
         .or_else(|| read_text(&dir.join(format!("{stem}.json"))).and_then(|t| parse_sidecar(&t)))
 }
 
+/// What yt-dlp wrote of a video it downloaded, beside what `Details` holds: where it is from and who made it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Web {
+    /// The channel, or whoever uploaded it.
+    pub channel: Option<String>,
+    /// The day it was put online: "2024-03-09".
+    pub uploaded: Option<String>,
+    /// The page it was downloaded from.
+    pub url: Option<String>,
+    /// The site, as yt-dlp names it: "Youtube", "Vimeo".
+    pub site: Option<String>,
+    /// A music video's artist and song, when the site says them.
+    pub artist: Option<String>,
+    pub track: Option<String>,
+    pub categories: Vec<String>,
+}
+
+/// yt-dlp's `<name>.info.json` can be long (every format the site offers, sometimes the comments).
+const WEB_FILE_MAX: u64 = 32 * 1024 * 1024;
+/// A description is kept as the overview, up to this many characters.
+const OVERVIEW_MAX: usize = 4000;
+
+/// yt-dlp's `.info.json`: the title, the day it was uploaded (its year is the clip's), the description, and who and
+/// where from. Nothing when it is not that kind of file.
+pub fn parse_web(text: &str) -> Option<(Option<Details>, Web)> {
+    let v: serde_json::Value = serde_json::from_str(text).ok()?;
+    let o = v.as_object()?;
+    let word = |keys: &[&str]| keys.iter().find_map(|k| o.get(*k)?.as_str().map(str::trim).filter(|s| !s.is_empty()).map(String::from));
+    // "20240309"
+    let day = word(&["upload_date", "release_date"]).filter(|d| d.len() == 8 && d.bytes().all(|b| b.is_ascii_digit()));
+    let web = Web {
+        channel: word(&["channel", "uploader", "creator"]),
+        uploaded: day.as_ref().map(|d| format!("{}-{}-{}", &d[..4], &d[4..6], &d[6..])),
+        url: word(&["webpage_url", "original_url"]).filter(|u| u.starts_with("https://") || u.starts_with("http://")),
+        site: word(&["extractor_key", "extractor"]),
+        artist: word(&["artist"]).or_else(|| o.get("artists")?.as_array()?.first()?.as_str().map(String::from)),
+        track: word(&["track"]),
+        categories: o.get("categories").and_then(|c| c.as_array()).map(|c| c.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default(),
+    };
+    let title = word(&["title", "fulltitle"]);
+    let details = title.map(|title| Details {
+        source: "ytdlp",
+        title: Some(title),
+        year: day.as_ref().and_then(|d| d[..4].parse().ok()),
+        overview: word(&["description"]).map(|d| d.chars().take(OVERVIEW_MAX).collect()),
+        ..Default::default()
+    });
+    // A JSON file that is none of yt-dlp's says none of this.
+    (details.is_some() || web != Web::default()).then_some((details, web))
+}
+
+/// Where yt-dlp's file of a video is, when it wrote one.
+pub fn web_file(video: &Path) -> Option<PathBuf> {
+    Some(video.parent()?.join(format!("{}.info.json", video.file_stem()?.to_string_lossy())))
+}
+
+/// What yt-dlp wrote beside a video. Nothing when there is no such file; one that can't be read says nothing, and is
+/// still there (`Web::default()`).
+pub fn web(video: &Path) -> Option<(Option<Details>, Web)> {
+    let file = web_file(video)?;
+    let meta = std::fs::metadata(&file).ok().filter(|m| m.is_file())?;
+    let read = (meta.len() <= WEB_FILE_MAX).then(|| std::fs::read(&file).ok()).flatten().and_then(|b| parse_web(&String::from_utf8_lossy(&b)));
+    Some(read.unwrap_or_default())
+}
+
 /// A series as a whole, from Kodi's `tvshow.nfo` in the show's folder.
 pub fn show_details(show_dir: &Path) -> Option<Details> {
     let file = show_dir.join("tvshow.nfo");
@@ -155,7 +221,8 @@ pub struct Art {
     pub backdrop: Option<PathBuf>,
 }
 
-const IMAGE_EXTS: &[&str] = &["jpg", "jpeg", "png"];
+/// `.webp` is what yt-dlp saves a video's thumbnail as, under the video's own name.
+const IMAGE_EXTS: &[&str] = &["jpg", "jpeg", "png", "webp"];
 
 fn first_existing(dir: &Path, names: &[String]) -> Option<PathBuf> {
     let entries: Vec<(String, PathBuf)> = std::fs::read_dir(dir).ok()?.flatten().map(|e| (e.file_name().to_string_lossy().to_lowercase(), e.path())).collect();
@@ -226,6 +293,59 @@ mod tests {
         assert_eq!((d.title.as_deref(), d.year, d.external_id.as_deref()), (Some("Heat"), Some(1995), Some("tmdb:949")));
         assert_eq!(parse_sidecar(r#"{ "imdb_id": "tt0113277" }"#).unwrap().external_id.as_deref(), Some("imdb:tt0113277"));
         assert_eq!(parse_sidecar("[1, 2]"), None);
+    }
+
+    #[test]
+    fn reads_what_yt_dlp_wrote_of_a_video() {
+        // As yt-dlp writes it with --write-info-json, cut short: the fields it always has, among many others
+        let text = r#"{"id": "a1B2c3D4e5F", "title": "A walk through the old town", "fulltitle": "A walk through the old town",
+            "description": "Filmed in March.\n\nMusic: none.", "uploader": "Slow Walks", "uploader_id": "@slowwalks", "channel": "Slow Walks Channel",
+            "channel_id": "UC0000000000000000000000", "upload_date": "20240309", "duration": 1260, "view_count": 4821,
+            "webpage_url": "https://www.youtube.com/watch?v=a1B2c3D4e5F", "original_url": "https://youtu.be/a1B2c3D4e5F",
+            "extractor": "youtube", "extractor_key": "Youtube", "categories": ["Travel & Events"], "tags": ["walk", "4k"],
+            "thumbnail": "https://i.ytimg.com/vi/a1B2c3D4e5F/maxresdefault.webp", "formats": [{"format_id": "18", "ext": "mp4", "width": 640}],
+            "ext": "mp4", "_type": "video", "epoch": 1710000000}"#;
+        let (details, web) = parse_web(text).unwrap();
+        let d = details.unwrap();
+        assert_eq!((d.source, d.title.as_deref(), d.year, d.external_id), ("ytdlp", Some("A walk through the old town"), Some(2024), None));
+        assert_eq!(d.overview.as_deref(), Some("Filmed in March.\n\nMusic: none."));
+        let page = Some("https://www.youtube.com/watch?v=a1B2c3D4e5F");
+        assert_eq!((web.channel.as_deref(), web.uploaded.as_deref(), web.url.as_deref(), web.site.as_deref()), (Some("Slow Walks Channel"), Some("2024-03-09"), page, Some("Youtube")));
+        assert_eq!((web.artist, web.track, web.categories), (None, None, vec!["Travel & Events".to_string()]));
+
+        // A music video: the site names the artist and the song; with no channel, whoever uploaded it
+        let (_, music) = parse_web(r#"{"title": "Some Band - Song (Official Video)", "uploader": "SomeBandVEVO", "artists": ["Some Band", "A Guest"], "track": "Song", "categories": ["Music"], "release_date": "20191102"}"#).unwrap();
+        assert_eq!((music.channel.as_deref(), music.artist.as_deref(), music.track.as_deref(), music.uploaded.as_deref()), (Some("SomeBandVEVO"), Some("Some Band"), Some("Song"), Some("2019-11-02")));
+        assert_eq!(parse_web(r#"{"title": "x", "artist": "One Name"}"#).unwrap().1.artist.as_deref(), Some("One Name"));
+
+        // What is wrong in it is left out, not guessed: a day that is none, a link that is no web page, a long text cut
+        let long = "word ".repeat(2000);
+        let (odd, web) = parse_web(&serde_json::json!({ "title": "  ", "fulltitle": "Odd", "upload_date": "2024", "webpage_url": "javascript:alert(1)", "description": long }).to_string()).unwrap();
+        let odd = odd.unwrap();
+        assert_eq!((odd.title.as_deref(), odd.year, odd.overview.unwrap().chars().count()), (Some("Odd"), None, 4000));
+        assert_eq!((web.uploaded, web.url), (None, None));
+
+        // A JSON file that is none of yt-dlp's, or no JSON at all, says nothing
+        assert_eq!(parse_web(r#"{"name": "my-package", "version": "1.0.0", "private": true}"#), None);
+        assert_eq!(parse_web("[1, 2]"), None);
+        assert_eq!(parse_web("<html>"), None);
+    }
+
+    #[test]
+    fn yt_dlps_file_is_found_by_the_videos_name_and_one_that_cant_be_read_is_still_there() {
+        let root = std::env::temp_dir().join(format!("pmp-web-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        for (name, text) in [("Talk [a1].info.json", r#"{"title": "Talk", "channel": "Slow Talks"}"#), ("Broken [b2].info.json", "{ not json"), ("Plain.json", r#"{"title": "A sidecar"}"#)] {
+            std::fs::write(root.join(name), text).unwrap();
+        }
+        assert_eq!(web_file(&root.join("Talk [a1].mp4")).unwrap().file_name().unwrap(), "Talk [a1].info.json");
+        let (details, said) = web(&root.join("Talk [a1].mp4")).unwrap();
+        assert_eq!((details.unwrap().title.as_deref(), said.channel.as_deref()), (Some("Talk"), Some("Slow Talks")));
+        // It is there and says nothing: still a downloaded video
+        assert_eq!(web(&root.join("Broken [b2].mkv")), Some((None, Web::default())));
+        // No such file: nothing, and a small sidecar is not taken for one
+        assert_eq!(web(&root.join("Plain.mp4")), None);
+        std::fs::remove_dir_all(&root).ok();
     }
 
     #[test]

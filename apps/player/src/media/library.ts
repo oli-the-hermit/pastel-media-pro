@@ -88,8 +88,19 @@ export interface LibVideo {
   /** The languages of its audio and of its subtitles, as the file says them: "eng,jpn". */
   audio?: string | null;
   subtitles?: string | null;
-  /** "film" or "clip", when the person said which; otherwise its length says it. */
+  /** "film" or "clip": the shelf it is on, as the desktop app says (clips.rs has the one rule); without it, its length says it. */
   shelf?: 'film' | 'clip' | null;
+  /** A clip's kind, when the app is sure of it or the person said it. */
+  clipKind?: ClipKind | null;
+  /** What yt-dlp wrote of a video it downloaded: who put it online, the day ("2024-03-09"), the page it is from, a music video's artist. */
+  channel?: string | null;
+  uploaded?: string | null;
+  url?: string | null;
+  artist?: string | null;
+  /** A film's extras (its trailer, a making-of): files of the library shown with the film, not on a shelf. */
+  extras?: LibVideo[];
+  /** What an extra is. */
+  extraKind?: ExtraKind | null;
   /** The person said what this file is. */
   marked?: boolean;
   /** The files of one film, the best first, when there are several (this one among them). */
@@ -104,6 +115,9 @@ export interface LibVideo {
   /** Its name and year from before the person's own: what it is still looked for by. */
   said?: Said | null;
 }
+
+export type ClipKind = 'music' | 'web' | 'home' | 'short';
+export type ExtraKind = 'trailer' | 'featurette' | 'behind' | 'deleted' | 'interview' | 'sample' | 'other';
 
 /** A saga of films, as TMDB has it. */
 export interface LibSaga {

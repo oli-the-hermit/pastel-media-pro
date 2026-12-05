@@ -4,7 +4,7 @@
  * on their own.
  */
 import { progressOf, resumePoint, type Play } from './history';
-import type { LibSeries, LibVersion, LibVideo, Library } from './library';
+import type { ClipKind, LibSeries, LibVersion, LibVideo, Library } from './library';
 import { strings } from '../strings';
 import { byName, firstFew, fold, latestFirst, matcher } from './listing';
 import { filesOf, partsOf, playFor } from './parts';
@@ -41,7 +41,16 @@ export interface Shelves {
   series: LibSeries[];
 }
 
-/** What the person said it is, or else a video whose length is known and short. One whose length is not known stays a film. */
+/** The kinds of clips, in the order their tabs come. */
+export const CLIP_KINDS: ClipKind[] = ['music', 'web', 'home', 'short'];
+/** The kinds these clips have, in that order. */
+export const clipKindsIn = (clips: LibVideo[]): ClipKind[] => CLIP_KINDS.filter((k) => clips.some((c) => c.clipKind === k));
+
+/**
+ * The shelf the desktop app put it on (one rule, in clips.rs: what the person said, a film TMDB knows, a downloaded
+ * video, else its length). Without that (the web version's library), a video whose length is known and short; one
+ * whose length is not known stays a film.
+ */
 export const isClip = (v: LibVideo) => (v.shelf ? v.shelf === 'clip' : v.duration != null && v.duration > 0 && v.duration < CLIP_MAX);
 
 /** A film as one of its versions: the same title, with that file's path, length and picture. */
@@ -200,7 +209,8 @@ export interface AlsoBy {
 export function searchStreaming(shelves: Shelves, query: string, also?: AlsoBy): Shelves {
   const match = matcher(query);
   if (!match) return shelves;
-  const video = (v: LibVideo) => match(`${videoName(v)} ${otherNames(v)} ${v.year ?? ''} ${genresOf(v).join(' ')} ${also?.video(v) ?? ''}`);
+  // A downloaded video is found by its channel, a music video by its artist.
+  const video = (v: LibVideo) => match(`${videoName(v)} ${otherNames(v)} ${v.year ?? ''} ${genresOf(v).join(' ')} ${v.channel ?? ''} ${v.artist ?? ''} ${also?.video(v) ?? ''}`);
   return {
     films: shelves.films.filter(video),
     clips: shelves.clips.filter(video),
@@ -263,7 +273,14 @@ export interface StreamingSuggestion {
 export function suggestStreaming(shelves: Shelves, query: string, each = 4): StreamingSuggestion[] {
   if (!matcher(query)) return [];
   const found = searchStreaming(shelves, query);
-  const video = (kind: 'film' | 'clip') => (v: LibVideo): StreamingSuggestion => ({ kind, id: v.id, label: videoName(v), detail: v.year ? String(v.year) : '', picture: v.poster ?? v.backdrop ?? v.still ?? null });
+  // A film by its year; a downloaded clip by who made it.
+  const video = (kind: 'film' | 'clip') => (v: LibVideo): StreamingSuggestion => ({
+    kind,
+    id: v.id,
+    label: videoName(v),
+    detail: (kind === 'clip' ? (v.artist ?? v.channel) : undefined) ?? (v.year ? String(v.year) : ''),
+    picture: v.poster ?? v.backdrop ?? v.still ?? null,
+  });
   return [
     ...firstFew(found.films, query, videoName, each).map(video('film')),
     ...firstFew(found.series, query, seriesName, each).map((s): StreamingSuggestion => ({ kind: 'series', id: s.id, label: s.title, detail: s.year ? String(s.year) : '', picture: s.poster ?? s.backdrop ?? null })),

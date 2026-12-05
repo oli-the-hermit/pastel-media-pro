@@ -1,13 +1,16 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Button, Checkbox, Field, FormActions, ListPickerPanel, Modal, SegmentedControl, TextArea, TextInput } from '@pastel-studio/react';
+import { Button, Checkbox, Field, FormActions, ListPickerPanel, Modal, SegmentedControl, Select, TextArea, TextInput } from '@pastel-studio/react';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
-import { editSave, folderOf, guessNumbers, markVideos, unmarkVideo, type EditChange, type MarkKind, type MarkedFile } from './corrections';
-import { useLibrary, type LibSeries, type LibVideo } from './library';
-import { isClip } from './streaming';
+import { editSave, folderOf, forgetExtra, guessNumbers, markVideos, setClipKind, setExtra, unmarkVideo, type EditChange, type MarkKind, type MarkedFile } from './corrections';
+import { useLibrary, type ClipKind, type LibSeries, type LibVideo } from './library';
+import { CLIP_KINDS, isClip, videoName } from './streaming';
 import { filesOf } from './parts';
 
-const KINDS = (['movie', 'episode', 'clip'] as const).map((value) => ({ value, label: strings.mark.kinds[value] }));
+/** What a file can be said to be here: what `corrections.rs` marks, and a film's extra (`clips.rs`). */
+type Said = MarkKind | 'extra';
+const KINDS = (['movie', 'episode', 'clip', 'extra'] as const).map((value) => ({ value, label: strings.mark.kinds[value] }));
+const CLIP_OPTIONS = [{ value: 'none', label: strings.clips.notSaid }, ...CLIP_KINDS.map((k) => ({ value: k as string, label: strings.clips.one[k] }))];
 
 const numberOf = (text: string): number | null => (/^\d{1,4}$/.test(text.trim()) ? Number(text.trim()) : null);
 const textOf = (n: number | null | undefined) => (n == null ? '' : String(n));
@@ -38,7 +41,10 @@ function MarkForm({ video, series, chosen: picked, onClose, onDone }: {
 }) {
   const notify = useNotify();
   const library = useLibrary(true);
-  const [kind, setKind] = useState<MarkKind>(series || picked ? 'episode' : isClip(video) ? 'clip' : 'movie');
+  const [kind, setKind] = useState<Said>(series || picked ? 'episode' : video.extraKind ? 'extra' : isClip(video) ? 'clip' : 'movie');
+  // A clip's kind, and the film an extra belongs to (by one of its files).
+  const [clipKind, setKindOfClip] = useState<string>(video.clipKind ?? 'none');
+  const [host, setHost] = useState<string | null>(null);
   // What it is taken for, not what Edit details shows it as: a name written there never becomes what it is looked up by.
   const called = video.said ?? video;
   const [title, setTitle] = useState(video.marked && !series ? called.title : '');
@@ -79,16 +85,32 @@ function MarkForm({ video, series, chosen: picked, onClose, onDone }: {
     setInto(there ? { key: there.key ?? null, name: there.title } : { key: null, name });
   };
 
+  // The films an extra can belong to: every film of the library but this file.
+  const films = useMemo(
+    () => (library?.movies ?? []).filter((m) => !isClip(m) && m.path !== video.path).map((m) => ({ value: m.path, label: videoName(m), meta: m.year ? String(m.year) : undefined })),
+    [library, video.path],
+  );
+
   const failed = (e: unknown) => notify(strings.match.failed(String(e)), 'error');
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (busy || (kind === 'episode' && !into)) return;
+    if (busy || (kind === 'episode' && !into) || (kind === 'extra' && !host)) return;
     setBusy(true);
     const work = async () => {
+      if (kind === 'extra') {
+        // An episode leaves its series first: an extra is a film's, and is played as a clip.
+        if (series) await markVideos([{ path: video.path, season: null, episode: null }], { kind: 'clip', title: null, year: null, series: null });
+        await setExtra(video.path, host);
+        return null;
+      }
       if (kind !== 'episode' || !into) {
         // A film's copies are one title: what is said of one is said of all.
         const paths = kind === 'movie' ? filesOf(video).map((f) => f.path) : [video.path];
         await markVideos(paths.map((path) => ({ path, season: null, episode: null })), { kind, title: title.trim() || null, year: numberOf(year), series: null });
+        // A clip's kind is the person's from here on; "Not said" lets the app say.
+        if (kind === 'clip') await setClipKind(paths, clipKind === 'none' ? null : (clipKind as ClipKind));
+        // Said to be a film or a clip: it is no extra, whatever its name says.
+        if (video.extraKind) await setExtra(video.path, null);
         return null;
       }
       const files: MarkedFile[] = [{ path: video.path, season: numberOf(season), episode: numberOf(episode) }];
@@ -112,6 +134,7 @@ function MarkForm({ video, series, chosen: picked, onClose, onDone }: {
   const back = () => {
     setBusy(true);
     void unmarkVideo(video.path)
+      .then(() => forgetExtra(video.path))
       .then(() => {
         notify(strings.mark.saved, 'success');
         onDone?.(null);
@@ -187,6 +210,10 @@ function MarkForm({ video, series, chosen: picked, onClose, onDone }: {
             </>
           ) : undefined}
         </>
+      ) : kind === 'extra' ? (
+        <Field label={strings.clips.film} group hint={strings.mark.extraHint}>
+          <ListPickerPanel className="mp-series-picker" label={strings.clips.findFilm} options={films} stateOf={(value) => value === host} onChange={(value, on) => setHost(on ? value : null)} />
+        </Field>
       ) : (
         <>
           <Field label={strings.mark.name} labelHint={strings.mark.optional} hint={strings.mark.nameHint}>
@@ -195,15 +222,20 @@ function MarkForm({ video, series, chosen: picked, onClose, onDone }: {
           <Field label={strings.mark.year} labelHint={strings.mark.optional}>
             <TextInput value={year} onChange={(e) => setYear(e.target.value)} placeholder={textOf(called.year)} inputMode="numeric" maxLength={4} />
           </Field>
+          {kind === 'clip' ? (
+            <Field label={strings.clips.kind} labelHint={strings.mark.optional}>
+              <Select value={clipKind} onChange={setKindOfClip} options={CLIP_OPTIONS} ariaLabel={strings.clips.kind} />
+            </Field>
+          ) : undefined}
         </>
       )}
       <FormActions
         dirty
         onCancel={onClose}
         primaryLabel={strings.mark.save}
-        primaryDisabled={busy || (kind === 'episode' && !into)}
+        primaryDisabled={busy || (kind === 'episode' && !into) || (kind === 'extra' && !host)}
         leading={
-          video.marked ? (
+          video.marked || video.extraKind ? (
             <Button disabled={busy} onClick={back}>
               {strings.mark.back}
             </Button>
@@ -215,9 +247,9 @@ function MarkForm({ video, series, chosen: picked, onClose, onDone }: {
 }
 
 /**
- * What a file is: a film, an episode or a clip, over what its name says. An episode joins one of the library's series
- * or a new one, made here with its name (and a year and a few words, if the person likes); the other files of its
- * folder can join with it.
+ * What a file is: a film, an episode, a clip or a film's extra, over what its name says. An episode joins one of the
+ * library's series or a new one, made here with its name (and a year and a few words, if the person likes); the
+ * other files of its folder can join with it. A clip can be given its kind; an extra is given its film.
  */
 export function MarkDialog({ video, series, others, onClose, onDone }: {
   video: LibVideo | null;
