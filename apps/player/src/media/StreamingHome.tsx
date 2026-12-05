@@ -6,14 +6,18 @@ import { useFocuses } from './focus';
 import { usePosters, type LibSeries, type LibVideo } from './library';
 import { usePlayback } from './playback';
 import { setSaved, useSaved } from './saved';
-import { buildHome, genresOf, hiddenOf, hideKey, videoName, videoState, type HomePick, type Shelves, type StreamingSection, type VideoSort } from './streaming';
+import { ROW_MAX, buildHome, categoryName, genresOf, hiddenOf, hideKey, videoName, videoState, type HomePick, type Shelves, type VideoSort } from './streaming';
+import { savedTitles } from './watchlists';
 import { SeriesTile, VideoTile, leftLabel, lengthOf } from './VideoPages';
-import { CollectionTile } from './CollectionPage';
+import { SagaTile } from './SagaPage';
 
 type History = ReadonlyMap<string, Play>;
 
 /** A title to open on its page, and the tile (or button) the focus returns to when that page closes. */
 export type OpenTitle = (title: { kind: 'video' | 'series'; id: string }, tileId: string) => void;
+
+/** Where a row's "See all" goes: a shelf, in an order or on one of its categories. */
+export type SeeAll = (shelf: 'movies' | 'series', how: { sort?: VideoSort; category?: string }) => void;
 
 /** The banner moves on by itself this often (ms); it waits while the pointer or the focus is on it. */
 const BANNER_EVERY = 10_000;
@@ -35,24 +39,25 @@ function factsOf(p: HomePick, history: History): string[] {
 
 /**
  * Streaming's Home: a banner of a few titles (what was left part-way, what is new, what waits), then rows:
- * Continue watching, what was added last, what was never watched, and a row per genre the films share. A tile of
- * Continue watching plays at once, where it was left; every other tile opens its title's page.
+ * Continue watching, what was added last, what was saved, what was never watched, the best by score, the sagas, and
+ * a row per category several films or series are of. A tile of Continue watching plays at once, where it was left;
+ * every other tile opens its title's page. A row that is the start of a shelf has "See all".
  */
-export function StreamingHome({ shelves, history, hero, onHero, onOpen, onCollection, onSeeAll }: {
+export function StreamingHome({ shelves, history, hero, onHero, onOpen, onSaga, onSeeAll }: {
   shelves: Shelves;
   history: History;
   /** The banner's suggestion in view, kept by the page so it is still there after a title's page closes. */
   hero: number;
   onHero: (index: number) => void;
   onOpen: OpenTitle;
-  /** Opens a collection's page; the tile the focus returns to when it closes. */
-  onCollection: (id: number, tileId: string) => void;
-  /** A row's "See all": its section, in the row's order. */
-  onSeeAll: (section: StreamingSection, sort: VideoSort) => void;
+  /** Opens a saga's page; the tile the focus returns to when it closes. */
+  onSaga: (id: number, tileId: string) => void;
+  onSeeAll: SeeAll;
 }) {
   const playback = usePlayback();
   const saved = useSaved();
   const home = useMemo(() => buildHome(shelves, history, hiddenOf(saved)), [shelves, history, saved]);
+  const kept = useMemo(() => savedTitles([...saved.values()], shelves.films, shelves.series).slice(0, ROW_MAX), [saved, shelves]);
   const art = usePosters(home.hero.map(artOf));
   const focuses = useFocuses(home.hero.map(artOf));
 
@@ -99,20 +104,25 @@ export function StreamingHome({ shelves, history, hero, onHero, onOpen, onCollec
               id={`continue:${p.id}`}
               title={nameOf(p)}
               subtitle={[p.series ? strings.videos.episodeShort(p.video.season, p.video.episode) : '', leftLabel(p.video, history)].filter(Boolean).join(' · ') || undefined}
-              quick={{ series: p.series, onHide: () => void setSaved('hide', hideKey(p), true).catch(() => {}) }}
+              quick={{ series: p.series, onOpen: () => onOpen(titleOf(p), `continue:${p.id}`), onHide: () => void setSaved('hide', hideKey(p), true).catch(() => {}) }}
               onClick={() => playback.playVideo(p.video, { source: p.series && { series: p.series } })}
             />
           ))}
         </MediaRow>
       )}
       {home.newFilms.length > 0 && (
-        <MediaRow title={strings.streaming.home.newFilms} onSeeAll={() => onSeeAll('movies', 'added')}>
+        <MediaRow title={strings.streaming.home.newFilms} onSeeAll={() => onSeeAll('movies', { sort: 'added' })}>
           {home.newFilms.map(film('new-films'))}
         </MediaRow>
       )}
       {home.newSeries.length > 0 && (
-        <MediaRow title={strings.streaming.home.newSeries} onSeeAll={() => onSeeAll('series', 'added')}>
+        <MediaRow title={strings.streaming.home.newSeries} onSeeAll={() => onSeeAll('series', { sort: 'added' })}>
           {home.newSeries.map(show('new-series'))}
+        </MediaRow>
+      )}
+      {kept.length > 0 && (
+        <MediaRow title={strings.streaming.home.saved}>
+          {kept.map((t) => (t.series ? show('saved')(t.series) : film('saved')(t.film)))}
         </MediaRow>
       )}
       {home.unwatched.length > 0 && (
@@ -120,16 +130,31 @@ export function StreamingHome({ shelves, history, hero, onHero, onOpen, onCollec
           {home.unwatched.map((p) => (p.series ? show('unwatched')(p.series) : film('unwatched')(p.video)))}
         </MediaRow>
       )}
-      {home.collections.length > 0 && (
-        <MediaRow title={strings.collections.row}>
-          {home.collections.map((c) => (
-            <CollectionTile key={c.id} collection={c} onOpen={() => onCollection(c.id, `collection:${c.id}`)} />
+      {home.topFilms.length > 0 && (
+        <MediaRow title={strings.streaming.home.topFilms} onSeeAll={() => onSeeAll('movies', { sort: 'rating' })}>
+          {home.topFilms.map(film('top-films'))}
+        </MediaRow>
+      )}
+      {home.topSeries.length > 0 && (
+        <MediaRow title={strings.streaming.home.topSeries} onSeeAll={() => onSeeAll('series', { sort: 'rating' })}>
+          {home.topSeries.map(show('top-series'))}
+        </MediaRow>
+      )}
+      {home.sagas.length > 0 && (
+        <MediaRow title={strings.sagas.row}>
+          {home.sagas.map((c) => (
+            <SagaTile key={c.id} saga={c} onOpen={() => onSaga(c.id, `saga:${c.id}`)} />
           ))}
         </MediaRow>
       )}
-      {home.genres.map(({ genre, films }) => (
-        <MediaRow key={genre} title={genre}>
-          {films.map(film(`genre-${genre}`))}
+      {home.genres.map(({ category, films }) => (
+        <MediaRow key={`films-${category}`} title={strings.streaming.home.films(categoryName(category))} onSeeAll={() => onSeeAll('movies', { category })}>
+          {films.map(film(`films-${category}`))}
+        </MediaRow>
+      ))}
+      {home.seriesGenres.map(({ category, series }) => (
+        <MediaRow key={`series-${category}`} title={strings.streaming.home.series(categoryName(category))} onSeeAll={() => onSeeAll('series', { category })}>
+          {series.map(show(`series-${category}`))}
         </MediaRow>
       ))}
     </div>

@@ -254,11 +254,11 @@ fn categories(edits: &Edits, slot: &mut Vec<String>, genres: &mut Vec<String>, w
     }
 }
 
-/// The person's own age rating is what the shelves filter by too (what it was before is the title page's to say:
-/// `look.rs own`).
-fn rating(edits: &Edits, slot: &mut Option<String>) {
-    if edits.contains_key("certification") {
-        *slot = words(edits, "certification").map(String::from);
+/// The person's own age rating is what the shelves filter by too, and their own original title what the search
+/// finds (what each was before is the title page's to say: `look.rs own`).
+fn own(edits: &Edits, field: &str, slot: &mut Option<String>) {
+    if edits.contains_key(field) {
+        *slot = words(edits, field).map(String::from);
     }
 }
 
@@ -270,7 +270,8 @@ fn film(m: &mut LibVideo, edits: &Edits, kept: &HashSet<String>) -> Was {
     year(edits, &mut m.year, &mut was);
     text(edits, "overview", &mut m.overview, &mut was);
     categories(edits, &mut m.categories, &mut m.genres, &mut was);
-    rating(edits, &mut m.certification);
+    own(edits, "certification", &mut m.certification);
+    own(edits, "original_title", &mut m.original_title);
     picture(edits, "poster", kept, &mut m.poster, &mut was);
     picture(edits, "backdrop", kept, &mut m.backdrop, &mut was);
     m.said = before(&was, &m.title, m.year);
@@ -302,7 +303,8 @@ fn series(s: &mut LibSeries, edits: &Edits, kept: &HashSet<String>) -> Was {
     year(edits, &mut s.year, &mut was);
     text(edits, "overview", &mut s.overview, &mut was);
     categories(edits, &mut s.categories, &mut s.genres, &mut was);
-    rating(edits, &mut s.certification);
+    own(edits, "certification", &mut s.certification);
+    own(edits, "original_title", &mut s.original_title);
     picture(edits, "poster", kept, &mut s.poster, &mut was);
     picture(edits, "backdrop", kept, &mut s.backdrop, &mut was);
     s.said = before(&was, &s.title, s.year);
@@ -806,6 +808,11 @@ mod tests {
         let found = crate::look::info(&conn, "movie", "3").unwrap();
         let page = crate::look::own(&conn, found, &crate::look::edits_of(&conn, "movie", "3").unwrap()).unwrap().0;
         assert_eq!((page.tagline, page.certification.as_deref()), (None, Some("R")));
+        // Their own original title is the library's too: the search finds the film by it
+        save(&conn, &read(&conn), &ronin, &[change("original_title", json!("Ronin, the masterless"))]).unwrap();
+        assert!(read(&conn).movies.iter().any(|m| m.original_title.as_deref() == Some("Ronin, the masterless")));
+        save(&conn, &read(&conn), &ronin, &[Change { field: "original_title".into(), value: None }]).unwrap();
+        assert!(read(&conn).movies.iter().all(|m| m.original_title.as_deref() != Some("Ronin, the masterless")));
 
         // Use automatic, one field at a time; an empty title or year is that too
         let back = [Change { field: "tagline".into(), value: None }, change("title", json!(" ")), change("year", json!("")), Change { field: "categories".into(), value: None }];

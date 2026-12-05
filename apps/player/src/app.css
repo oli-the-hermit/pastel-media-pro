@@ -488,20 +488,25 @@ body {
   font-size: var(--ps-font-size-3xl);
 }
 
-/* A collection's page: what it is, its name, and what there is of it here. */
-.mp-collection {
+/* A page open over another (a title's, someone's, a saga's): the wrapper draws nothing, it only says which tab's tiles are its own. */
+.mp-over {
+  display: contents;
+}
+
+/* A saga's page: what it is, its name, and what there is of it here. */
+.mp-saga {
   display: flex;
   flex-direction: column;
   gap: var(--ps-space-6);
 }
 
-.mp-collection-kind {
+.mp-saga-kind {
   color: var(--ps-text-2);
   font-size: var(--ps-font-size-sm);
   font-weight: var(--ps-font-weight-semibold);
 }
 
-.mp-collection h2 {
+.mp-saga h2 {
   font-size: var(--ps-font-size-3xl);
   line-height: var(--ps-leading-tight);
 }
@@ -716,25 +721,6 @@ body {
   display: flex;
   flex: none;
   gap: var(--ps-space-4);
-}
-
-.mp-continue-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, calc(var(--ps-space-32) * 8));
-  gap: var(--ps-space-24) var(--ps-space-16);
-}
-
-.mp-continue {
-  position: relative;
-  display: grid;
-}
-
-.mp-continue-menu {
-  position: absolute;
-  top: var(--ps-space-8);
-  right: var(--ps-space-8);
-  border-radius: var(--ps-radius-pill);
-  background: var(--ps-media-overlay);
 }
 
 .mp-more {

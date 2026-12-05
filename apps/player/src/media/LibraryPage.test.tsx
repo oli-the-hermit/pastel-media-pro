@@ -7,6 +7,7 @@ import { EMPTY_LIBRARY, type LibTrack, type LibVideo, type Library } from './lib
 import { LibraryPage } from './LibraryPage';
 import { PlaybackProvider } from './playback';
 import { PlaylistDialogs } from './PlaylistActions';
+import { StreamingPage } from './StreamingPage';
 import { resetPlaylists } from './playlists';
 import { albumKey, resetSaved, setSaved } from './saved';
 import { WatchlistDialogs } from './WatchlistActions';
@@ -45,7 +46,10 @@ type User = ReturnType<typeof open>;
 const section = (user: User, name: keyof typeof strings.mine.sections) => user.click(screen.getByRole('radio', { name: strings.mine.sections[name] }));
 const stored = () => JSON.parse(window.localStorage.getItem('pastelmedia_watchlists') ?? '[]') as Watchlist[];
 const rows = () => screen.getAllByRole('listitem').map((r) => r.querySelector('.ps-list-row-title')?.textContent);
+/** A tile's menu is made once the pointer reaches the tile. */
 const menu = async (user: User, of: string, pick: string) => {
+  const tile = Array.from(document.querySelectorAll<HTMLElement>('.ps-title-tile')).find((t) => t.querySelector('.ps-title-tile-title')?.textContent === of);
+  if (tile) await user.hover(tile);
   await user.click(screen.getByRole('button', { name: strings.videos.episodeMenu(of) }));
   await user.click(screen.getByRole('menuitem', { name: pick }));
 };
@@ -106,6 +110,34 @@ describe('The Library', () => {
     expect(screen.getByRole('button', { name: strings.mine.unsave, pressed: true })).toBeTruthy();
     await user.click(screen.getByRole('button', { name: strings.pages.playlists.label }));
     expect(screen.getByRole('radio', { name: strings.mine.saved.titles, checked: true })).toBeTruthy();
+    // With the focus on the tile that was opened
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Ronin/ }));
+  });
+
+  it('gives the focus back to its own tile when another tab, not on show, has a tile of the same title', async () => {
+    await setSaved('film', 'v2', true);
+    const user = userEvent.setup();
+    // As the app keeps its tabs: Streaming is drawn too, and its Home has the same row of saved titles
+    render(
+      <PlaybackProvider greet={false}>
+        <section data-testid="streaming">
+          <StreamingPage library={LIBRARY} />
+        </section>
+        <section data-testid="library">
+          <PlaylistDialogs>
+            <WatchlistDialogs>
+              <LibraryPage library={LIBRARY} />
+            </WatchlistDialogs>
+          </PlaylistDialogs>
+        </section>
+      </PlaybackProvider>,
+    );
+    const mine = within(screen.getByTestId('library'));
+    const tile = () => within(mine.getByRole('region', { name: strings.mine.savedTitles })).getByRole('button', { name: /^Ronin/ });
+    expect(within(screen.getByTestId('streaming')).getByRole('region', { name: strings.streaming.home.saved })).toBeTruthy();
+    await user.click(tile());
+    await user.click(mine.getByRole('button', { name: strings.pages.playlists.label }));
+    expect(document.activeElement).toBe(tile());
   });
 
   it('has Continue watching, where a title can be put away until it is watched again', async () => {
@@ -113,7 +145,7 @@ describe('The Library', () => {
     recordPlay(episodes[0].path, 700, 6000, false, true);
     const user = open();
     await section(user, 'history');
-    const tiles = () => Array.from(document.querySelectorAll('.mp-continue .ps-title-tile-title'), (t) => t.textContent);
+    const tiles = () => Array.from(screen.getByRole('list', { name: strings.mine.history.continuing }).querySelectorAll('.ps-title-tile-title'), (t) => t.textContent);
     expect(tiles().sort()).toEqual(['Dark', 'Heat']);
     await menu(user, 'Heat', strings.mine.hide);
     expect(tiles()).toEqual(['Dark']);

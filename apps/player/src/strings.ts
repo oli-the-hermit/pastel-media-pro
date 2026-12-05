@@ -32,9 +32,9 @@ export const strings = {
     },
     /** The people a search finds. */
     people: 'People',
-    search: 'Search films, series, clips, people',
+    search: 'Search films, series, episodes, clips, people',
     /** The headings in the search's suggestions, and over what a search finds on Home. */
-    kinds: { film: 'Films', series: 'Series', clip: 'Clips' },
+    kinds: { film: 'Films', series: 'Series', episode: 'Episodes', clip: 'Clips' },
     watchLabel: 'Show',
     watch: { all: 'All', unwatched: 'Not watched', progress: 'In progress', watched: 'Watched' },
     /** The tabs of Movies and Series. TMDB pairs some genres of series (the last three). */
@@ -76,13 +76,19 @@ export const strings = {
       newFilms: 'Recently added films',
       newSeries: 'Recently added series',
       unwatched: 'Not watched yet',
+      saved: 'Saved films & series',
+      topFilms: 'Top rated films',
+      topSeries: 'Top rated series',
+      /** A row of one category's films, and of its series: "Crime films", "Crime series". */
+      films: (category: string) => `${category} films`,
+      series: (category: string) => `${category} series`,
       details: 'Details',
     },
   },
   /** Films that belong together, as TMDB has them: a row on Home, and a page of their own. */
-  collections: {
-    one: 'Collection',
-    row: 'Collections',
+  sagas: {
+    one: 'Saga',
+    row: 'Sagas',
     films: (n: number) => (n === 1 ? '1 film' : `${n} films`),
     watched: (n: number, of: number) => (n === of ? 'All watched' : `${n} of ${of} watched`),
   },
@@ -94,6 +100,8 @@ export const strings = {
     pictures: { '4k': '4K', fhd: 'Full HD', hd: 'HD', sd: 'SD', hdr: 'HDR' },
     clear: 'Clear',
     clearFilters: 'Clear the filters',
+    /** A chip that is on or off: only what was saved. */
+    saved: 'Saved',
   },
   /** Every list's sort menu: its name, with the order in use. */
   lists: {

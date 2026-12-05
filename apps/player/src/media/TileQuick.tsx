@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState, type MutableRefObject, type ReactNode } from 'react';
 import {
-  IconBookmark, IconButton, IconCheck, IconClose, IconInfo, IconPlay, IconPlaylistAdd, Menu, tidyMenuItems, useContextMenuState,
+  IconBookmark, IconButton, IconCheck, IconClose, IconFileVideo, IconInfo, IconMonitor, IconPlay, IconPlaylistAdd, Menu, tidyMenuItems, useContextMenuState,
   type MenuItem, type OpenContextMenu,
 } from '@pastel-studio/react';
 import { isDesktop } from '@pastel-studio/desktop';
@@ -34,8 +34,11 @@ export function TileMenuProvider({ children }: { children: ReactNode }) {
   );
 }
 
-/** The title a tile's quick actions are for: a film or a clip, or a series. */
-export type QuickTitle = { video: LibVideo; series?: undefined } | { series: LibSeries; video?: undefined };
+/**
+ * The title a tile's quick actions are for: a film or a clip, or a series. A series' tile may show the `episode` it
+ * goes on with (Continue watching): Play and "Mark as watched" are then that episode's.
+ */
+export type QuickTitle = { video: LibVideo; series?: undefined; episode?: undefined } | { series: LibSeries; episode?: LibVideo; video?: undefined };
 
 /** What a tile's button asks of its menu: to open at the pointer, on a right-click. */
 export type OpenAt = MutableRefObject<((e: React.MouseEvent) => void) | null>;
@@ -59,9 +62,10 @@ export function QuickPlay({ title, history }: { title: QuickTitle; history: Hist
 
 /**
  * What else can be done with a title from its tile, at the picture's corner and on a right-click: watched or not,
- * saved or not, a watchlist, its file's details, and (where it was started) off Continue watching.
+ * saved or not, a watchlist, its file's details, and, on a tile that plays (Continue watching), its page and off
+ * Continue watching.
  */
-export function QuickMenu({ title, history, onHide, openAt }: { title: QuickTitle; history: History; onHide?: () => void; openAt: OpenAt }) {
+export function QuickMenu({ title, history, onOpen, onHide, openAt }: { title: QuickTitle; history: History; onOpen?: () => void; onHide?: () => void; openAt: OpenAt }) {
   const play = usePlayVideo();
   const notify = useNotify();
   const saved = useSaved();
@@ -72,8 +76,9 @@ export function QuickMenu({ title, history, onHide, openAt }: { title: QuickTitl
   const trying = (work: Promise<unknown>) => void work.catch(failed);
   const name = nameOf(title);
 
-  const { video, series } = title;
-  const watched = series ? seriesState(series, history) === 'watched' : (playFor(video, history)?.finished ?? false);
+  const { video, series, episode } = title;
+  // The episode a series goes on with is not watched yet: marking it moves the series on to the next one.
+  const watched = episode ? false : series ? seriesState(series, history) === 'watched' : (playFor(video, history)?.finished ?? false);
   const resumes = series ? seriesState(series, history) === 'progress' : videoState(video, history) === 'progress';
   const kept = series ? isSaved(saved, 'series', seriesKey(series)) : filmSaved(saved, video);
   const start = () => {
@@ -83,11 +88,12 @@ export function QuickMenu({ title, history, onHide, openAt }: { title: QuickTitl
   };
   const items: MenuItem[] = tidyMenuItems([
     { key: 'play', label: resumes ? strings.videos.resumeShort : strings.videos.play, icon: <IconPlay size={16} />, onSelect: start },
+    !!onOpen && { key: 'open', label: strings.mine.openTitle, icon: series ? <IconMonitor size={16} /> : <IconFileVideo size={16} />, onSelect: onOpen },
     {
       key: 'watched',
       label: watched ? strings.mine.markUnwatched : strings.mine.markWatched,
       icon: <IconCheck size={16} />,
-      onSelect: () => trying(markPlays(series ? series.episodes.map((e) => e.path) : copyPaths(video), !watched)),
+      onSelect: () => trying(markPlays(episode ? copyPaths(episode) : series ? series.episodes.map((e) => e.path) : copyPaths(video), !watched)),
     },
     {
       key: 'save',

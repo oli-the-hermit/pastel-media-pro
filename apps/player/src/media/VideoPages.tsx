@@ -260,7 +260,7 @@ function Credits({ info, title, languages, onPerson }: { info: TitleInfo | null;
 
 export function CastCard({ person, onOpen, ...rest }: { person: Credit; onOpen: (person: Credit) => void }) {
   const face = usePoster(person.face, 'full');
-  return <PersonCard name={person.name} part={person.role ?? undefined} image={face} onClick={() => onOpen(person)} {...rest} />;
+  return <PersonCard name={person.name} part={person.role ?? undefined} image={face} data-tile-id={`person:${person.id}`} onClick={() => onOpen(person)} {...rest} />;
 }
 
 /** Who plays in a title, as a row of faces. */
@@ -299,7 +299,7 @@ function MoreRow({ title, films, history, onOpen, onSeeAll }: { title: string; f
   return (
     <MediaRow title={title} headingLevel={3} onSeeAll={onSeeAll}>
       {films.map((v) => (
-        <VideoTile key={v.id} video={v} history={history} onClick={() => onOpen(v)} />
+        <VideoTile key={v.id} video={v} history={history} quick onClick={() => onOpen(v)} />
       ))}
     </MediaRow>
   );
@@ -349,10 +349,12 @@ export function leftLabel(v: LibVideo, history: History): string {
 }
 
 /**
- * What a tile offers over its picture: Play and a menu (ux.md §6). `onHide` adds "Remove from Continue watching";
- * `series` says an episode's tile stands for its series (the one it goes on with), so the actions are the series'.
+ * What a tile offers over its picture: Play and a menu (ux.md §6). `series` says an episode's tile stands for its
+ * series (the one it goes on with): saving and watchlists are the series', Play and "Mark as watched" that episode's.
+ * On a tile that plays when clicked (Continue watching), `onOpen` adds "Open its page" and `onHide` "Remove from
+ * Continue watching".
  */
-export type Quick = boolean | { onHide?: () => void; series?: LibSeries };
+export type Quick = boolean | { onOpen?: () => void; onHide?: () => void; series?: LibSeries };
 
 /**
  * A tile's quick actions: Play over the picture and a menu at its corner, which a right-click opens too. They are
@@ -365,7 +367,7 @@ function useQuick(title: QuickTitle, history: History, quick: Quick | undefined,
   const reach = () => setReached(true);
   return {
     action: reached ? <QuickPlay title={title} history={history} /> : <></>,
-    menu: reached ? <QuickMenu title={title} history={history} onHide={typeof quick === 'object' ? quick.onHide : undefined} openAt={openAt} /> : <></>,
+    menu: reached ? <QuickMenu title={title} history={history} onOpen={typeof quick === 'object' ? quick.onOpen : undefined} onHide={typeof quick === 'object' ? quick.onHide : undefined} openAt={openAt} /> : <></>,
     onPointerEnter: reach,
     onFocus: reach,
     onContextMenu: (e: React.MouseEvent) => openAt.current?.(e),
@@ -390,7 +392,7 @@ export function VideoTile({ video, history, id, shape = 'poster', title, subtitl
   // A film with no poster of its own shows the middle of its backdrop (a frame of the video) rather than nothing.
   const image = usePoster(shape === 'wide' ? (video.backdrop ?? video.still ?? video.poster) : (video.poster ?? video.backdrop ?? video.still));
   const play = playFor(video, history);
-  const over = useQuick(typeof quick === 'object' && quick.series ? { series: quick.series } : { video }, history, quick, !video.missing);
+  const over = useQuick(typeof quick === 'object' && quick.series ? { series: quick.series, episode: video } : { video }, history, quick, !video.missing);
   return (
     <TitleTile
       {...over}
@@ -458,14 +460,14 @@ export function SeriesGrid({ series, history, label, onOpen }: { series: LibSeri
  * A film's or a clip's title page. Left part-way, its Play picks up there, with Start over beside it. A film with
  * several files is one title: which of them plays is chosen beside Play.
  */
-export function VideoTitle({ video: title, films = [], onOpen, onPerson, onCollection, backLabel, onBack, onMarked }: {
+export function VideoTitle({ video: title, films = [], onOpen, onPerson, onSaga, backLabel, onBack, onMarked }: {
   video: LibVideo;
   /** The library's films, for what else belongs with this one. */
   films?: LibVideo[];
   onOpen?: (video: LibVideo) => void;
   onPerson?: (person: Credit) => void;
-  /** Opens the page of the collection the film is of. */
-  onCollection?: (id: number) => void;
+  /** Opens the page of the saga the film is of. */
+  onSaga?: (id: number) => void;
   backLabel: string;
   onBack: () => void;
   /** The file was marked as something: the key of the series it is in now, if any. */
@@ -566,11 +568,11 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, onColle
         <>
           <Cast info={info} onOpen={onPerson} />
           <MoreRow
-            title={info.collection ?? ''}
-            films={among(info.inCollection)}
+            title={info.saga ?? ''}
+            films={among(info.inSaga)}
             history={history}
             onOpen={onOpen}
-            onSeeAll={onCollection && title.collection ? () => onCollection(title.collection!.id) : undefined}
+            onSeeAll={onSaga && title.saga ? () => onSaga(title.saga!.id) : undefined}
           />
           <MoreRow title={strings.videos.similar} films={among(info.similar)} history={history} onOpen={onOpen} />
         </>
@@ -579,15 +581,18 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, onColle
   );
 }
 
-/** One episode as a card of the row: its picture (a frame of the video), number, name, length and how far it was watched. */
-export function EpisodeTile({ episode, history, current, onOpen, ...rest }: TileRest & { episode: LibVideo; history: History; current: boolean; onOpen: () => void }) {
+/**
+ * One episode as a card of the row: its picture (a frame of the video), number, name, length and how far it was
+ * watched. Away from its series (what a search found), `of` says which series it is of, before its number.
+ */
+export function EpisodeTile({ episode, history, current, onOpen, of, ...rest }: TileRest & { episode: LibVideo; history: History; current: boolean; onOpen: () => void; of?: string }) {
   const image = usePoster(episode.still ?? episode.backdrop);
   const play = history.get(episode.path);
   const number = strings.videos.episodeNumber(episode.episode, episode.lastEpisode);
   return (
     <EpisodeCard
       title={episode.episodeTitle || number}
-      overline={episode.episodeTitle ? number : undefined}
+      overline={of ? [of, strings.videos.episodeShort(episode.season, episode.episode)].filter(Boolean).join(' · ') : episode.episodeTitle ? number : undefined}
       length={lengthOf(episode) || undefined}
       summary={episode.overview ?? undefined}
       image={image}

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Play } from './history';
 import type { LibSeries, LibVersion, LibVideo } from './library';
 import {
-  buildHome, collectionsOf, episodesOf, genresOf, keep, nextEpisode, searchStreaming, seriesState, shelve, sortSeries, sortVideos, suggestStreaming, videoState, withPeople,
+  buildHome, sagasOf, episodesOf, genresOf, keep, nextEpisode, searchEpisodes, searchStreaming, seriesState, shelve, sortSeries, sortVideos, suggestStreaming, videoState, withPeople,
 } from './streaming';
 
 let n = 0;
@@ -19,8 +19,8 @@ const video = (title: string, more: Partial<LibVideo> = {}): LibVideo => ({
 });
 const ep = (season: number, episode: number, addedAt = 0) => video('Dark', { season, episode, addedAt, duration: 3000 });
 
-const heat = video('Heat', { year: 1995, duration: 10200, addedAt: 30, genres: ['Crime', 'Thriller'] });
-const ronin = video('Ronin', { year: 1998, duration: 7300, addedAt: 20, genres: ['Crime'] });
+const heat = video('Heat', { year: 1995, duration: 10200, addedAt: 30, genres: ['Crime', 'Thriller'], categories: ['crime', 'thriller'], rating: 8.3 });
+const ronin = video('Ronin', { year: 1998, duration: 7300, addedAt: 20, genres: ['Crime'], categories: ['crime'], rating: 7.2 });
 const quiet = video('The Quiet Earth', { year: 1985, duration: 5400, addedAt: 10 });
 const unknown = video('Home video'); // no length: it stays a film
 const jamboo = video('Coco Jamboo', { year: 1996, duration: 215, addedAt: 40 });
@@ -157,6 +157,42 @@ describe('the search', () => {
     ]);
     expect(suggestStreaming(shelves, '  ')).toEqual([]);
   });
+
+  it('finds a title by its name where it was made, and by what it was called before the person named it', () => {
+    const spirited = video('Spirited Away', { year: 2001, duration: 7500, originalTitle: 'Sen to Chihiro no Kamikakushi' });
+    const mine = video('Friday film', { duration: 7000, said: { title: 'Le Samouraï', year: 1967 } });
+    const heist: LibSeries = { id: 's5', title: 'Money Heist', originalTitle: 'La casa de papel', episodes: [ep(1, 1)] };
+    const all = { films: [spirited, mine, heat], clips: [], series: [heist, dark] };
+    expect(searchStreaming(all, 'chihiro').films).toEqual([spirited]);
+    expect(searchStreaming(all, 'samourai').films).toEqual([mine]);
+    expect(searchStreaming(all, 'casa papel').series).toEqual([heist]);
+    expect(suggestStreaming(all, 'sen to').map((s) => s.label)).toEqual(['Spirited Away']);
+  });
+
+  it('finds episodes by their own name, the ones that start with what was typed first', () => {
+    const named = (season: number, episode: number, episodeTitle: string) => video('Dark', { season, episode, episodeTitle, still: `still-${season}-${episode}` });
+    const [secrets, lies, double, special] = [named(1, 1, 'Secrets'), named(1, 2, 'Lies and Secrets'), named(2, 1, 'Double Lives'), named(0, 1, 'Secret origins')];
+    const show: LibSeries = { id: 's7', key: 'dark', title: 'Dark', poster: 'dark-poster', episodes: [special, secrets, lies, double] };
+    const other: LibSeries = { id: 's8', key: 'lost', title: 'Lost', episodes: [video('Lost', { season: 1, episode: 4, episodeTitle: 'Walkabout secret' })] };
+    const all = { films: [heat], clips: [], series: [show, other] };
+
+    // In the order they are watched (a special after the seasons), those that start with it first
+    expect(searchEpisodes(all, 'secret').map((f) => [f.series.title, f.episode.episodeTitle])).toEqual([
+      ['Dark', 'Secrets'],
+      ['Dark', 'Secret origins'],
+      ['Dark', 'Lies and Secrets'],
+      ['Lost', 'Walkabout secret'],
+    ]);
+    expect(searchEpisodes(all, 'secret', 2)).toHaveLength(2);
+    expect(searchEpisodes(all, 'dark')).toEqual([]); // the series' name is not an episode's
+    expect(searchEpisodes(all, ' ')).toEqual([]);
+
+    // Among the suggestions: after the series, with its series and number, opened by its file
+    expect(suggestStreaming(all, 'double').map((s) => [s.kind, s.label, s.detail, s.series, s.id, s.picture])).toEqual([
+      ['series', 'Dark', '', undefined, 's7', 'dark-poster'],
+      ['episode', 'Double Lives', 'Dark · S2 E1', 'dark', double.path, 'still-2-1'],
+    ]);
+  });
 });
 
 describe('Home', () => {
@@ -191,8 +227,25 @@ describe('Home', () => {
     expect(home.unwatched.some((p) => p.id === heat.id || p.id === dark.id)).toBe(false);
   });
 
-  it('makes a row for a genre several films share', () => {
-    expect(buildHome(shelves, none).genres).toEqual([{ genre: 'Crime', films: [heat, ronin] }]);
+  it('makes a row for a category several films are of, and one for several series', () => {
+    expect(buildHome(shelves, none).genres).toEqual([{ category: 'crime', films: [heat, ronin] }]);
+    expect(buildHome(shelves, none).seriesGenres).toEqual([]);
+    const [a, b, c] = [{ ...dark, categories: ['drama', 'mystery'] }, { ...lost, categories: ['mystery', 'drama'] }, { ...lost, id: 's2', title: 'Alone', categories: ['western'] }];
+    // The larger first, then by name; one series alone makes no row
+    expect(buildHome({ ...shelves, series: [a, b, c] }, none).seriesGenres).toEqual([
+      { category: 'drama', series: [a, b] },
+      { category: 'mystery', series: [a, b] },
+    ]);
+  });
+
+  it('lists the best by score, the best first, where there are two or more', () => {
+    expect(buildHome(shelves, none).topFilms).toEqual([heat, ronin]);
+    // A film under the mark is not among them, and one film alone makes no row
+    const low = { ...quiet, rating: 6.9 };
+    expect(buildHome({ ...shelves, films: [low, ronin] }, none).topFilms).toEqual([]);
+    expect(buildHome(shelves, none).topSeries).toEqual([]);
+    const [a, b] = [{ ...dark, rating: 8.7 }, { ...lost, rating: 9.1 }];
+    expect(buildHome({ ...shelves, series: [a, b] }, none).topSeries).toEqual([b, a]);
   });
 });
 
@@ -204,23 +257,23 @@ it('shows a title’s genres as they were found, or the categories the person ch
   expect(genresOf({})).toEqual([]);
 });
 
-it('gathers the films of a collection in the order they came out, where two or more are here', () => {
+it('gathers the films of a saga in the order they came out, where two or more are here', () => {
   const saga = { id: 7, name: 'The saga' };
   const films = [
-    video('The return', { year: 1983, collection: saga }),
-    video('A new start', { year: 1977, collection: saga }),
-    video('Undated', { collection: saga }),
-    video('Alone', { year: 2001, collection: { id: 9, name: 'A lonely collection' } }),
-    video('Alien', { year: 1979, collection: { id: 3, name: 'Alien' } }),
-    video('Aliens', { year: 1986, collection: { id: 3, name: 'Alien' } }),
+    video('The return', { year: 1983, saga: saga }),
+    video('A new start', { year: 1977, saga: saga }),
+    video('Undated', { saga: saga }),
+    video('Alone', { year: 2001, saga: { id: 9, name: 'A lonely saga' } }),
+    video('Alien', { year: 1979, saga: { id: 3, name: 'Alien' } }),
+    video('Aliens', { year: 1986, saga: { id: 3, name: 'Alien' } }),
     video('Heat', { year: 1995 }),
   ];
-  const found = collectionsOf(films);
+  const found = sagasOf(films);
   expect(found.map((c) => [c.name, c.films.map((f) => f.title)])).toEqual([
     ['Alien', ['Alien', 'Aliens']],
     ['The saga', ['A new start', 'The return', 'Undated']],
   ]);
   // Home has a row of them
-  expect(buildHome({ films, clips: [], series: [] }, new Map()).collections.map((c) => c.id)).toEqual([3, 7]);
-  expect(collectionsOf([])).toEqual([]);
+  expect(buildHome({ films, clips: [], series: [] }, new Map()).sagas.map((c) => c.id)).toEqual([3, 7]);
+  expect(sagasOf([])).toEqual([]);
 });

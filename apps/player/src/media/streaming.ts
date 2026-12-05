@@ -6,7 +6,7 @@
 import { progressOf, resumePoint, type Play } from './history';
 import type { LibSeries, LibVersion, LibVideo, Library } from './library';
 import { strings } from '../strings';
-import { byName, firstFew, latestFirst, matcher } from './listing';
+import { byName, firstFew, fold, latestFirst, matcher } from './listing';
 import { filesOf, partsOf, playFor } from './parts';
 
 export type StreamingSection = 'home' | 'movies' | 'series' | 'clips';
@@ -28,6 +28,10 @@ export const CLIP_MAX = 20 * 60;
 export const ROW_MAX = 20;
 /** How many titles Home's banner suggests (the design system's HeroBanner shows no more). */
 export const HERO_MAX = 6;
+/** A title is among the best of the library from this score (of 10) on. */
+export const TOP_SCORE = 7;
+/** How many rows of categories Home has for films, and for series. */
+const CATEGORY_ROWS = 4;
 
 type History = ReadonlyMap<string, Play>;
 
@@ -177,12 +181,47 @@ export function sortSeries(series: LibSeries[], sort: VideoSort, history: Histor
   return out;
 }
 
-/** What a search finds: films, clips and series by title, year or genre, and series by an episode's name. An empty search finds everything. */
+/**
+ * What a title is found by beside its name: its name where it was made ("Sen to Chihiro no Kamikakushi"), and what
+ * it was called before the person gave it a name of their own.
+ */
+const otherNames = (t: { originalTitle?: string | null; said?: { title: string } | null }) => `${t.originalTitle ?? ''} ${t.said?.title ?? ''}`;
+
+/**
+ * What a search finds: films, clips and series by title, original title, year or genre, and series by an episode's
+ * name. An empty search finds everything.
+ */
 export function searchStreaming(shelves: Shelves, query: string): Shelves {
   const match = matcher(query);
   if (!match) return shelves;
-  const video = (v: LibVideo) => match(`${videoName(v)} ${v.year ?? ''} ${genresOf(v).join(' ')}`);
-  return { films: shelves.films.filter(video), clips: shelves.clips.filter(video), series: shelves.series.filter((s) => match(`${s.title} ${s.year ?? ''} ${genresOf(s).join(' ')}`) || s.episodes.some((e) => !!e.episodeTitle && match(e.episodeTitle))) };
+  const video = (v: LibVideo) => match(`${videoName(v)} ${otherNames(v)} ${v.year ?? ''} ${genresOf(v).join(' ')}`);
+  return {
+    films: shelves.films.filter(video),
+    clips: shelves.clips.filter(video),
+    series: shelves.series.filter((s) => match(`${s.title} ${otherNames(s)} ${s.year ?? ''} ${genresOf(s).join(' ')}`) || s.episodes.some((e) => !!e.episodeTitle && match(e.episodeTitle))),
+  };
+}
+
+/** An episode a search found by its name, with its series. */
+export interface FoundEpisode {
+  series: LibSeries;
+  episode: LibVideo;
+}
+
+/** How many episodes a search lists. */
+export const EPISODES_MAX = 24;
+
+/** The episodes whose own name has what was typed: names that start with it first, then by series, in the order they are watched. */
+export function searchEpisodes(shelves: Shelves, query: string, most = EPISODES_MAX): FoundEpisode[] {
+  const match = matcher(query);
+  if (!match) return [];
+  const typed = fold(query);
+  return shelves.series
+    .flatMap((series) => episodesOf(series).filter((e) => !!e.episodeTitle && match(e.episodeTitle)).map((episode) => ({ series, episode })))
+    .map((found, at) => ({ found, at, late: fold(found.episode.episodeTitle ?? '').startsWith(typed) ? 0 : 1 }))
+    .sort((a, b) => a.late - b.late || a.at - b.at)
+    .slice(0, most)
+    .map((x) => x.found);
 }
 
 /** What a search found, and the titles of the people it found, after them. */
@@ -200,11 +239,14 @@ export function withPeople(found: Shelves, all: Shelves, people: { films: string
 }
 
 export interface StreamingSuggestion {
-  kind: 'film' | 'series' | 'clip';
+  kind: 'film' | 'series' | 'episode' | 'clip';
+  /** The title's id; an episode's is its file's path. */
   id: string;
   label: string;
-  /** Its year. */
+  /** Its year; an episode's series and number. */
   detail: string;
+  /** An episode's series, by its key. */
+  series?: string;
   /** The hash of its poster, or of another picture of it. */
   picture: string | null;
 }
@@ -217,26 +259,34 @@ export function suggestStreaming(shelves: Shelves, query: string, each = 4): Str
   return [
     ...firstFew(found.films, query, videoName, each).map(video('film')),
     ...firstFew(found.series, query, seriesName, each).map((s): StreamingSuggestion => ({ kind: 'series', id: s.id, label: s.title, detail: s.year ? String(s.year) : '', picture: s.poster ?? s.backdrop ?? null })),
+    ...searchEpisodes(shelves, query, each).map(({ series, episode }): StreamingSuggestion => ({
+      kind: 'episode',
+      id: episode.path,
+      label: episode.episodeTitle ?? '',
+      detail: [series.title, strings.videos.episodeShort(episode.season, episode.episode)].filter(Boolean).join(' · '),
+      series: series.key ?? series.id,
+      picture: episode.still ?? series.poster ?? series.backdrop ?? null,
+    })),
     ...firstFew(found.clips, query, videoName, each).map(video('clip')),
   ];
 }
 
-/** A collection with the films of it that are in the library, in the order they came out. */
-export interface FilmCollection {
+/** A saga with the films of it that are in the library, in the order they came out. */
+export interface Saga {
   id: number;
   name: string;
   films: LibVideo[];
 }
 
 /**
- * The collections two or more films of the library are of, by name. One film alone is no collection here: its page
+ * The sagas two or more films of the library are of, by name. One film alone is no saga here: its page
  * says what it is of.
  */
-export function collectionsOf(films: LibVideo[]): FilmCollection[] {
-  const byId = new Map<number, FilmCollection>();
+export function sagasOf(films: LibVideo[]): Saga[] {
+  const byId = new Map<number, Saga>();
   for (const film of films) {
-    if (!film.collection) continue;
-    const { id, name } = film.collection;
+    if (!film.saga) continue;
+    const { id, name } = film.saga;
     const of = byId.get(id) ?? { id, name, films: [] };
     of.films.push(film);
     byId.set(id, of);
@@ -245,7 +295,7 @@ export function collectionsOf(films: LibVideo[]): FilmCollection[] {
   return [...byId.values()]
     .filter((c) => c.films.length > 1)
     .map((c) => ({ ...c, films: [...c.films].sort((a, b) => (a.year ?? 9999) - (b.year ?? 9999) || az(a, b)) }))
-    .sort(byName((c: FilmCollection) => c.name));
+    .sort(byName((c: Saga) => c.name));
 }
 
 /** One title Home suggests: a film or a clip, or a series with the episode it goes on with. */
@@ -268,10 +318,14 @@ export interface Home {
   newSeries: LibSeries[];
   /** Films and series never started: the ones that waited longest first. */
   unwatched: HomePick[];
-  /** A row per genre that several films share (genres come from a `.nfo` beside the file). */
-  genres: { genre: string; films: LibVideo[] }[];
-  /** The collections several films are of. */
-  collections: FilmCollection[];
+  /** The best of the library by score, the best first: none with fewer than two. */
+  topFilms: LibVideo[];
+  topSeries: LibSeries[];
+  /** A row per category that several films are of, and per category that several series are of: the largest of each. */
+  genres: { category: string; films: LibVideo[] }[];
+  seriesGenres: { category: string; series: LibSeries[] }[];
+  /** The sagas several films are of. */
+  sagas: Saga[];
 }
 
 /** How a title taken off Continue watching is remembered: by its series' key, or by the film's id. */
@@ -332,13 +386,23 @@ export function buildHome(all: Shelves, history: History, hidden: ReadonlyMap<st
     ...shelves.series.filter((s) => seriesState(s, history) === 'unwatched').map(show('unwatched')).filter(picked),
   ].sort((a, b) => added(a) - added(b) || byName(name)(a, b));
 
-  const byGenre = new Map<string, LibVideo[]>();
-  for (const v of shelves.films) for (const g of genresOf(v)) byGenre.set(g, [...(byGenre.get(g) ?? []), v]);
-  const genres = [...byGenre]
-    .filter(([, films]) => films.length >= 2)
-    .sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))
-    .slice(0, 4)
-    .map(([genre, films]) => ({ genre, films: [...films].sort(byName(videoName)).slice(0, ROW_MAX) }));
+  // The categories are the shelves' tabs, so a row's "See all" has somewhere to go.
+  const largest = <T extends { categories?: string[] }>(titles: T[], nameOf: (t: T) => string) => {
+    const by = new Map<string, T[]>();
+    for (const t of titles) for (const c of t.categories ?? []) by.set(c, [...(by.get(c) ?? []), t]);
+    return [...by]
+      .filter(([, of]) => of.length >= 2)
+      .sort((a, b) => b[1].length - a[1].length || categoryName(a[0]).localeCompare(categoryName(b[0])))
+      .slice(0, CATEGORY_ROWS)
+      .map(([category, of]) => ({ category, titles: [...of].sort(byName(nameOf)).slice(0, ROW_MAX) }));
+  };
+  const genres = largest(shelves.films, videoName).map(({ category, titles }) => ({ category, films: titles }));
+  const seriesGenres = largest(shelves.series, seriesName).map(({ category, titles }) => ({ category, series: titles }));
+
+  const best = <T extends { rating?: number | null }>(titles: T[]) => titles.filter((t) => (t.rating ?? 0) >= TOP_SCORE);
+  const several = <T>(titles: T[]) => (titles.length >= 2 ? titles.slice(0, ROW_MAX) : []);
+  const topFilms = several(sortVideos(best(shelves.films), 'rating', history));
+  const topSeries = several(sortSeries(best(shelves.series), 'rating', history));
 
   // The banner: three in progress at most, two of the newest, then ones that wait; whatever is left fills it.
   const fresh = [...newFilms.map(film('new')), ...newSeries.map(show('new')).filter(picked)].sort(latestFirst(added, name));
@@ -358,5 +422,5 @@ export function buildHome(all: Shelves, history: History, hidden: ReadonlyMap<st
   take(continuing, HERO_MAX);
   take(fresh, HERO_MAX);
 
-  return { hero, continuing: continuing.slice(0, ROW_MAX), newFilms, newSeries, unwatched: waiting.slice(0, ROW_MAX), genres, collections: collectionsOf(shelves.films).slice(0, ROW_MAX) };
+  return { hero, continuing: continuing.slice(0, ROW_MAX), newFilms, newSeries, unwatched: waiting.slice(0, ROW_MAX), topFilms, topSeries, genres, seriesGenres, sagas: sagasOf(shelves.films).slice(0, ROW_MAX) };
 }
