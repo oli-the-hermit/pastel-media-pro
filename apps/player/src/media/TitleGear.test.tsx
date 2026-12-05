@@ -66,7 +66,7 @@ describe('The gear on a title page', () => {
   it('is a menu on a film: Edit details, What is this?, and Refresh for one TMDB knows', async () => {
     const user = await open('movies', /Heat/);
     await user.click(await screen.findByRole('button', { name: strings.edit.menu }));
-    expect(items()).toEqual([strings.edit.details, strings.pictures.menu, strings.organise.labelsMenu, strings.organise.collectionsMenu, strings.edit.what, strings.edit.refresh]);
+    expect(items()).toEqual([strings.versions.menu, strings.edit.details, strings.pictures.menu, strings.organise.labelsMenu, strings.organise.collectionsMenu, strings.edit.what, strings.edit.refresh, strings.removed.menu]);
     await user.click(screen.getByRole('menuitem', { name: strings.edit.refresh }));
     expect(asked('title_refresh')).toEqual({ kind: 'movie', key: 'D:\\Videos\\v1.mkv' });
   });
@@ -74,16 +74,41 @@ describe('The gear on a title page', () => {
   it('opens Edit details for the film, and has no Refresh for a title TMDB doesn’t know', async () => {
     const user = await open('movies', /Home video/);
     await user.click(await screen.findByRole('button', { name: strings.edit.menu }));
-    expect(items()).toEqual([strings.edit.details, strings.pictures.menu, strings.organise.labelsMenu, strings.organise.collectionsMenu, strings.edit.what]);
+    expect(items()).toEqual([strings.versions.menu, strings.edit.details, strings.pictures.menu, strings.organise.labelsMenu, strings.organise.collectionsMenu, strings.edit.what, strings.removed.menu]);
     await user.click(screen.getByRole('menuitem', { name: strings.edit.details }));
     expect(await screen.findByRole('dialog', { name: strings.edit.title })).toBeTruthy();
     expect(asked('edit_get')).toEqual({ what: { kind: 'movie', key: 'D:\\Videos\\v2.mkv' } });
   });
 
+  it('opens a film’s files from the menu, and removes the film from the library once the person says so', async () => {
+    const user = await open('movies', /Home video/);
+    await user.click(await screen.findByRole('button', { name: strings.edit.menu }));
+    await user.click(screen.getByRole('menuitem', { name: strings.versions.menu }));
+    const files = await screen.findByRole('dialog', { name: strings.versions.title });
+    // The dialog's own close button, and the one under its files
+    await user.click(within(files).getAllByRole('button', { name: strings.details.close }).at(-1) as HTMLElement);
+    await user.click(screen.getByRole('button', { name: strings.edit.menu }));
+    await user.click(screen.getByRole('menuitem', { name: strings.removed.menu }));
+    const ask = await screen.findByRole('dialog', { name: strings.removed.menu });
+    // Asked first, and told that nothing is deleted
+    expect(within(ask).getByText(/nothing is deleted from your disk/)).toBeTruthy();
+    expect(asked('file_remove')).toBeUndefined();
+    await user.click(within(ask).getByRole('button', { name: strings.removed.confirm }));
+    expect(asked('file_remove')).toEqual({ paths: ['D:\\Videos\\v2.mkv'] });
+  });
+
+  it('removes a series with every episode of it', async () => {
+    const user = await open('series', /Dark/);
+    await user.click(await screen.findByRole('button', { name: strings.edit.menu }));
+    await user.click(screen.getByRole('menuitem', { name: strings.removed.menu }));
+    await user.click(within(await screen.findByRole('dialog', { name: strings.removed.menu })).getByRole('button', { name: strings.removed.confirm }));
+    expect(asked('file_remove')).toEqual({ paths: ['D:\\Videos\\v3.mkv'] });
+  });
+
   it('edits a series, and an episode from its row', async () => {
     const user = await open('series', /Dark/);
     await user.click(await screen.findByRole('button', { name: strings.edit.menu }));
-    expect(items()).toEqual([strings.edit.details, strings.pictures.menu, strings.organise.labelsMenu, strings.organise.collectionsMenu]);
+    expect(items()).toEqual([strings.edit.details, strings.pictures.menu, strings.organise.labelsMenu, strings.organise.collectionsMenu, strings.removed.menu]);
     await user.keyboard('{Escape}');
     await user.click(screen.getByRole('button', { name: strings.videos.episodeMenu(strings.videos.episodeRow(1, 'Secrets')) }));
     await user.click(screen.getByRole('menuitem', { name: strings.edit.details }));

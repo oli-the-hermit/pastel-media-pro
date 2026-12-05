@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, type ButtonHTMLAttributes } from 'react';
 import { EmptyState, IconEdit, IconLayers, IconPin, IconTag, IconTrash, Menu, TextButton, TitleTile, tidyMenuItems, type MenuItem } from '@pastel-studio/react';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
@@ -16,7 +16,7 @@ type History = ReadonlyMap<string, Play>;
 export type OrganisedBy = { label: string } | { collection: number };
 
 /** A label or a collection as a tile: its name, how many titles, and the posters of its first four. */
-export function OrganisedTile({ name, titles, pinned = false, id, icon, onOpen }: { name: string; titles: Shelves; pinned?: boolean; id: string; icon: 'label' | 'collection'; onOpen: () => void }) {
+export function OrganisedTile({ name, titles, pinned = false, id, icon, onOpen, ...rest }: { name: string; titles: Shelves; pinned?: boolean; id: string; icon: 'label' | 'collection'; onOpen: () => void } & Pick<ButtonHTMLAttributes<HTMLButtonElement>, 'tabIndex'>) {
   const all = useMemo(() => [...titles.films, ...titles.series, ...titles.clips], [titles]);
   const posters = usePosters(useMemo(() => all.slice(0, 4).map((t) => t.poster ?? t.backdrop ?? null), [all]), 'tile');
   return (
@@ -28,6 +28,7 @@ export function OrganisedTile({ name, titles, pinned = false, id, icon, onOpen }
       icon={icon === 'label' ? <IconTag size={32} /> : <IconLayers size={32} />}
       data-tile-id={id}
       onClick={onOpen}
+      {...rest}
     />
   );
 }
@@ -85,7 +86,7 @@ export function OrganisedPage({ by, shelves, history, onOpenFilm, onOpenSeries, 
   return (
     <div className="mp-page">
       <div>
-        <TextButton onClick={onBack} autoFocus>
+        <TextButton onClick={onBack} autoFocus data-back>
           {backLabel}
         </TextButton>
       </div>

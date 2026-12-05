@@ -6,6 +6,7 @@ import { strings } from '../strings';
 import { isOver, pickFolderFor, places, relinkPlace, removePlace, rescan, useJobs, type Place } from './import/api';
 import { useImportFlow, type AddPreset } from './import/ImportFlow';
 import { canAddFolders } from './library';
+import { RemovedFiles } from './removing';
 
 /**
  * Add a folder and Add files, for a page's own kind of media. Beside a page's search they are two bare icon
@@ -131,6 +132,7 @@ export function LibraryFoldersSettings() {
         ) : undefined}
       </div>
       <Switch label={strings.library.showReview} hint={strings.library.showReviewHint} checked={settings.showReview} onChange={(showReview) => updateSettings({ showReview })} />
+      <RemovedFiles />
     </div>
   );
 }

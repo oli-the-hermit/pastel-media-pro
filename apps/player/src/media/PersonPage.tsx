@@ -115,7 +115,7 @@ export function PersonPage({ person, films, series, history, onOpenFilm, onOpenS
   return (
     <div className="mp-page">
       <div>
-        <TextButton onClick={onBack} autoFocus>
+        <TextButton onClick={onBack} autoFocus data-back>
           {backLabel}
         </TextButton>
       </div>

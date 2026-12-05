@@ -61,7 +61,7 @@ fn play_of(r: &rusqlite::Row) -> rusqlite::Result<Play> {
     })
 }
 
-const COLUMNS: &str = "f.path, p.position_ms, p.duration_ms, p.finished, p.play_count, p.last_played_at FROM plays p JOIN files f ON f.id = p.file_id";
+const COLUMNS: &str = "f.path, p.position_ms, p.duration_ms, p.finished, p.play_count, p.last_played_at FROM plays p JOIN files f ON f.id = p.file_id AND f.removed_at IS NULL";
 
 /// Everything that was played and is still in the library, the latest first.
 pub fn list(conn: &Connection) -> rusqlite::Result<Vec<Play>> {

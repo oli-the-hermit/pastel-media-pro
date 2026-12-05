@@ -6,16 +6,23 @@ import { strings } from '../strings';
 import type { LibPart, LibVersion, LibVideo, Library } from './library';
 import { VersionsDialog } from './VersionsDialog';
 
-const calls = vi.hoisted(() => ({ parts: vi.fn(), split: vi.fn(), label: vi.fn(), library: { movies: [] as LibVideo[] } }));
+const calls = vi.hoisted(() => ({ parts: vi.fn(), split: vi.fn(), label: vi.fn(), join: vi.fn(), move: vi.fn(), remove: vi.fn(), restore: vi.fn(), library: { movies: [] as LibVideo[] } }));
 vi.mock('./corrections', async (original) => ({
   ...(await original<typeof import('./corrections')>()),
   partFiles: (paths: string[], parts: boolean) => calls.parts(paths, parts) as Promise<void>,
   splitFiles: (paths: string[], together: boolean, name: string) => calls.split(paths, together, name) as Promise<void>,
   labelVersion: (path: string, text: string) => calls.label(path, text) as Promise<void>,
+  joinFiles: (host: string[], paths: string[]) => calls.join(host, paths) as Promise<void>,
+  moveFiles: (paths: string[], host: string[]) => calls.move(paths, host) as Promise<void>,
+  removeFiles: (paths: string[]) => calls.remove(paths) as Promise<number>,
+  restoreFiles: (paths: string[]) => calls.restore(paths) as Promise<number>,
 }));
 vi.mock('./library', async (original) => {
   const real = await original<typeof import('./library')>();
-  return { ...real, useLibrary: () => ({ ...real.EMPTY_LIBRARY, movies: calls.library.movies }) as Library, usePosters: (hashes: unknown[]) => hashes.map(() => null) };
+  // One object for one list of films, as the real library is: a new one at every render would be a change at every render.
+  let read: Library | undefined;
+  const library = () => (read?.movies === calls.library.movies ? read : (read = { ...real.EMPTY_LIBRARY, movies: calls.library.movies }));
+  return { ...real, useLibrary: library, usePosters: (hashes: unknown[]) => hashes.map(() => null) };
 });
 
 const part = (n: number): LibPart => ({ id: `v${n}`, path: `D:/Films/Stalker CD${n}.avi`, fileName: `Stalker CD${n}.avi`, duration: 4000, size: 700_000_000, missing: false });
@@ -27,26 +34,43 @@ const inParts = film({ parts: [part(1), part(2)], duration: 8000 });
 /** Two copies in one file each, whose names say nothing. */
 const twoFiles = film({ id: 'v5', fileName: 'stalker a.mkv', path: 'D:/Films/stalker a.mkv', versions: [copy('v5', 'stalker a.mkv'), copy('v6', 'stalker b.mkv', { height: 480, width: 640 })] });
 
-function open(video: LibVideo) {
-  calls.library.movies = [video];
+/** Another film of the library, and one whose two other files are much shorter than it. */
+const solaris = film({ id: 'v9', title: 'Solaris', year: 1972, fileName: 'Solaris.mkv', path: 'D:/Films/Solaris.mkv' });
+const doubted = film({
+  id: 'v5',
+  fileName: 'stalker a.mkv',
+  path: 'D:/Films/stalker a.mkv',
+  versions: [copy('v5', 'stalker a.mkv'), copy('v7', 'Stalker 01.mkv', { duration: 1200, doubt: true }), copy('v8', 'Stalker 02.mkv', { duration: 1200, doubt: true })],
+});
+
+function open(video: LibVideo, others: LibVideo[] = []) {
+  calls.library.movies = [video, ...others];
   const notify = vi.fn();
+  const close = vi.fn();
   render(
     <NotifyContext.Provider value={notify}>
-      <VersionsDialog film={video} onClose={vi.fn()} />
+      <VersionsDialog film={video} onClose={close} />
     </NotifyContext.Provider>,
   );
-  return { user: userEvent.setup(), notify };
+  return { user: userEvent.setup(), notify, close };
 }
 
 const rows = () => screen.getAllByRole('listitem');
 const tick = (file: string) => screen.getByRole('checkbox', { name: strings.versions.pick(file) });
+/** Opens a copy's own menu and picks one thing in it. */
+async function choose(user: ReturnType<typeof userEvent.setup>, file: string, item: string) {
+  await user.click(screen.getByRole('button', { name: strings.versions.menuOf(file) }));
+  await user.click(screen.getByRole('menuitem', { name: item }));
+}
 
 describe('A film’s files', () => {
   beforeEach(() => {
-    for (const call of [calls.parts, calls.split, calls.label]) {
+    for (const call of [calls.parts, calls.split, calls.label, calls.join, calls.move, calls.remove, calls.restore]) {
       call.mockReset();
       call.mockResolvedValue(undefined);
     }
+    calls.remove.mockResolvedValue(1);
+    calls.restore.mockResolvedValue(1);
   });
 
   it('lists the parts of a copy together, each with its number', () => {
@@ -82,5 +106,74 @@ describe('A film’s files', () => {
     await user.click(screen.getByRole('button', { name: strings.versions.makeParts }));
     expect(calls.parts).toHaveBeenCalledWith(['D:/Films/stalker b.mkv', 'D:/Films/stalker a.mkv'], true);
     expect(notify).toHaveBeenCalledWith(strings.versions.madeParts(2), 'success');
+  });
+
+  it('names each version in a field that says what it is', async () => {
+    const { user } = open(twoFiles);
+    expect(screen.getAllByText(strings.versions.nameLabel)).toHaveLength(2);
+    await user.type(screen.getByRole('textbox', { name: strings.versions.nameOf('stalker b.mkv') }), 'The small one{Enter}');
+    expect(calls.label).toHaveBeenCalledWith('D:/Films/stalker b.mkv', 'The small one');
+  });
+
+  it('moves a copy to another film in one step, from the copy’s own menu', async () => {
+    const { user, notify, close } = open(twoFiles, [solaris]);
+    await choose(user, 'stalker b.mkv', strings.versions.moveTo);
+    const dialog = screen.getByRole('dialog', { name: strings.versions.moveTitle });
+    // Its own film is not offered
+    expect(within(dialog).getAllByRole('checkbox')).toHaveLength(1);
+    expect(within(dialog).getByRole<HTMLButtonElement>('button', { name: strings.versions.moveGo }).disabled).toBe(true);
+    await user.click(within(dialog).getByRole('checkbox', { name: /Solaris/ }));
+    await user.click(within(dialog).getByRole('button', { name: strings.versions.moveGo }));
+    expect(calls.move).toHaveBeenCalledWith(['D:/Films/stalker b.mkv'], ['D:/Films/Solaris.mkv']);
+    expect(notify).toHaveBeenCalledWith(strings.versions.movedTo('Solaris'), 'success');
+    // The film still has a file: its files stay open
+    expect(close).not.toHaveBeenCalled();
+  });
+
+  it('makes a copy a title of its own, which the only copy already is', async () => {
+    const { user } = open(twoFiles);
+    await choose(user, 'stalker b.mkv', strings.versions.own);
+    expect(calls.split).toHaveBeenCalledWith(['D:/Films/stalker b.mkv'], true, '');
+  });
+
+  it('offers the same for a film with one file, but not a title of its own', async () => {
+    const { user } = open(inParts);
+    await user.click(screen.getByRole('button', { name: strings.versions.menuOf('Stalker CD1.avi') }));
+    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual([strings.versions.moveTo, strings.versions.episode, strings.versions.remove]);
+    // One menu for the copy, not one for each of its parts
+    expect(screen.queryByRole('button', { name: strings.versions.menuOf('Stalker CD2.avi') })).toBeNull();
+  });
+
+  it('removes a copy from the library, with every part of it, and the toast undoes it', async () => {
+    const { user, notify, close } = open(inParts);
+    await choose(user, 'Stalker CD1.avi', strings.versions.remove);
+    const both = ['D:/Films/Stalker CD1.avi', 'D:/Films/Stalker CD2.avi'];
+    expect(calls.remove).toHaveBeenCalledWith(both);
+    const [said, tone, options] = notify.mock.calls.at(-1) as [string, string, { action: { label: string; onClick: () => void } }];
+    expect([said, tone, options.action.label]).toEqual([strings.removed.done('Stalker CD1.avi'), 'success', strings.removed.undo]);
+    // Nothing of the film is left: its files close
+    expect(close).toHaveBeenCalled();
+    options.action.onClick();
+    expect(calls.restore).toHaveBeenCalledWith(both);
+  });
+
+  it('says which files are much shorter than the film, and what can be done about them', async () => {
+    const { user, notify } = open(doubted);
+    const note = screen.getByRole('note');
+    expect(within(note).getByText(strings.doubt.note(2))).toBeTruthy();
+    expect(rows().map((r) => within(r).queryByText(new RegExp(strings.doubt.short)) !== null)).toEqual([false, true, true]);
+    const short = ['D:/Films/Stalker 01.mkv', 'D:/Films/Stalker 02.mkv'];
+    await user.click(within(note).getByRole('button', { name: strings.doubt.apart }));
+    expect(calls.split).toHaveBeenCalledWith(short, false, '');
+    expect(notify).toHaveBeenCalledWith(strings.doubt.apartDone(2), 'success');
+    // The person's word: they are put with the film's file that is in no doubt
+    await user.click(within(note).getByRole('button', { name: strings.doubt.keep(2) }));
+    expect(calls.join).toHaveBeenCalledWith(['D:/Films/stalker a.mkv'], short);
+    // As episodes: What is this? opens on the first of them, on Episode, with the other ticked
+    await user.click(within(note).getByRole('button', { name: strings.doubt.episodes(2) }));
+    const mark = screen.getByRole('dialog', { name: strings.mark.title });
+    expect(within(mark).getByRole('radio', { name: strings.mark.kinds.episode }).getAttribute('aria-checked')).toBe('true');
+    expect(within(mark).getByText('Stalker 01.mkv')).toBeTruthy();
+    expect(within(mark).getByText('Stalker 02.mkv')).toBeTruthy();
   });
 });

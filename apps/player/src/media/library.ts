@@ -155,6 +155,8 @@ export interface LibVersion {
   edition: string | null;
   /** Its files, when this copy is in several: as `LibVideo.parts`. */
   parts?: LibPart[];
+  /** It is with the film by its name alone and much shorter than it: it may be something else (an episode). */
+  doubt?: boolean;
 }
 
 /** What a title was called before the person gave it a name or a year of their own (Edit details). */
@@ -266,6 +268,19 @@ export function useLibrary(needed: boolean): Library | null {
   return library;
 }
 
+/** How often the library changed: for what is read beside it (the removed files) and must be read again then. */
+export function useLibraryChanges(): number {
+  const [seen, setSeen] = useState(version);
+  useEffect(() => {
+    const follow = () => setSeen(version);
+    changed.add(follow);
+    return () => {
+      changed.delete(follow);
+    };
+  }, []);
+  return seen;
+}
+
 /** Whether this build can add folders: the desktop app. */
 export const canAddFolders = () => isDesktop();
 
@@ -346,6 +361,17 @@ function askAddress(): Promise<boolean> {
     probe.src = src;
   }).then((yes) => (addressed = yes));
   return asking;
+}
+
+/**
+ * Something else the app answers at its pictures' address (a sheet of a video's small frames: `scrub/<key>/<n>`),
+ * where that address reaches the window; nothing where it does not.
+ */
+export function ownAddress(name: string): Promise<string | undefined> {
+  return askAddress().then(
+    (yes) => (yes ? address(name) : undefined),
+    () => undefined,
+  );
 }
 
 const nameOf = (hash: string, size: PictureSize) => (size === 'tile' ? `${hash}-s` : hash);

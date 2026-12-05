@@ -31,9 +31,10 @@ interface Other {
 
 const sameName = (a: string, b: string) => a.trim().toLocaleLowerCase() === b.trim().toLocaleLowerCase();
 
-function MarkForm({ video, series, chosen: picked, onClose, onDone }: {
+function MarkForm({ video, series, chosen: picked, episode: asEpisode, onClose, onDone }: {
   video: LibVideo;
   series?: LibSeries;
+  episode?: boolean;
   /** Other files the same is said of: they are ticked, in place of those of the folder. */
   chosen?: { path: string; fileName: string }[];
   onClose: () => void;
@@ -41,7 +42,7 @@ function MarkForm({ video, series, chosen: picked, onClose, onDone }: {
 }) {
   const notify = useNotify();
   const library = useLibrary(true);
-  const [kind, setKind] = useState<Said>(series || picked ? 'episode' : video.extraKind ? 'extra' : isClip(video) ? 'clip' : 'movie');
+  const [kind, setKind] = useState<Said>(series || picked || asEpisode ? 'episode' : video.extraKind ? 'extra' : isClip(video) ? 'clip' : 'movie');
   // A clip's kind, and the film an extra belongs to (by one of its files).
   const [clipKind, setKindOfClip] = useState<string>(video.clipKind ?? 'none');
   const [host, setHost] = useState<string | null>(null);
@@ -251,9 +252,11 @@ function MarkForm({ video, series, chosen: picked, onClose, onDone }: {
  * library's series or a new one, made here with its name (and a year and a few words, if the person likes); the
  * other files of its folder can join with it. A clip can be given its kind; an extra is given its film.
  */
-export function MarkDialog({ video, series, others, onClose, onDone }: {
+export function MarkDialog({ video, series, others, episode, onClose, onDone }: {
   video: LibVideo | null;
   series?: LibSeries;
+  /** It opens on Episode: that is what the person said it is. */
+  episode?: boolean;
   /** Other files that were picked with it. */
   others?: { path: string; fileName: string }[];
   onClose: () => void;
@@ -261,7 +264,7 @@ export function MarkDialog({ video, series, others, onClose, onDone }: {
 }) {
   return (
     <Modal isOpen={video !== null} title={strings.mark.title} onClose={onClose} wide>
-      {video ? <MarkForm key={video.path} video={video} series={series} chosen={others} onClose={onClose} onDone={onDone} /> : undefined}
+      {video ? <MarkForm key={video.path} video={video} series={series} chosen={others} episode={episode} onClose={onClose} onDone={onDone} /> : undefined}
     </Modal>
   );
 }

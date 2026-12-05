@@ -21,7 +21,7 @@ pub struct Playlist {
 }
 
 fn paths_of(conn: &Connection, id: i64) -> rusqlite::Result<Vec<String>> {
-    conn.prepare("SELECT f.path FROM playlist_items i JOIN files f ON f.id = i.file_id WHERE i.playlist_id = ?1 ORDER BY i.position")?
+    conn.prepare("SELECT f.path FROM playlist_items i JOIN files f ON f.id = i.file_id AND f.removed_at IS NULL WHERE i.playlist_id = ?1 ORDER BY i.position")?
         .query_map([id], |r| r.get(0))?
         .collect()
 }

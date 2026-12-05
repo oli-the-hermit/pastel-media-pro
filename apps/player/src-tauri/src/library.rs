@@ -19,7 +19,7 @@ use lofty::probe::Probe;
 use lofty::tag::{ItemKey, Tag};
 use rusqlite::Connection;
 use serde::Serialize;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -184,6 +184,9 @@ pub struct LibVersion {
     pub label: Option<String>,
     /// What its name says it is ("Director's cut", "Extended"), when it does.
     pub edition: Option<String>,
+    /// With the film by its name alone, and much shorter than it (`same_film`): likely something else.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub doubt: bool,
     /// Its files, when this copy is in several: as `LibVideo::parts`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub parts: Vec<LibPart>,
@@ -885,7 +888,7 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
         .prepare(
             "SELECT f.id, f.path, t.title, t.artist, t.album_artist, t.album, t.track_no, t.disc_no, t.year, t.duration_ms, t.problem, f.added_at,
                     f.missing, f.place_id
-             FROM tracks t JOIN files f ON f.id = t.file_id",
+             FROM tracks t JOIN files f ON f.id = t.file_id WHERE f.removed_at IS NULL",
         )?
         .query_map([], |r| {
             let path: String = r.get(1)?;
@@ -926,7 +929,8 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
              LEFT JOIN metadata m ON m.id = (SELECT id FROM metadata WHERE file_id = f.id AND source IN ('nfo', 'sidecar', 'ytdlp')
                                              ORDER BY CASE source WHEN 'nfo' THEN 0 WHEN 'sidecar' THEN 1 ELSE 2 END LIMIT 1)
              LEFT JOIN metadata t ON t.file_id = f.id AND t.source = 'tmdb'
-             LEFT JOIN file_tech k ON k.file_id = f.id",
+             LEFT JOIN file_tech k ON k.file_id = f.id
+             WHERE f.removed_at IS NULL",
         )?
         .query_map([], |r| {
             let path: String = r.get(1)?;
@@ -1054,29 +1058,41 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
 
 /// The film each file is a copy of, for the files that are sure to be: matched by the person, or by a file name that is
 /// the title's own. Not those the person said stand alone (`overrides.external_id` = "alone").
-fn same_film(conn: &Connection, parts: &Parts) -> rusqlite::Result<HashMap<String, String>> {
-    type Row = (i64, String, String, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>);
+fn same_film(conn: &Connection, parts: &Parts) -> rusqlite::Result<Same> {
+    type Row = (i64, String, String, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, Option<i64>, Option<i64>);
     let rows: Vec<Row> = conn
         .prepare(
-            "SELECT m.file_id, m.external_id, f.path, p.path, m.title, m.original_title, l.state, o.external_id
+            "SELECT m.file_id, m.external_id, f.path, p.path, m.title, m.original_title, l.state, o.external_id, m.runtime_min, v.duration_ms
              FROM metadata m JOIN files f ON f.id = m.file_id LEFT JOIN places p ON p.id = f.place_id
+             LEFT JOIN videos v ON v.file_id = m.file_id
              LEFT JOIN lookups l ON l.kind = 'movie' AND l.key = CAST(m.file_id AS TEXT) LEFT JOIN overrides o ON o.file_id = m.file_id
-             WHERE m.source = 'tmdb' AND m.external_id IS NOT NULL
+             WHERE m.source = 'tmdb' AND m.external_id IS NOT NULL AND f.removed_at IS NULL
                AND m.external_id IN (SELECT external_id FROM metadata WHERE source = 'tmdb' GROUP BY external_id HAVING count(*) > 1)",
         )?
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)))?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?, r.get(9)?)))?
         .collect::<rusqlite::Result<_>>()?;
-    let mut out = HashMap::new();
-    for (id, film, path, place, title, original, state, own) in rows {
+    let (mut out, mut doubt) = (HashMap::new(), HashSet::new());
+    for (id, film, path, place, title, original, state, own, runtime, length) in rows {
         let name = parse::name_key(&parse::parse(&crate::import::rel_of(place.as_deref().map(Path::new), Path::new(&path))).title);
         let named = !name.is_empty() && [title, original].into_iter().flatten().any(|t| parse::name_key(&t) == name);
-        if own.as_deref() != Some("alone") && (named || state.as_deref() == Some("chosen")) {
-            out.insert(format!("v{id}"), film);
+        let chosen = state.as_deref() == Some("chosen");
+        if own.as_deref() != Some("alone") && (named || chosen) {
+            let key = format!("v{id}");
+            // With the film by its name alone, and far too short to be it: an episode of a series of that name, most
+            // often. A part of a film in several files is short for another reason.
+            let short = matches!((runtime, length), (Some(min), Some(ms)) if min > 0 && (ms as f64) < min as f64 * 60_000.0 * SHORT);
+            if short && !chosen && !parts.contains_key(&key) {
+                doubt.insert(key.clone());
+            }
+            out.insert(key, film);
         }
     }
     // Where the person put a file is where it is.
     let put: Vec<(i64, String)> = conn.prepare("SELECT file_id, title FROM file_titles WHERE title IS NOT NULL")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
-    out.extend(put.into_iter().map(|(id, title)| (format!("v{id}"), title)));
+    for (id, title) in put {
+        doubt.remove(&format!("v{id}"));
+        out.insert(format!("v{id}"), title);
+    }
     // The parts of one copy are one film, also where nothing was found for them, or only for some of them. Parts that
     // are of different films already (the person moved one away) stay where they are.
     let mut sets: std::collections::BTreeMap<&str, Vec<&String>> = Default::default();
@@ -1097,8 +1113,21 @@ fn same_film(conn: &Connection, parts: &Parts) -> rusqlite::Result<HashMap<Strin
             out.entry(id.clone()).or_insert_with(|| film.clone());
         }
     }
-    Ok(out)
+    Ok(Same { film: out, doubt })
 }
+
+/// Which files are one film (`same_film`), and which of them are only taken for it.
+struct Same {
+    /// The film each file is a copy of, by the file's id ("v12").
+    film: HashMap<String, String>,
+    /// Files that are with a film by their name alone and are much shorter than it: they stay with it, marked, until
+    /// the person says what they are (episodes of a series of that name, most often).
+    doubt: HashSet<String>,
+}
+
+/// A copy of a film runs about as long as the film: under this share of the length TMDB gives, a file that is with
+/// it by its name alone is in doubt. Cuts differ by a quarter at most; an episode is rarely half a film.
+const SHORT: f64 = 0.7;
 
 /// The copy of a film each file is a part of, and its place in it, by the file's id ("v12").
 pub type Parts = HashMap<String, (String, u32)>;
@@ -1112,7 +1141,7 @@ pub fn part_sets(conn: &Connection) -> rusqlite::Result<Parts> {
         .query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?
         .collect::<rusqlite::Result<_>>()?;
     let files: Vec<(i64, String, Option<String>)> = conn
-        .prepare("SELECT f.id, f.path, p.path FROM files f LEFT JOIN places p ON p.id = f.place_id WHERE f.kind = 'video'")?
+        .prepare("SELECT f.id, f.path, p.path FROM files f LEFT JOIN places p ON p.id = f.place_id WHERE f.kind = 'video' AND f.removed_at IS NULL")?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
         .collect::<rusqlite::Result<_>>()?;
     let mut out = Parts::new();
@@ -1141,8 +1170,8 @@ pub fn part_sets(conn: &Connection) -> rusqlite::Result<Parts> {
 /// The files of the film a file is one of, itself among them: what the person wrote for it is on each (`edits.rs`).
 pub fn files_of_film(conn: &Connection, id: i64) -> rusqlite::Result<Vec<i64>> {
     let same = same_film(conn, &part_sets(conn)?)?;
-    let Some(film) = same.get(&format!("v{id}")) else { return Ok(vec![id]) };
-    let mut ids: Vec<i64> = same.iter().filter(|(_, f)| *f == film).filter_map(|(v, _)| v.strip_prefix('v')?.parse().ok()).collect();
+    let Some(film) = same.film.get(&format!("v{id}")) else { return Ok(vec![id]) };
+    let mut ids: Vec<i64> = same.film.iter().filter(|(_, f)| *f == film).filter_map(|(v, _)| v.strip_prefix('v')?.parse().ok()).collect();
     ids.sort_unstable();
     Ok(ids)
 }
@@ -1219,11 +1248,11 @@ fn copies(files: Vec<LibVideo>, parts: &Parts) -> Vec<LibVideo> {
 
 /// Several files of one film become one title: the parts of a copy together (`copies`), and several copies as its
 /// versions, the best picture first (one that can't be found last).
-fn group_versions(movies: Vec<LibVideo>, same: &HashMap<String, String>, labels: &HashMap<String, String>, parts: &Parts) -> Vec<LibVideo> {
+fn group_versions(movies: Vec<LibVideo>, same: &Same, labels: &HashMap<String, String>, parts: &Parts) -> Vec<LibVideo> {
     let mut groups: HashMap<String, Vec<LibVideo>> = HashMap::new();
     let mut order: Vec<(Option<String>, Option<LibVideo>)> = vec![];
     for m in movies {
-        match same.get(&m.id).filter(|_| m.shelf.as_deref() != Some("clip")) {
+        match same.film.get(&m.id).filter(|_| m.shelf.as_deref() != Some("clip")) {
             Some(film) => {
                 if !groups.contains_key(film) {
                     order.push((Some(film.clone()), None));
@@ -1235,7 +1264,9 @@ fn group_versions(movies: Vec<LibVideo>, same: &HashMap<String, String>, labels:
     }
     let one = |files: Vec<LibVideo>| {
         let mut files = copies(files, parts);
-        files.sort_by(|a, b| (a.missing, b.height.unwrap_or(0), b.width.unwrap_or(0), b.size, &a.path).cmp(&(b.missing, a.height.unwrap_or(0), a.width.unwrap_or(0), a.size, &b.path)));
+        // One that is only taken for the film is never the one it is shown by.
+        let unsure = |f: &LibVideo| same.doubt.contains(&f.id);
+        files.sort_by(|a, b| (unsure(a), a.missing, b.height.unwrap_or(0), b.width.unwrap_or(0), b.size, &a.path).cmp(&(unsure(b), b.missing, a.height.unwrap_or(0), a.width.unwrap_or(0), a.size, &b.path)));
         if files.len() < 2 {
             return files.into_iter().next();
         }
@@ -1256,6 +1287,7 @@ fn group_versions(movies: Vec<LibVideo>, same: &HashMap<String, String>, labels:
                 missing: v.missing,
                 label: labels.get(&v.id).cloned(),
                 edition: edition_of(&v.file_name),
+                doubt: same.doubt.contains(&v.id),
                 parts: v.parts.clone(),
             })
             .collect();
@@ -1720,6 +1752,47 @@ mod tests {
         conn.execute("UPDATE files SET missing = 1 WHERE id = 2", []).unwrap();
         let (lib, _) = from_db(&conn).unwrap();
         assert!(lib.movies.iter().any(|m| m.id == "v3" && m.versions.len() == 3 && m.versions[2].missing));
+    }
+
+    /// A series named like a film, its files with no season mark: each was matched as the film, by its name.
+    #[test]
+    fn files_much_shorter_than_the_film_they_are_named_like_are_in_doubt() {
+        let conn = crate::db::memory();
+        conn.execute_batch(
+            "INSERT INTO places(id, path, created_at) VALUES (1, 'D:\\F', 1);
+             INSERT INTO files(id, place_id, path, size, mtime, kind, added_at, scanned_at) VALUES
+               (1, 1, 'D:\\F\\Akira (1988).mkv', 40, 1, 'video', 1, 1),
+               (2, 1, 'D:\\F\\tv\\Akira (1988) 01.mkv', 90, 1, 'video', 1, 1),
+               (3, 1, 'D:\\F\\tv\\Akira (1988) 02.mkv', 90, 1, 'video', 1, 1),
+               (4, 1, 'D:\\F\\Akira.1988.TV.cut.mkv', 30, 1, 'video', 1, 1),
+               (5, 1, 'D:\\F\\picked\\Akira (1988).mkv', 10, 1, 'video', 1, 1),
+               (6, 1, 'D:\\F\\kept\\Akira (1988).mkv', 10, 1, 'video', 1, 1),
+               (7, 1, 'D:\\F\\Akira (1988) CD1.avi', 10, 1, 'video', 1, 1),
+               (8, 1, 'D:\\F\\Akira (1988) CD2.avi', 10, 1, 'video', 1, 1),
+               (9, 1, 'D:\\F\\unknown\\Akira (1988).mkv', 10, 1, 'video', 1, 1);
+             -- The film runs 124 minutes; the two episodes 24, in a larger picture than the film's own file
+             INSERT INTO videos(file_id, kind, title, width, height, duration_ms) VALUES (1, 'movie', 'Akira', 1920, 1080, 7440000),
+               (2, 'movie', 'Akira', 3840, 2160, 1440000), (3, 'movie', 'Akira', 3840, 2160, 1450000), (4, 'movie', 'Akira', 1280, 720, 6000000),
+               (5, 'movie', 'Akira', 640, 480, 1440000), (6, 'movie', 'Akira', 640, 480, 1440000),
+               (7, 'movie', 'Akira', 640, 480, 3700000), (8, 'movie', 'Akira', 640, 480, 3740000), (9, 'movie', 'Akira', 640, 480, NULL);
+             INSERT INTO metadata(file_id, source, external_id, title, runtime_min, fetched_at) SELECT id, 'tmdb', 'tmdb:149', 'Akira', 124, 1 FROM files;
+             -- One short file the person matched themselves, one they put with the film
+             INSERT INTO lookups(kind, key, state, external_id, tried_at) VALUES ('movie', '5', 'chosen', 'tmdb:149', 1);
+             INSERT INTO file_titles(file_id, title) VALUES (6, 'tmdb:149');",
+        )
+        .unwrap();
+        let (lib, _) = from_db(&conn).unwrap();
+        assert_eq!(lib.movies.len(), 1, "they stay with the film until the person says what they are");
+        let akira = &lib.movies[0];
+        let doubt: Vec<&str> = akira.versions.iter().filter(|v| v.doubt).map(|v| v.id.as_str()).collect();
+        // Not the shorter cut (four fifths of the film), not what the person chose or put there, not the parts of a
+        // copy on two discs, not a file whose length is not known
+        assert_eq!(doubt, ["v2", "v3"]);
+        assert_eq!(akira.id, "v1", "the film is shown by a file that is surely it, whatever the picture of the others");
+        assert_eq!(akira.versions.iter().rev().take(2).map(|v| v.id.as_str()).collect::<Vec<_>>(), ["v3", "v2"], "those in doubt last");
+        // With no length known for the film, nothing is in doubt
+        conn.execute("UPDATE metadata SET runtime_min = NULL", []).unwrap();
+        assert!(from_db(&conn).unwrap().0.movies[0].versions.iter().all(|v| !v.doubt));
     }
 
     /// A large library, read whole (run by hand: cargo test --release large -- --ignored --nocapture).

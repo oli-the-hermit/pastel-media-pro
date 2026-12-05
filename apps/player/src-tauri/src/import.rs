@@ -1237,8 +1237,8 @@ pub fn places_list(app: AppHandle) -> Result<Vec<PlaceView>, String> {
     let mut st = conn
         .prepare(
             "SELECT p.id, p.path, p.last_scan_at, COALESCE(f.preset, 'everything'),
-                    (SELECT count(*) FROM files WHERE place_id = p.id AND missing = 0),
-                    (SELECT count(*) FROM files WHERE place_id = p.id AND missing = 1)
+                    (SELECT count(*) FROM files WHERE place_id = p.id AND missing = 0 AND removed_at IS NULL),
+                    (SELECT count(*) FROM files WHERE place_id = p.id AND missing = 1 AND removed_at IS NULL)
              FROM places p LEFT JOIN place_filters f ON f.place_id = p.id ORDER BY p.id",
         )
         .map_err(|e| e.to_string())?;
@@ -1493,6 +1493,24 @@ mod tests {
         let place = Place { id, root: root.clone(), filters: Filters::everything() };
         let cache = std::env::temp_dir();
         assert_eq!(import_all(&mut conn, &place, &cache), (1, 0));
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn a_removed_file_stays_out_of_rescans_and_out_of_the_library() {
+        let root = tree("removed", &[("A.mkv", b"a"), ("B.mkv", b"b")]);
+        let mut conn = db::memory();
+        let id = adopt_folder(&conn, &root, &Filters::everything()).unwrap();
+        let place = Place { id, root: root.clone(), filters: Filters::everything() };
+        let cache = std::env::temp_dir();
+        assert_eq!(import_all(&mut conn, &place, &cache), (2, 0));
+        assert_eq!(crate::removed::remove(&conn, &[path_string(&root.join("B.mkv"))]).unwrap(), 1);
+        // The file is still there, and still a file the library knows: nothing is added, nothing is found missing
+        assert_eq!(import_all(&mut conn, &place, &cache), (0, 0));
+        let films: Vec<String> = crate::library::from_db(&conn).unwrap().0.movies.into_iter().map(|m| m.file_name).collect();
+        assert_eq!(films, ["A.mkv"]);
+        let (rows, missing): (i64, i64) = conn.query_row("SELECT count(*), sum(missing) FROM files", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!((rows, missing), (2, 0));
         std::fs::remove_dir_all(&root).ok();
     }
 

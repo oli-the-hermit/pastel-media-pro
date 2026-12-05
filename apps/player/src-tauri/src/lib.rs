@@ -34,8 +34,10 @@ mod people;
 pub mod picks;
 pub mod probe;
 pub mod relink;
+mod removed;
 mod saved;
 mod score;
+mod scrub;
 pub mod search;
 mod tech;
 pub mod tmdb;
@@ -71,6 +73,7 @@ pub fn run() {
         .manage(import::ImportState::default())
         .manage(open::OpenState::default())
         .manage(frames::Frames::default())
+        .manage(scrub::Scrub::default())
         .manage(art::Arts::default())
         .manage(tech::Tech::default())
         .manage(online_work::Lookups::default())
@@ -129,6 +132,7 @@ pub fn run() {
             organise::collection_set,
             versions::files_split,
             versions::files_join,
+            versions::files_move,
             versions::version_label,
             versions::files_parts,
             focus::image_focus,
@@ -152,8 +156,12 @@ pub fn run() {
             import::places_remove,
             relink::file_relink,
             relink::file_forget,
+            removed::file_remove,
+            removed::file_restore,
+            removed::removed_list,
             relink::place_relink,
             frames::frames_want,
+            scrub::scrub_want,
             cache::cache_info,
             cache::cache_set_cap,
             cache::cache_clear,

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  AccountMenu, AppShell, AppShellPage, EmptyState, IconLogOut, IconPlay, Modal, NavRail, NowPlayingBar, ToastRegion, useDrawer, useToasts,
+  AccountMenu, AppShell, AppShellPage, EmptyState, IconLogOut, IconPlay, Modal, NavRail, NowPlayingBar, ToastRegion, useDrawer, useSpatialFocus, useToasts,
 } from '@pastel-studio/react';
 import { ImportProvider } from './media/import/ImportFlow';
 import { ImportQueue } from './media/import/ImportQueue';
@@ -22,6 +22,7 @@ import { accountViews } from './shell/accountViews';
 import { AppTopBar } from './shell/AppTopBar';
 import { HelpView } from './shell/HelpView';
 import { NotifyContext } from './shell/notify';
+import { usePageKeys } from './shell/pageKeys';
 import { startPage, visiblePages, type PageKey } from './shell/pages';
 import { usePlayerShortcuts } from './shell/shortcuts';
 import { strings } from './strings';
@@ -92,6 +93,10 @@ function Main({ launchedWithFiles }: { launchedWithFiles: boolean }) {
   }, [pages, page, go]);
 
   usePlayerShortcuts(playback);
+  // Esc and Backspace go back, "/" searches; the arrow keys go from one row, grid or button of a page to the next
+  // (ux.md §6). Never on the player: its keys are the video's.
+  usePageKeys();
+  const arrows = useSpatialFocus();
 
   const { error, clearError, skipped, clearSkipped, playOpened } = playback;
   useEffect(() => {
@@ -127,11 +132,15 @@ function Main({ launchedWithFiles }: { launchedWithFiles: boolean }) {
   // (a film's or a series' title page): the player's Back button returns there.
   const video = playback.video != null;
   const cameFrom = useRef<PageKey | null>(null);
+  // What had the focus when the video started (a Play button, a tile): it gets it back with the page.
+  const playedFrom = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (!video) {
       cameFrom.current = null;
       return;
     }
+    const focused = document.activeElement;
+    playedFrom.current = focused instanceof HTMLElement && focused !== document.body && !focused.closest('[role="dialog"], [role="menu"]') ? focused : null;
     setPage((p) => {
       if (p !== 'player') cameFrom.current = p;
       return 'player';
@@ -142,7 +151,16 @@ function Main({ launchedWithFiles }: { launchedWithFiles: boolean }) {
     const back = cameFrom.current;
     cameFrom.current = null;
     stop();
-    if (back && pages.some((p) => p.key === back)) go(back);
+    if (!back || !pages.some((p) => p.key === back)) return;
+    go(back);
+    // The keyboard goes on where it was: on what started the video, else on the page's Back button.
+    const from = playedFrom.current;
+    playedFrom.current = null;
+    window.setTimeout(() => {
+      if (document.activeElement !== document.body) return;
+      const page = document.querySelector('[data-mp-page="active"]');
+      (from && page?.contains(from) ? from : page?.querySelector<HTMLElement>('[data-back]'))?.focus();
+    });
   }, [stop, pages, go]);
 
   return (
@@ -188,7 +206,7 @@ function Main({ launchedWithFiles }: { launchedWithFiles: boolean }) {
         }
       >
         {pages.map(({ key }) => (
-          <AppShellPage key={key} active={key === page} fill={key === 'player' && video}>
+          <AppShellPage key={key} active={key === page} fill={key === 'player' && video} data-mp-page={key === page ? 'active' : 'idle'} {...(key === 'player' ? {} : arrows)}>
             <PageContent page={key} library={library} onOpenFiles={openFiles} onLeaveVideo={leaveVideo} />
           </AppShellPage>
         ))}
