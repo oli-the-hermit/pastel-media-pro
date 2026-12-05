@@ -2,9 +2,10 @@
  * The keys of every page, listed in Help: Esc and Backspace go back one layer, "/" goes to the page's search field.
  * Never while typing, in a dialog or a menu (Esc closes those), and never when something else already used the key
  * (a selection that Esc leaves). The arrow keys are the design system's (`useSpatialFocus`, on each page in `App`).
+ * A remote's Back key goes back one layer wherever the focus is: it closes a menu or a dialog too, as Esc does there.
  */
 import { useEffect } from 'react';
-import { isBlockingOverlayOpen } from '@pastel-studio/react';
+import { isBlockingOverlayOpen, performIntent } from '@pastel-studio/react';
 import { TYPING, type KeyLike } from './shortcuts';
 
 export type PageKeyAction = 'back' | 'search';
@@ -33,6 +34,12 @@ const shown = (el: HTMLElement | null | undefined): el is HTMLElement => !!el &&
 export function usePageKeys(): void {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // A remote's Back key is Esc for whatever has the focus: a menu, a dialog, a field, else the page (below).
+      if (e.key === 'BrowserBack' && !e.defaultPrevented && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        e.preventDefault();
+        performIntent('back');
+        return;
+      }
       if (e.defaultPrevented || isBlockingOverlayOpen()) return;
       const action = pageKeyFor(e);
       if (!action) return;
