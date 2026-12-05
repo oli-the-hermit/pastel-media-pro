@@ -6,6 +6,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useMediaElement, type MediaController } from '@pastel-studio/react';
 import { isDesktop } from '@pastel-studio/desktop';
+import { perf } from '../perf';
 import { getSettings } from '../settings';
 import { choiceOf, engine, hasPicture, useEngine, type Engine, type EngineStatus } from './engine';
 import { playOf, recordPlay, resumePoint, type Play } from './history';
@@ -333,6 +334,7 @@ export function PlaybackProvider({ children, greet = true }: { children: React.R
   const playPart = useRef<Playback['playVideo']>(() => {});
   const playVideo = useCallback(
     (v: LibVideo, opts?: { fromStart?: boolean; source?: VideoSource; watched?: boolean }) => {
+      perf.playAsked();
       // A film in several files plays the part it was left in; from its start, or once it was seen to its end, the first.
       const parts = v.part ? null : partsOf(v);
       if (parts) {
@@ -431,7 +433,10 @@ export function PlaybackProvider({ children, greet = true }: { children: React.R
   const webSized = !native && web.media.width > 0 && web.media.duration > 0;
   useEffect(() => {
     if (!video || pictureFor === video.path) return;
-    if (status ? hasPicture(status, video.path, Date.now() - askedAt.current) : webSized) setPictureFor(video.path);
+    if (status ? hasPicture(status, video.path, Date.now() - askedAt.current) : webSized) {
+      perf.pictureSeen();
+      setPictureFor(video.path);
+    }
   }, [video, pictureFor, status, webSized]);
 
   // A file the engine could not open (mpv's end-file error): a song is skipped for the next one; otherwise the

@@ -86,7 +86,10 @@ fn serve(mut stream: TcpStream, app: &AppHandle, queue: &Arc<Queue>) -> std::io:
     reader.read_exact(&mut body)?;
     // A picture, as the window's own address answers it.
     if let Some(asked) = target.strip_prefix("/pmp-art/") {
-        let (status, (bytes, mime)) = match crate::art::answer(app, asked) {
+        let began = std::time::Instant::now();
+        let answer = crate::art::answer(app, asked);
+        crate::perf::picture(app, asked, began, answer.as_ref().map(|(bytes, _)| bytes.len()));
+        let (status, (bytes, mime)) = match answer {
             Some(found) => ("200 OK", found),
             None => ("404 Not Found", (vec![], "text/plain")),
         };
@@ -246,6 +249,11 @@ fn dispatch(app: &AppHandle, queue: &Arc<Queue>, cmd: &str, args: &Value) -> Res
         "place_relink" => to_value(crate::relink::place_relink(app.clone(), arg(args, "placeId")?, arg(args, "folder")?)?),
         "open_launched" => Ok(json!(false)),
         "open_take" => Ok(json!([])),
+        "perf_painted" => {
+            crate::perf::perf_painted(app.clone());
+            Ok(Value::Null)
+        }
+        "perf_report" => Ok(crate::perf::perf_report(app.clone())),
         // The window itself isn't part of the bridge; its engine shows nothing and makes no sound.
         _ if cmd.starts_with("plugin:") => Ok(Value::Null),
         _ => Err(format!("{cmd} isn't available in the browser bridge")),

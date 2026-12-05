@@ -1406,8 +1406,11 @@ pub async fn library_get(app: AppHandle) -> Result<Library, String> {
         let _ = crate::import::rescan(&app, None, !never_read);
     }
     if let Some(l) = state.library.lock().unwrap().clone() {
+        crate::perf::library_asked(&app, true);
         return Ok(l);
     }
+    crate::perf::library_asked(&app, false);
+    let began = std::time::Instant::now();
     let generation = state.generation.load(Ordering::SeqCst);
     let app2 = app.clone();
     let (lib, sources) = tauri::async_runtime::spawn_blocking(move || {
@@ -1417,6 +1420,7 @@ pub async fn library_get(app: AppHandle) -> Result<Library, String> {
     })
     .await
     .map_err(|e| e.to_string())??;
+    crate::perf::library_read(&app, began, lib.tracks.len(), lib.movies.len(), lib.series.len());
     // The library changed while this was read: the page asks again for the new one, so this one is not kept.
     if state.generation.load(Ordering::SeqCst) == generation {
         *state.cover_sources.lock().unwrap() = sources;

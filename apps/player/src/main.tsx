@@ -7,6 +7,7 @@ import { App } from './App';
 import { MINI_WINDOW_HASH } from './desktop';
 import { launchedWithFiles } from './media/opened';
 import { MiniApp } from './mini/MiniApp';
+import { perf } from './perf';
 import { paintCachedTheme } from './theme';
 
 // Every window paints in the remembered look before its first frame.
@@ -19,6 +20,9 @@ if (import.meta.env.DEV && new URLSearchParams(window.location.search).has('brid
 
 // The mini player window loads the same bundle at index.html#mini.
 const isMiniWindow = window.location.hash === MINI_WINDOW_HASH;
+
+// Speed is measured from the first frame on, in the main window (perf.ts).
+if (!isMiniWindow) perf.install();
 
 // One quick question to the Rust side first: a launch with files opens straight on the player, with no other page
 // painted before it (D16).

@@ -7,6 +7,7 @@
 import { useEffect, useState } from 'react';
 import type { Album, Track } from '@pastel-studio/react';
 import { isDesktop } from '@pastel-studio/desktop';
+import { perf } from '../perf';
 import { strings } from '../strings';
 
 export interface LibTrack {
@@ -258,7 +259,16 @@ export function useLibrary(needed: boolean): Library | null {
     const show = (l: Library) => alive && setLibrary(l);
     // Read again after a change, what is on screen stays until the new library arrives: a title page left open
     // is still there when a video ends, and nothing flashes back to "Reading your library…".
-    if (source === 'desktop') invoke<Library>('library_get').then(show, () => show(EMPTY_LIBRARY));
+    if (source === 'desktop') {
+      const asked = performance.now();
+      invoke<Library>('library_get').then(
+        (l) => {
+          perf.libraryRead(performance.now() - asked, () => JSON.stringify(l).length);
+          show(l);
+        },
+        () => show(EMPTY_LIBRARY),
+      );
+    }
     else if (source === 'web') fetchWebLibrary().then(show, () => show(EMPTY_LIBRARY));
     else setLibrary(EMPTY_LIBRARY);
     return () => {
