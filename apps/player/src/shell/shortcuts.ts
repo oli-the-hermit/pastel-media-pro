@@ -1,6 +1,7 @@
 /**
  * The player's keyboard shortcuts, listed in Help. They act only while something plays, never while typing or
- * inside a dialog, and the arrows only when no control has focus (elsewhere they move through lists and grids, D14).
+ * inside a dialog, and the arrows only when no control has focus (elsewhere they move through lists and grids, D14,
+ * and from one row, grid or button of a page to the next: `useSpatialFocus` in `App`). The pages' own keys are in `pageKeys.ts`.
  */
 import { useEffect } from 'react';
 import type { Playback } from '../media/playback';
@@ -16,7 +17,8 @@ export interface KeyLike {
   target: EventTarget | null;
 }
 
-const TYPING = 'input, textarea, select, [contenteditable=""], [contenteditable="true"]';
+/** Where keys are text: no shortcut acts there. */
+export const TYPING = 'input, textarea, select, [contenteditable=""], [contenteditable="true"]';
 /** Space and Enter already press these: the shortcut would do it twice. */
 const PRESSABLE = 'button, a[href], [role="button"], [role="slider"], [role="tab"], [role="menuitem"], [role="option"], [role="switch"], [role="checkbox"]';
 const ARROWS: Record<string, ShortcutAction> = { ArrowLeft: 'back', ArrowRight: 'forward', ArrowUp: 'louder', ArrowDown: 'quieter' };

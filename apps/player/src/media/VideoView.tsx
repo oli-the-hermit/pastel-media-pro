@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, IconPrevious, IconSkip, IconViewList, isBlockingOverlayOpen, PlayerControl, VideoPlayer } from '@pastel-studio/react';
 import { isDesktop } from '@pastel-studio/desktop';
+import { pageKeyFor } from '../shell/pageKeys';
 import { strings } from '../strings';
 import { engine } from './engine';
 import type { Library } from './library';
@@ -80,12 +81,15 @@ function useWatchingIdle(playing: boolean, held: boolean): boolean {
  * Full screen, kept by the page's root. The player's own would put a black sheet between the page and the picture,
  * which the engine draws behind the window; the root has none. The stylesheet then spreads the player over the page.
  */
-function useFullScreen(): { active: boolean; onToggle: () => void } {
+function useFullScreen(): { active: boolean; onToggle: () => void; leftAt: { current: number } } {
   const [active, setActive] = useState(false);
+  // When full screen was last left: the Esc that left it is not also a Back.
+  const leftAt = useRef(-Infinity);
   useEffect(() => {
     const root = document.documentElement;
     const sync = () => {
       const on = document.fullscreenElement === root;
+      if (!on) leftAt.current = performance.now();
       setActive(on);
       root.classList.toggle('mp-full-screen', on);
     };
@@ -100,8 +104,11 @@ function useFullScreen(): { active: boolean; onToggle: () => void } {
     if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
     else void document.documentElement.requestFullscreen?.().catch(() => {});
   }, []);
-  return { active, onToggle };
+  return { active, onToggle, leftAt };
 }
+
+/** A key that left full screen may still arrive after it: for this long it does nothing more. */
+const JUST_LEFT_MS = 400;
 
 /** How high the controls stand over the picture, about: subtitles move up out of their way while they show. */
 const DOCK = 120;
@@ -150,6 +157,22 @@ export function VideoView({ library = null, onBack }: VideoViewProps) {
     onPlay: (watched) => nextVideo && playVideo(nextVideo, { source: source ?? undefined, watched }),
     onStop: leave,
   });
+
+  // Esc and Backspace go back one layer, as on every page (ux.md §6): out of full screen first (Esc does that by
+  // itself in a browser), then the list of episodes, then the video, as its Back button.
+  const { leftAt } = fullscreen;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || isBlockingOverlayOpen() || pageKeyFor(e) !== 'back') return;
+      e.preventDefault();
+      if (document.fullscreenElement) return void document.exitFullscreen().catch(() => {});
+      if (performance.now() - leftAt.current < JUST_LEFT_MS) return;
+      if (episodes) setEpisodes(false);
+      else leave();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [episodes, leave, leftAt]);
 
   // The player's own keys (J, L, F, C, 0 to 9) work from the start, without a click on it first.
   useEffect(() => {

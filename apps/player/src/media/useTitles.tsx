@@ -25,6 +25,9 @@ export type Opened = { kind: 'video' | 'series'; id: string; episode?: string; s
  */
 type Layer = (Opened | { kind: 'person'; person: PersonRef } | { kind: 'saga'; id: number } | { kind: 'label'; name: string } | { kind: 'collection'; id: number }) & { from?: string };
 
+/** How long a page that shows again is watched for the tile that was opened from it. */
+const LATE_TILE_MS = 3000;
+
 /** The tile (or button) with this id, in the page these titles are opened over. */
 function tileOf(within: ParentNode, id: string): HTMLElement | undefined {
   return Array.from(within.querySelectorAll<HTMLElement>(`[data-tile-id="${CSS.escape(id)}"]`)).find((el) => !el.closest('[hidden], [inert]'));
@@ -63,12 +66,29 @@ export function useTitles({ library, shelves, history, backLabel }: { library: L
   const openCollection = useCallback((id: number, from?: string) => push({ kind: 'collection', id }, from ?? `collection:${id}`), [push]);
   const org = useOrganise();
 
-  // The page that shows again gets the focus back on the tile that was opened from it, once it is drawn.
+  // The page that shows again gets the focus back on the tile that was opened from it, once it is drawn. A tile
+  // that is drawn a moment later (a title's cast is read first) still gets it, unless the focus has moved meanwhile.
   useEffect(() => {
     const id = returnTo.current;
     if (id === null) return;
     returnTo.current = null;
-    tileOf(over.current ?? host.current ?? document, id)?.focus();
+    const find = () => tileOf(over.current ?? host.current ?? document, id);
+    const tile = find();
+    if (tile) return tile.focus();
+    const held = document.activeElement;
+    const stop = () => {
+      watch.disconnect();
+      window.clearTimeout(timer);
+    };
+    const watch = new MutationObserver(() => {
+      const late = find();
+      if (!late) return;
+      stop();
+      if (document.activeElement === held || document.activeElement === document.body) late.focus();
+    });
+    const timer = window.setTimeout(stop, LATE_TILE_MS);
+    watch.observe(host.current ?? document.body, { childList: true, subtree: true });
+    return stop;
   }, [layers]);
 
   // Back, from the page on top: where the first one was opened, or just back.
