@@ -1,0 +1,116 @@
+import { useMemo } from 'react';
+import { EmptyState, IconEdit, IconLayers, IconPin, IconTag, IconTrash, Menu, TextButton, TitleTile, tidyMenuItems, type MenuItem } from '@pastel-studio/react';
+import { useNotify } from '../shell/notify';
+import { strings } from '../strings';
+import type { Play } from './history';
+import { usePosters, type LibSeries, type LibVideo } from './library';
+import { titlesWith, updateCollection, useOrganise, type Collection, type OrgTitle } from './organise';
+import { useOrganiseDialogs } from './OrganiseDialogs';
+import { SelectButton, SelectionActions, useSelecting } from './Selecting';
+import type { Shelves } from './streaming';
+import { SeriesGrid, VideoGrid } from './VideoPages';
+
+type History = ReadonlyMap<string, Play>;
+
+/** What a page of a person's own lists is of: one label, by its name, or one collection. */
+export type OrganisedBy = { label: string } | { collection: number };
+
+/** A label or a collection as a tile: its name, how many titles, and the posters of its first four. */
+export function OrganisedTile({ name, titles, pinned = false, id, icon, onOpen }: { name: string; titles: Shelves; pinned?: boolean; id: string; icon: 'label' | 'collection'; onOpen: () => void }) {
+  const all = useMemo(() => [...titles.films, ...titles.series, ...titles.clips], [titles]);
+  const posters = usePosters(useMemo(() => all.slice(0, 4).map((t) => t.poster ?? t.backdrop ?? null), [all]), 'tile');
+  return (
+    <TitleTile
+      shape="poster"
+      title={name}
+      subtitle={[strings.videos.titles(all.length), pinned ? strings.organise.pinned : ''].filter(Boolean).join(' · ')}
+      images={posters.filter((p): p is string => !!p)}
+      icon={icon === 'label' ? <IconTag size={32} /> : <IconLayers size={32} />}
+      data-tile-id={id}
+      onClick={onOpen}
+    />
+  );
+}
+
+/** What can be done with a collection itself: its name, whether it is a row on Home, and deleting it. */
+export function useCollectionMenu(): (collection: Collection) => MenuItem[] {
+  const dialogs = useOrganiseDialogs();
+  const notify = useNotify();
+  return (c) => [
+    { key: 'pin', label: c.pinned ? strings.organise.unpin : strings.organise.pin, icon: <IconPin size={16} />, onSelect: () => void updateCollection(c.id, { pinned: !c.pinned }).catch((e) => notify(strings.playlists.failed(String(e)), 'error')) },
+    { key: 'rename', label: strings.organise.rename, icon: <IconEdit size={16} />, onSelect: () => dialogs.renameCollection(c) },
+    { key: 'delete', label: strings.organise.delete, icon: <IconTrash size={16} />, onSelect: () => dialogs.removeCollection(c) },
+  ];
+}
+
+/**
+ * The page of one label or one collection: the library's films, series and clips that have it, each kind in a grid
+ * of its own. Its name can be changed and it can be deleted (a collection also pinned) from the menu beside the
+ * name; Select ticks several of its titles to act on them together.
+ */
+export function OrganisedPage({ by, shelves, history, onOpenFilm, onOpenSeries, onBack, backLabel }: {
+  by: OrganisedBy;
+  shelves: Shelves;
+  history: History;
+  onOpenFilm: (film: LibVideo) => void;
+  onOpenSeries: (series: LibSeries) => void;
+  onBack: () => void;
+  backLabel: string;
+}) {
+  const org = useOrganise();
+  const dialogs = useOrganiseDialogs();
+  const collectionMenu = useCollectionMenu();
+  const found = useMemo(() => titlesWith(org, shelves, by), [org, shelves, by]);
+  const listed = useMemo<OrgTitle[]>(() => [...found.films.map((video) => ({ video })), ...found.series.map((series) => ({ series })), ...found.clips.map((video) => ({ video }))], [found]);
+  const selecting = useSelecting(listed);
+
+  const collection = 'collection' in by ? org.collections.find((c) => c.id === by.collection) : undefined;
+  const label = 'label' in by ? (org.labels.find((l) => l.name.toLocaleLowerCase() === by.label.toLocaleLowerCase())?.name ?? by.label) : undefined;
+  const name = label ?? collection?.name ?? '';
+  const menu: MenuItem[] = tidyMenuItems(
+    collection
+      ? collectionMenu(collection)
+      : [
+          { key: 'rename', label: strings.organise.rename, icon: <IconEdit size={16} />, onSelect: () => dialogs.renameLabel(name) },
+          { key: 'delete', label: strings.organise.delete, icon: <IconTrash size={16} />, onSelect: () => dialogs.removeLabel(name) },
+        ],
+  );
+
+  const parts = [
+    { key: 'film', count: found.films.length, grid: <VideoGrid videos={found.films} history={history} label={strings.streaming.kinds.film} onOpen={onOpenFilm} selecting={selecting} /> },
+    { key: 'series', count: found.series.length, grid: <SeriesGrid series={found.series} history={history} label={strings.streaming.kinds.series} onOpen={onOpenSeries} selecting={selecting} /> },
+    { key: 'clip', count: found.clips.length, grid: <VideoGrid videos={found.clips} history={history} label={strings.streaming.kinds.clip} onOpen={onOpenFilm} selecting={selecting} /> },
+  ].filter((p) => p.count > 0) as { key: 'film' | 'series' | 'clip'; count: number; grid: JSX.Element }[];
+
+  return (
+    <div className="mp-page">
+      <div>
+        <TextButton onClick={onBack} autoFocus>
+          {backLabel}
+        </TextButton>
+      </div>
+      <header className="mp-saga">
+        <p className="mp-saga-kind">{label !== undefined ? strings.organise.label : strings.organise.collection}</p>
+        <div className="mp-organised-head">
+          <h2>{name}</h2>
+          {listed.length > 0 ? <SelectButton selecting={selecting} /> : undefined}
+          <Menu align="start" ariaLabel={strings.organise.menuOf(name)} items={menu} triggerSurface={0} />
+        </div>
+        <p className="mp-person-facts">{[strings.videos.titles(listed.length), collection?.pinned ? strings.organise.pinned : ''].filter(Boolean).join(' · ')}</p>
+      </header>
+      {listed.length === 0 ? (
+        <EmptyState>{label !== undefined ? strings.organise.emptyLabel : strings.organise.emptyCollection}</EmptyState>
+      ) : parts.length === 1 ? (
+        parts[0].grid
+      ) : (
+        parts.map((p) => (
+          <section key={p.key} className="mp-section" aria-label={strings.streaming.kinds[p.key]}>
+            <h3 className="mp-heading-sm">{strings.streaming.kinds[p.key]}</h3>
+            {p.grid}
+          </section>
+        ))
+      )}
+      <SelectionActions selecting={selecting} />
+    </div>
+  );
+}

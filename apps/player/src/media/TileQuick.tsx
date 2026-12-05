@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState, type MutableRefObject, type ReactNode } from 'react';
 import {
-  IconBookmark, IconButton, IconCheck, IconClose, IconFileVideo, IconInfo, IconMonitor, IconPlay, IconPlaylistAdd, Menu, tidyMenuItems, useContextMenuState,
+  IconBookmark, IconButton, IconCheck, IconClose, IconFileVideo, IconInfo, IconLayers, IconMonitor, IconPlay, IconPlaylistAdd, IconTag, Menu, tidyMenuItems, useContextMenuState,
   type MenuItem, type OpenContextMenu,
 } from '@pastel-studio/react';
 import { isDesktop } from '@pastel-studio/desktop';
@@ -9,6 +9,8 @@ import { strings } from '../strings';
 import { DetailsDialog } from './DetailsDialog';
 import { markPlays, type Play } from './history';
 import type { LibSeries, LibVideo } from './library';
+import type { OrgTitle } from './organise';
+import { useOrganiseDialogs } from './OrganiseDialogs';
 import { copyPaths, playFor } from './parts';
 import { usePlayVideo } from './playback';
 import { filmSaved, isSaved, saveFilm, seriesKey, setSaved, useSaved } from './saved';
@@ -62,14 +64,15 @@ export function QuickPlay({ title, history }: { title: QuickTitle; history: Hist
 
 /**
  * What else can be done with a title from its tile, at the picture's corner and on a right-click: watched or not,
- * saved or not, a watchlist, its file's details, and, on a tile that plays (Continue watching), its page and off
- * Continue watching.
+ * saved or not, a watchlist, its labels and collections, its file's details, and, on a tile that plays (Continue
+ * watching), its page and off Continue watching.
  */
 export function QuickMenu({ title, history, onOpen, onHide, openAt }: { title: QuickTitle; history: History; onOpen?: () => void; onHide?: () => void; openAt: OpenAt }) {
   const play = usePlayVideo();
   const notify = useNotify();
   const saved = useSaved();
   const lists = useWatchlistItems();
+  const organise = useOrganiseDialogs();
   const openMenu = useContext(MenuCtx);
   const [details, setDetails] = useState(false);
   const failed = (e: unknown) => notify(strings.playlists.failed(String(e)), 'error');
@@ -77,6 +80,7 @@ export function QuickMenu({ title, history, onOpen, onHide, openAt }: { title: Q
   const name = nameOf(title);
 
   const { video, series, episode } = title;
+  const own: OrgTitle = series ? { series } : { video };
   // The episode a series goes on with is not watched yet: marking it moves the series on to the next one.
   const watched = episode ? false : series ? seriesState(series, history) === 'watched' : (playFor(video, history)?.finished ?? false);
   const resumes = series ? seriesState(series, history) === 'progress' : videoState(video, history) === 'progress';
@@ -102,6 +106,8 @@ export function QuickMenu({ title, history, onOpen, onHide, openAt }: { title: Q
       onSelect: () => trying(series ? setSaved('series', seriesKey(series), !kept) : saveFilm(saved, video)),
     },
     { key: 'watchlist', label: strings.watchlists.addTo, icon: <IconPlaylistAdd size={16} />, items: lists(series ? itemOfSeries(series) : itemOfFilm(video)) },
+    { key: 'labels', label: strings.organise.labelsMenu, icon: <IconTag size={16} />, onSelect: () => organise.labels([own]) },
+    { key: 'collections', label: strings.organise.collectionsMenu, icon: <IconLayers size={16} />, onSelect: () => organise.collections([own]) },
     !series && isDesktop() && { key: 'details', label: strings.videos.details, icon: <IconInfo size={16} />, onSelect: () => setDetails(true) },
     !!onHide && { key: 'hide', label: strings.mine.hide, icon: <IconClose size={16} />, onSelect: onHide },
   ]);

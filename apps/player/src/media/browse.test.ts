@@ -36,10 +36,10 @@ describe('A shelf\'s view, kept between visits', () => {
 
 describe('The filters of a shelf', () => {
   it('reads what a title has of each', () => {
-    expect(valuesOf(FILMS[0])).toEqual({ decade: ['1990'], score: ['8'], picture: ['fhd'], age: ['R'] });
-    expect(valuesOf(FILMS[1])).toEqual({ decade: ['1990'], score: ['7'], picture: ['4k', 'hdr'], age: ['R'] });
-    expect(valuesOf(FILMS[3])).toEqual({ decade: ['1970'], score: ['7'], picture: ['sd'], age: [] });
-    expect(valuesOf(FILMS[4])).toEqual({ decade: [], score: [], picture: [], age: [] });
+    expect(valuesOf(FILMS[0])).toEqual(only({ decade: ['1990'], score: ['8'], picture: ['fhd'], age: ['R'] }));
+    expect(valuesOf(FILMS[1])).toEqual(only({ decade: ['1990'], score: ['7'], picture: ['4k', 'hdr'], age: ['R'] }));
+    expect(valuesOf(FILMS[3])).toEqual(only({ decade: ['1970'], score: ['7'], picture: ['sd'] }));
+    expect(valuesOf(FILMS[4])).toEqual(NO_FILTERS);
     expect(valuesOf(FILMS[5]).picture).toEqual(['4k', 'hdr', 'fhd']);
     expect(valuesOf({ rating: 5.9 }).score).toEqual(['low']);
     expect(valuesOf({ rating: 0, certification: '  ' })).toEqual(NO_FILTERS);
@@ -80,6 +80,28 @@ describe('The filters of a shelf', () => {
     const options = filterOptions(series, NO_FILTERS);
     expect([options.decade, options.score, options.picture]).toEqual([[], [], []]);
     expect(options.age.map((o) => o.value)).toEqual(['6', '12', '16']);
+  });
+
+  it('narrows by the person’s own labels and collections, which are kept apart from the library', () => {
+    // As organise.ts says them: by name
+    const own = (t: { name: string }) => ({
+      label: { Heat: ['noir', 'To rewatch'], Ronin: ['noir'] }[t.name] ?? [],
+      collection: { Heat: ['Rainy day'] }[t.name] ?? [],
+    });
+    expect(valuesOf(FILMS[0], own)).toEqual(only({ decade: ['1990'], score: ['8'], picture: ['fhd'], age: ['R'], label: ['noir', 'To rewatch'], collection: ['Rainy day'] }));
+    expect(names(narrow(FILMS, only({ label: ['noir'] }), own))).toEqual(['Heat', 'Ronin']);
+    // Several labels: any of them; with another filter: both
+    expect(names(narrow(FILMS, only({ label: ['To rewatch', 'nothing'] }), own))).toEqual(['Heat']);
+    expect(names(narrow(FILMS, only({ label: ['noir'], picture: ['4k'] }), own))).toEqual(['Ronin']);
+    expect(names(narrow(FILMS, only({ collection: ['Rainy day'] }), own))).toEqual(['Heat']);
+    // Without them a title has none
+    expect(names(narrow(FILMS, only({ label: ['noir'] })))).toEqual([]);
+
+    const options = filterOptions(FILMS, NO_FILTERS, own);
+    expect(options.label).toEqual([{ value: 'noir', label: 'noir', count: 2 }, { value: 'To rewatch', label: 'To rewatch', count: 1 }]);
+    // One is enough to offer: most titles have none
+    expect(options.collection).toEqual([{ value: 'Rainy day', label: 'Rainy day', count: 1 }]);
+    expect(filterOptions(FILMS, NO_FILTERS).label).toEqual([]);
   });
 
   it('lets go of a chosen value that is no longer offered', () => {

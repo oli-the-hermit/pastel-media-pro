@@ -169,6 +169,14 @@ describe('the search', () => {
     expect(suggestStreaming(all, 'sen to').map((s) => s.label)).toEqual(['Spirited Away']);
   });
 
+  it('finds a title by the person’s own words for it, when they are given', () => {
+    const also = { video: (v: LibVideo) => (v === heat ? 'noir Rainy day' : ''), series: (s: LibSeries) => (s === dark ? 'To rewatch' : '') };
+    expect(searchStreaming(shelves, 'noir', also).films).toEqual([heat]);
+    expect(searchStreaming(shelves, 'rainy', also).films).toEqual([heat]);
+    expect(searchStreaming(shelves, 'rewatch', also).series).toEqual([dark]);
+    expect(searchStreaming(shelves, 'noir').films).toEqual([]);
+  });
+
   it('finds episodes by their own name, the ones that start with what was typed first', () => {
     const named = (season: number, episode: number, episodeTitle: string) => video('Dark', { season, episode, episodeTitle, still: `still-${season}-${episode}` });
     const [secrets, lies, double, special] = [named(1, 1, 'Secrets'), named(1, 2, 'Lies and Secrets'), named(2, 1, 'Double Lives'), named(0, 1, 'Secret origins')];

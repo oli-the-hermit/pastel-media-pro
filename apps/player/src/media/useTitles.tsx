@@ -3,6 +3,8 @@ import { SagaPage } from './SagaPage';
 import { EpisodeTitle } from './EpisodePage';
 import type { Play } from './history';
 import type { LibVideo, Library } from './library';
+import { useOrganise } from './organise';
+import { OrganisedPage } from './OrganisedPage';
 import { PersonPage, type PersonRef } from './PersonPage';
 import { seriesKey } from './saved';
 import { sagasOf, type Shelves } from './streaming';
@@ -17,8 +19,11 @@ import { hasFile } from './parts';
  */
 export type Opened = { kind: 'video' | 'series'; id: string; episode?: string; season?: number };
 
-/** One page over another: a title's, someone's, or a saga's (by TMDB's number of it); `from` is the tile that opened it. */
-type Layer = (Opened | { kind: 'person'; person: PersonRef } | { kind: 'saga'; id: number }) & { from?: string };
+/**
+ * One page over another: a title's, someone's, a saga's (by TMDB's number of it), or one of the person's own labels
+ * or collections; `from` is the tile that opened it.
+ */
+type Layer = (Opened | { kind: 'person'; person: PersonRef } | { kind: 'saga'; id: number } | { kind: 'label'; name: string } | { kind: 'collection'; id: number }) & { from?: string };
 
 /** The tile (or button) with this id, in the page these titles are opened over. */
 function tileOf(within: ParentNode, id: string): HTMLElement | undefined {
@@ -26,7 +31,7 @@ function tileOf(within: ParentNode, id: string): HTMLElement | undefined {
 }
 
 /**
- * Titles, people and sagas opened on pages of their own, one over another, over the page that opened the first:
+ * Titles, people, sagas, labels and collections opened on pages of their own, one over another, over the page that opened the first:
  * a film's page, someone of its cast over it, another of their films over that. Back leaves the page on top and
  * shows the one under it, with the focus on the tile that was opened (a keyboard user keeps their place). An
  * episode's page takes the place of its series' and gives it back. `view` is the page on top, or nothing.
@@ -54,6 +59,9 @@ export function useTitles({ library, shelves, history, backLabel }: { library: L
   const open = useCallback((title: Opened, from?: string) => push(title, from), [push]);
   const openPerson = useCallback((p: PersonRef, from?: string) => push({ kind: 'person', person: { id: p.id, name: p.name, face: p.face } }, from ?? `person:${p.id}`), [push]);
   const openSaga = useCallback((id: number, from?: string) => push({ kind: 'saga', id }, from), [push]);
+  const openLabel = useCallback((name: string, from?: string) => push({ kind: 'label', name }, from ?? `label:${name}`), [push]);
+  const openCollection = useCallback((id: number, from?: string) => push({ kind: 'collection', id }, from ?? `collection:${id}`), [push]);
+  const org = useOrganise();
 
   // The page that shows again gets the focus back on the tile that was opened from it, once it is drawn.
   useEffect(() => {
@@ -73,6 +81,23 @@ export function useTitles({ library, shelves, history, backLabel }: { library: L
   } else if (top.kind === 'saga') {
     const saga = sagasOf(shelves.films).find((c) => c.id === top.id);
     if (saga) view = <SagaPage key={`saga:${saga.id}`} saga={saga} history={history} onOpenFilm={film} onBack={back} backLabel={label} />;
+  } else if (top.kind === 'label' || top.kind === 'collection') {
+    // One that was deleted while its page was open has no page any more.
+    const there = top.kind === 'label' ? org.labels.some((l) => l.name.toLocaleLowerCase() === top.name.toLocaleLowerCase()) : org.collections.some((c) => c.id === top.id);
+    if (there) {
+      view = (
+        <OrganisedPage
+          key={top.kind === 'label' ? `label:${top.name}` : `collection:${top.id}`}
+          by={top.kind === 'label' ? { label: top.name } : { collection: top.id }}
+          shelves={shelves}
+          history={history}
+          onOpenFilm={film}
+          onOpenSeries={(s) => push({ kind: 'series', id: seriesKey(s) }, s.id)}
+          onBack={back}
+          backLabel={label}
+        />
+      );
+    }
   } else if (top.kind === 'person') {
     view = (
       <PersonPage
@@ -94,7 +119,21 @@ export function useTitles({ library, shelves, history, backLabel }: { library: L
     // Marked as an episode: its series is what is open now, once the library has it.
     const marked = (key: string | null) => key && swap({ kind: 'series', id: key });
     if (video) {
-      view = <VideoTitle key={`video:${top.id}`} video={video} films={shelves.films} onOpen={film} onPerson={openPerson} onSaga={openSaga} backLabel={label} onBack={back} onMarked={marked} />;
+      view = (
+        <VideoTitle
+          key={`video:${top.id}`}
+          video={video}
+          films={shelves.films}
+          onOpen={film}
+          onPerson={openPerson}
+          onSaga={openSaga}
+          onLabel={openLabel}
+          onCollection={openCollection}
+          backLabel={label}
+          onBack={back}
+          onMarked={marked}
+        />
+      );
     }
   } else {
     const show = library.series.find((s) => seriesKey(s) === top.id);
@@ -114,7 +153,9 @@ export function useTitles({ library, shelves, history, backLabel }: { library: L
         />
       );
     } else if (show) {
-      view = <SeriesTitle key={`series:${top.id}`} series={show} season={top.season} backLabel={label} onBack={back} onPerson={openPerson} onEpisode={openEpisode} />;
+      view = (
+        <SeriesTitle key={`series:${top.id}`} series={show} season={top.season} backLabel={label} onBack={back} onPerson={openPerson} onEpisode={openEpisode} onLabel={openLabel} onCollection={openCollection} />
+      );
     }
   }
 
@@ -130,6 +171,8 @@ export function useTitles({ library, shelves, history, backLabel }: { library: L
     open,
     openPerson,
     openSaga,
+    openLabel,
+    openCollection,
     back,
     view: view === null ? null : (
       <div className="mp-over" ref={hold}>

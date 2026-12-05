@@ -8,6 +8,9 @@ import { strings } from '../strings';
 import { clearHistory, forgetPlays, markPlays, useHistory, type Play } from './history';
 import { usePoster, usePosters, type LibSeries, type LibTrack, type LibVideo, type Library } from './library';
 import { firstFew, matcher } from './listing';
+import { titlesWith, useOrganise } from './organise';
+import { OrganisedTile } from './OrganisedPage';
+import { useOrganiseDialogs } from './OrganiseDialogs';
 import { buildMusic } from './music';
 import { AlbumsGrid, AlbumTile, OpenAlbum, SongsList } from './MusicPage';
 import { PlaylistsPage } from './PlaylistsPage';
@@ -23,7 +26,7 @@ import { useWatchlistDialogs } from './WatchlistActions';
 import { copyPaths, partsOf, playFor } from './parts';
 
 type History = ReadonlyMap<string, Play>;
-type Section = 'overview' | 'watchlists' | 'playlists' | 'saved' | 'history';
+type Section = 'overview' | 'watchlists' | 'collections' | 'labels' | 'playlists' | 'saved' | 'history';
 const SECTIONS = (Object.keys(strings.mine.sections) as Section[]).map((value) => ({ value, label: strings.mine.sections[value] }));
 type SavedView = keyof typeof strings.mine.saved;
 const SAVED = (Object.keys(strings.mine.saved) as SavedView[]).map((value) => ({ value, label: strings.mine.saved[value] }));
@@ -303,6 +306,8 @@ export function LibraryPage({ library }: { library: Library }) {
   const watchlists = useWatchlists();
   const playlists = usePlaylists();
   const dialogs = useWatchlistDialogs();
+  const org = useOrganise();
+  const organise = useOrganiseDialogs();
   const notify = useNotify();
   const [album, setAlbum] = useState<string | null>(null);
   const [list, setList] = useState<number | null>(null);
@@ -365,6 +370,14 @@ export function LibraryPage({ library }: { library: Library }) {
       <SeriesTile key={`s${t.series.id}`} series={t.series} history={history} id={`saved:${t.series.id}`} quick onClick={() => openTitle(t)} />
     );
   const listTile = (w: Watchlist) => <WatchlistTile key={w.id} list={w} shelves={shelves} onOpen={() => setList(w.id)} />;
+  // The person's own collections, the pinned ones first, and labels: each opens its page over this one.
+  const collections = [...org.collections].sort((a, b) => Number(b.pinned) - Number(a.pinned));
+  const collectionTile = (c: (typeof collections)[number]) => (
+    <OrganisedTile key={c.id} icon="collection" name={c.name} pinned={c.pinned} titles={titlesWith(org, shelves, { collection: c.id })} id={`collection:${c.id}`} onOpen={() => stack.openCollection(c.id)} />
+  );
+  const labelTile = (l: (typeof org.labels)[number]) => (
+    <OrganisedTile key={l.name} icon="label" name={l.name} titles={titlesWith(org, shelves, { label: l.name })} id={`label:${l.name}`} onOpen={() => stack.openLabel(l.name)} />
+  );
   const newList = (
     <Button variant="primary" icon={<IconPlus />} onClick={() => dialogs.create()}>
       {strings.watchlists.new}
@@ -403,6 +416,34 @@ export function LibraryPage({ library }: { library: Library }) {
         <EmptyState className="mp-player-empty">
           <p>{strings.watchlists.none}</p>
           {newList}
+        </EmptyState>
+      ),
+    );
+  }
+  if (section === 'collections' || section === 'labels') {
+    const of = section === 'collections';
+    const count = of ? collections.length : org.labels.length;
+    const make = of ? organise.newCollection : organise.newLabel;
+    const word = of ? strings.organise.newCollection : strings.organise.newLabel;
+    return page(
+      count > 0 ? (
+        <div className="mp-page-head">
+          <span className="mp-note">{of ? strings.organise.countCollections(count) : strings.organise.countLabels(count)}</span>
+          <div className="mp-add mp-add--icons">
+            <IconButton label={word} surface={0} onClick={make}>
+              <IconPlus size={20} />
+            </IconButton>
+          </div>
+        </div>
+      ) : undefined,
+      count > 0 ? (
+        <TitleGrid shape="poster" aria-label={strings.mine.sections[section]}>{of ? collections.map(collectionTile) : org.labels.map(labelTile)}</TitleGrid>
+      ) : (
+        <EmptyState className="mp-player-empty">
+          <p>{of ? strings.organise.noCollections : strings.organise.noLabels}</p>
+          <Button variant="primary" icon={<IconPlus />} onClick={make}>
+            {word}
+          </Button>
         </EmptyState>
       ),
     );
@@ -489,6 +530,16 @@ export function LibraryPage({ library }: { library: Library }) {
         {watchlists.length > 0 ? (
           <MediaRow title={strings.mine.sections.watchlists} onSeeAll={see('watchlists')}>
             {watchlists.slice(0, 12).map(listTile)}
+          </MediaRow>
+        ) : undefined}
+        {collections.length > 0 ? (
+          <MediaRow title={strings.mine.sections.collections} onSeeAll={see('collections')}>
+            {collections.slice(0, 12).map(collectionTile)}
+          </MediaRow>
+        ) : undefined}
+        {org.labels.length > 0 ? (
+          <MediaRow title={strings.mine.sections.labels} onSeeAll={see('labels')}>
+            {org.labels.slice(0, 12).map(labelTile)}
           </MediaRow>
         ) : undefined}
         {titles.length > 0 ? (

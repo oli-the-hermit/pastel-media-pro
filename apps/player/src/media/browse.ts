@@ -1,16 +1,19 @@
 /**
  * What a shelf of films or series is narrowed by, beside what was watched and the category: the decade, the score,
- * the picture and the age rating, several values of each at once; and how a shelf was last narrowed, kept between
- * visits. No React here: plain functions, tested on their own.
+ * the picture and the age rating, and the person's own labels and collections, several values of each at once; and
+ * how a shelf was last narrowed, kept between visits. No React here: plain functions, tested on their own.
  */
 import { strings } from '../strings';
 import { lines } from './import/filters';
 
-export type FilterKey = 'decade' | 'score' | 'picture' | 'age';
-export const FILTER_KEYS: FilterKey[] = ['decade', 'score', 'picture', 'age'];
+export type FilterKey = 'decade' | 'score' | 'picture' | 'age' | 'label' | 'collection';
+export const FILTER_KEYS: FilterKey[] = ['decade', 'score', 'picture', 'age', 'label', 'collection'];
 /** The values chosen of each filter; none of one narrows nothing by it. */
 export type Filters = Record<FilterKey, string[]>;
-export const NO_FILTERS: Filters = { decade: [], score: [], picture: [], age: [] };
+export const NO_FILTERS: Filters = { decade: [], score: [], picture: [], age: [], label: [], collection: [] };
+
+/** A title's own labels and the collections it is in, by name: they are kept apart from the library (organise.ts). */
+export type Own<T> = (title: T) => { label: string[]; collection: string[] };
 
 interface Picture {
   width?: number | null;
@@ -50,14 +53,17 @@ function pictureOf(p: Picture): string[] {
 }
 
 /** A title's values of each filter: none where nothing is known of it. A film has the pictures of all its versions. */
-export function valuesOf(t: Filterable): Filters {
+export function valuesOf<T extends Filterable>(t: T, own?: Own<T>): Filters {
   const score = scoreOf(t.rating);
   const age = t.certification?.trim();
+  const mine = own?.(t);
   return {
     decade: t.year ? [String(Math.floor(t.year / 10) * 10)] : [],
     score: score ? [score] : [],
     picture: [...new Set((t.versions?.length ? t.versions : [t]).flatMap(pictureOf))],
     age: age ? [age] : [],
+    label: mine?.label ?? [],
+    collection: mine?.collection ?? [],
   };
 }
 
@@ -65,8 +71,8 @@ const fits = (values: Filters, chosen: Filters, but?: FilterKey) =>
   FILTER_KEYS.every((key) => key === but || chosen[key].length === 0 || chosen[key].some((v) => values[key].includes(v)));
 
 /** Only the titles that have one of the chosen values of every filter in use. */
-export function narrow<T extends Filterable>(titles: T[], chosen: Filters): T[] {
-  return FILTER_KEYS.every((key) => chosen[key].length === 0) ? titles : titles.filter((t) => fits(valuesOf(t), chosen));
+export function narrow<T extends Filterable>(titles: T[], chosen: Filters, own?: Own<T>): T[] {
+  return FILTER_KEYS.every((key) => chosen[key].length === 0) ? titles : titles.filter((t) => fits(valuesOf(t, own), chosen));
 }
 
 const numbered = new Intl.Collator(undefined, { numeric: true });
@@ -75,6 +81,7 @@ function inOrder(key: FilterKey, values: string[]): string[] {
   if (key === 'decade') return values.sort((a, b) => Number(b) - Number(a));
   if (key === 'score') return SCORES.filter((v) => values.includes(v));
   if (key === 'picture') return PICTURES.filter((v) => values.includes(v));
+  if (key === 'label' || key === 'collection') return values.sort(numbered.compare);
   const known = (v: string) => (AGES.indexOf(v) + 1 || AGES.length + 1);
   return values.sort((a, b) => known(a) - known(b) || numbered.compare(a, b));
 }
@@ -89,10 +96,11 @@ function labelOf(key: FilterKey, value: string): string {
 /**
  * What each filter offers for these titles: every value any of them has, in its own order, with how many titles it
  * would leave while the other filters stay as they are. A filter with fewer than two values has nothing to choose
- * from and offers none.
+ * from and offers none; the person's own labels and collections are offered from the first one, since a title may
+ * have none.
  */
-export function filterOptions(titles: Filterable[], chosen: Filters): Record<FilterKey, FilterOption[]> {
-  const all = titles.map(valuesOf);
+export function filterOptions<T extends Filterable>(titles: T[], chosen: Filters, own?: Own<T>): Record<FilterKey, FilterOption[]> {
+  const all = titles.map((t) => valuesOf(t, own));
   const out = {} as Record<FilterKey, FilterOption[]>;
   for (const key of FILTER_KEYS) {
     const counts = new Map<string, number>();
@@ -101,7 +109,7 @@ export function filterOptions(titles: Filterable[], chosen: Filters): Record<Fil
       for (const v of values[key]) counts.set(v, (counts.get(v) ?? 0) + (counted ? 1 : 0));
     }
     const options = inOrder(key, [...counts.keys()]).map((value) => ({ value, label: labelOf(key, value), count: counts.get(value) ?? 0 }));
-    out[key] = options.length > 1 ? options : [];
+    out[key] = options.length > (key === 'label' || key === 'collection' ? 0 : 1) ? options : [];
   }
   return out;
 }

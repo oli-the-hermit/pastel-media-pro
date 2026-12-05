@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Combobox, EmptyState, FilterChips, FilterMenu, FilterToggle, IconButton, IconFileVideo, IconMonitor, IconUser, IconWarning, MediaRow, SegmentedControl, TextButton, type ComboboxOption } from '@pastel-studio/react';
+import { Combobox, EmptyState, FilterChips, FilterMenu, FilterToggle, IconButton, IconFileVideo, IconLayers, IconMonitor, IconTag, IconUser, IconWarning, MediaRow, SegmentedControl, TextButton, type ComboboxOption } from '@pastel-studio/react';
 import { strings } from '../strings';
 import { useHistory } from './history';
 import { AddButtons } from './LibraryFolders';
-import { EMPTY_LIBRARY, usePosters, type Library } from './library';
+import { EMPTY_LIBRARY, usePosters, type LibSeries, type LibVideo, type Library } from './library';
+import { matcher } from './listing';
+import { collectionsOf, countsOf, labelsOf, useOrganise, type OrgTitle } from './organise';
+import { SelectButton, SelectionActions, useSelecting } from './Selecting';
 import { LookDialog } from './LookDialog';
 import { refreshOnline, useOnline, usePeople } from './online';
 import { useRemembered } from './remember';
@@ -11,7 +14,7 @@ import { SortMenu } from './SortMenu';
 import { FILTER_KEYS, NO_FILTERS, NO_VIEW, anyFilter, filterOptions, narrow, offered, restoreView, type FilterKey, type ShelfView } from './browse';
 import {
   SERIES_SORTS, STREAMING_SECTIONS, VIDEO_SORTS, WATCH_FILTERS, categoriesIn, inCategory, keep, searchEpisodes, searchStreaming, seriesState, shelve, sortSeries,
-  sortVideos, suggestStreaming, videoState, withPeople, type Category, type StreamingSection, type VideoSort, type Watch,
+  sortVideos, suggestStreaming, videoState, withPeople, type AlsoBy, type Category, type StreamingSection, type VideoSort, type Watch,
 } from './streaming';
 import { StreamingHome, type OpenTitle } from './StreamingHome';
 import { useTitles } from './useTitles';
@@ -101,9 +104,17 @@ export function StreamingPage({ library }: { library: Library | null }) {
   // A title's page closes with the focus back on the tile that opened it, so a keyboard user keeps their place.
   const stack = useTitles({ library, shelves, history, backLabel: BACK[section] });
   const { openPerson } = stack;
-  // Titles are found by their people too: by a director, or someone of the cast.
+  // Titles are found by their people too: by a director, or someone of the cast; and by the person's own labels and collections.
   const people = usePeople(query);
-  const found = useMemo(() => withPeople(searchStreaming(shelves, query), shelves, people), [shelves, query, people]);
+  const org = useOrganise();
+  const ownOfVideo = useMemo(() => (v: LibVideo) => ({ label: labelsOf(org, { video: v }), collection: collectionsOf(org, { video: v }).map((c) => c.name) }), [org]);
+  const ownOfSeries = useMemo(() => (s: LibSeries) => ({ label: labelsOf(org, { series: s }), collection: collectionsOf(org, { series: s }).map((c) => c.name) }), [org]);
+  const also = useMemo<AlsoBy | undefined>(() => {
+    if (org.tags.length + org.members.length === 0) return undefined;
+    const words = (own: { label: string[]; collection: string[] }) => [...own.label, ...own.collection].join(' ');
+    return { video: (v) => words(ownOfVideo(v)), series: (s) => words(ownOfSeries(s)) };
+  }, [org, ownOfVideo, ownOfSeries]);
+  const found = useMemo(() => withPeople(searchStreaming(shelves, query, also), shelves, people), [shelves, query, people, also]);
 
   const orders = section === 'series' ? SERIES_SORTS : VIDEO_SORTS;
   const sort = section !== 'home' && orders.includes(sorts[section]) ? sorts[section] : 'az';
@@ -141,15 +152,35 @@ export function StreamingPage({ library }: { library: Library | null }) {
   // The filters of the open shelf: what they offer for what is listed, and what of the chosen is still offered.
   const asking = view.filters;
   const choices = useMemo(
-    () => filterOptions(section === 'movies' ? listed.films : section === 'series' ? listed.series : section === 'clips' ? listed.clips : [], asking),
-    [listed, section, asking],
+    () =>
+      section === 'series'
+        ? filterOptions(listed.series, asking, ownOfSeries)
+        : filterOptions(section === 'movies' ? listed.films : section === 'clips' ? listed.clips : [], asking, ownOfVideo),
+    [listed, section, asking, ownOfVideo, ownOfSeries],
   );
   const chosen = useMemo(() => offered(asking, choices), [asking, choices]);
-  const films = useMemo(() => sortVideos(narrow(listed.films, section === 'movies' ? chosen : NO_FILTERS), sort, history), [listed, chosen, section, sort, history]);
-  const clips = useMemo(() => sortVideos(narrow(listed.clips, section === 'clips' ? chosen : NO_FILTERS), sort, history), [listed, chosen, section, sort, history]);
-  const series = useMemo(() => sortSeries(narrow(listed.series, section === 'series' ? chosen : NO_FILTERS), sort, history), [listed, chosen, section, sort, history]);
+  const films = useMemo(() => sortVideos(narrow(listed.films, section === 'movies' ? chosen : NO_FILTERS, ownOfVideo), sort, history), [listed, chosen, section, sort, history, ownOfVideo]);
+  const clips = useMemo(() => sortVideos(narrow(listed.clips, section === 'clips' ? chosen : NO_FILTERS, ownOfVideo), sort, history), [listed, chosen, section, sort, history, ownOfVideo]);
+  const series = useMemo(() => sortSeries(narrow(listed.series, section === 'series' ? chosen : NO_FILTERS, ownOfSeries), sort, history), [listed, chosen, section, sort, history, ownOfSeries]);
+
+  // Several titles of the open shelf can be ticked, to act on them together.
+  const shown = useMemo<OrgTitle[]>(
+    () => (section === 'movies' ? films.map((video) => ({ video })) : section === 'clips' ? clips.map((video) => ({ video })) : section === 'series' ? series.map((s) => ({ series: s })) : []),
+    [section, films, clips, series],
+  );
+  const selecting = useSelecting(shown);
 
   const titles = useMemo(() => suggestStreaming(shelves, query), [shelves, query]);
+  // The person's own labels and collections, found by their names: each opens its page.
+  const yours = useMemo(() => {
+    const match = matcher(query);
+    if (!match || org.labels.length + org.collections.length === 0) return [];
+    const counts = countsOf(org, shelves);
+    return [
+      ...org.labels.filter((l) => match(l.name)).slice(0, 4).map((l) => ({ id: `label:${l.name}`, label: l.name, detail: strings.organise.labelDetail(counts.labels.get(l.name) ?? 0), icon: <IconTag size={16} /> })),
+      ...org.collections.filter((c) => match(c.name)).slice(0, 4).map((c) => ({ id: `collection:${c.id}`, label: c.name, detail: strings.organise.collectionDetail(counts.collections.get(c.id) ?? 0), icon: <IconLayers size={16} /> })),
+    ];
+  }, [org, shelves, query]);
   const art = usePosters(
     useMemo(() => [...titles.map((t) => t.picture), ...people.slice(0, 4).map((p) => p.face)], [titles, people]),
     'tile',
@@ -172,8 +203,9 @@ export function StreamingPage({ library }: { library: Library | null }) {
         icon: <IconUser size={16} />,
         picture: art[titles.length + i] ?? null,
       })),
+      ...yours.map((y) => ({ ...y, group: strings.streaming.yours })),
     ],
-    [titles, people, art],
+    [titles, people, art, yours],
   );
 
   // A series is kept by its key: its id is its place in the list, which changes with the library.
@@ -189,6 +221,8 @@ export function StreamingPage({ library }: { library: Library | null }) {
       openPerson(someone);
       return;
     }
+    if (option.id.startsWith('label:')) return stack.openLabel(id);
+    if (option.id.startsWith('collection:')) return stack.openCollection(Number(id));
     if (option.id.startsWith('episode:')) {
       // An episode opens on its own page, over its series'.
       const [series, episode] = id.split('\n');
@@ -207,9 +241,9 @@ export function StreamingPage({ library }: { library: Library | null }) {
   const nothing = <EmptyState>{strings.streaming.nothingFound(query.trim())}</EmptyState>;
   const openVideo = (v: { id: string }) => open({ kind: 'video', id: v.id }, v.id);
   const openSeries = (s: { id: string }) => open({ kind: 'series', id: s.id }, s.id);
-  const filmsGrid = <VideoGrid videos={films} history={history} label={strings.streaming.views.movies.label} onOpen={openVideo} />;
-  const seriesGrid = <SeriesGrid series={series} history={history} label={strings.streaming.views.series.label} onOpen={openSeries} />;
-  const clipsGrid = <VideoGrid videos={clips} history={history} label={strings.streaming.views.clips.label} onOpen={openVideo} />;
+  const filmsGrid = <VideoGrid videos={films} history={history} label={strings.streaming.views.movies.label} onOpen={openVideo} selecting={selecting} />;
+  const seriesGrid = <SeriesGrid series={series} history={history} label={strings.streaming.views.series.label} onOpen={openSeries} selecting={selecting} />;
+  const clipsGrid = <VideoGrid videos={clips} history={history} label={strings.streaming.views.clips.label} onOpen={openVideo} selecting={selecting} />;
 
   let content;
   if (section === 'home' && library.movies.length === 0 && library.series.length === 0) {
@@ -224,6 +258,7 @@ export function StreamingPage({ library }: { library: Library | null }) {
         onHero={setHero}
         onOpen={open}
         onSaga={stack.openSaga}
+        onCollection={(id) => stack.openCollection(id)}
         onSeeAll={(to, how) => {
           // The whole of that shelf, in the row's order or on its category.
           setKept({ watch: 'all', shelves: { ...views.shelves, [to]: { ...NO_VIEW, category: how.category ?? 'all' } } });
@@ -280,7 +315,16 @@ export function StreamingPage({ library }: { library: Library | null }) {
     <div className="mp-streaming">
       <div className="mp-page-controls">
         <div className="mp-page-head">
-          <SegmentedControl options={SECTIONS} value={section} onChange={setSection} ariaLabel={strings.streaming.viewsLabel} />
+          <SegmentedControl
+            options={SECTIONS}
+            value={section}
+            onChange={(to) => {
+              // A selection is of one shelf.
+              selecting.stop();
+              setSection(to);
+            }}
+            ariaLabel={strings.streaming.viewsLabel}
+          />
         </div>
         {(section === 'movies' || section === 'series') && tabs.length > 0 && (
           <FilterChips
@@ -304,6 +348,7 @@ export function StreamingPage({ library }: { library: Library | null }) {
             onPick={pick}
             placeholder={strings.streaming.search}
           />
+          {section !== 'home' && shown.length > 0 ? <SelectButton selecting={selecting} /> : undefined}
           <LookButton />
           <AddButtons preset="movies" icons />
         </div>
@@ -334,6 +379,7 @@ export function StreamingPage({ library }: { library: Library | null }) {
         )}
       </div>
       {content}
+      {section !== 'home' ? <SelectionActions selecting={selecting} /> : undefined}
     </div>
   );
 }

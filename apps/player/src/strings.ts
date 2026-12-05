@@ -35,6 +35,8 @@ export const strings = {
     search: 'Search films, series, episodes, clips, people',
     /** The headings in the search's suggestions, and over what a search finds on Home. */
     kinds: { film: 'Films', series: 'Series', episode: 'Episodes', clip: 'Clips' },
+    /** The person's own, found by their names. */
+    yours: 'Your labels and collections',
     watchLabel: 'Show',
     watch: { all: 'All', unwatched: 'Not watched', progress: 'In progress', watched: 'Watched' },
     /** The tabs of Movies and Series. TMDB pairs some genres of series (the last three). */
@@ -94,7 +96,7 @@ export const strings = {
   },
   /** What a shelf is narrowed by: one chip each, with a ticked list. */
   browse: {
-    filters: { decade: 'Decade', score: 'Score', picture: 'Picture', age: 'Age rating' },
+    filters: { decade: 'Decade', score: 'Score', picture: 'Picture', age: 'Age rating', label: 'Labels', collection: 'Collections' },
     decade: (start: string) => `${start}s`,
     scores: { '8': '8 and up', '7': '7 to 8', '6': '6 to 7', low: 'Under 6' },
     pictures: { '4k': '4K', fhd: 'Full HD', hd: 'HD', sd: 'SD', hdr: 'HDR' },
@@ -325,7 +327,7 @@ export const strings = {
   /** The Library page: what a person made and kept. */
   mine: {
     sectionsLabel: 'Library sections',
-    sections: { overview: 'Overview', watchlists: 'Watchlists', playlists: 'Playlists', saved: 'Saved', history: 'History' },
+    sections: { overview: 'Overview', watchlists: 'Watchlists', collections: 'Collections', labels: 'Labels', playlists: 'Playlists', saved: 'Saved', history: 'History' },
     saved: { titles: 'Films & series', albums: 'Albums', songs: 'Liked songs' },
     history: { continuing: 'Continue watching', videos: 'Watched', songs: 'Listened to' },
     savedTitles: 'Saved films & series',
@@ -373,6 +375,60 @@ export const strings = {
     count: (n: number) => (n === 1 ? '1 watchlist' : `${n} watchlists`),
     none: 'Lists of films and series, for a night or for later: “Friday’s horror night”.',
     empty: 'Nothing in it yet. Search above to add films and series, or use the list button on a title’s page.',
+  },
+  /** A person's own labels and collections (as Pastel Studio Pro's). TMDB's film groups are "sagas", not collections. */
+  organise: {
+    labels: 'Labels',
+    collections: 'Collections',
+    label: 'Label',
+    collection: 'Collection',
+    /** In a menu, where they open a dialog. */
+    labelsMenu: 'Labels…',
+    collectionsMenu: 'Add to collection…',
+    labelsFor: (what: string) => `Labels for ${what}`,
+    collectionsFor: (what: string) => `Collections for ${what}`,
+    one: (name: string) => `“${name}”`,
+    findLabel: 'Find a label, or type a new one',
+    findCollection: 'Find a collection, or type a new one',
+    done: 'Done',
+    edit: 'Edit',
+    editFor: (name: string) => `Edit the labels and collections of ${name}`,
+    newLabel: 'New label',
+    newCollection: 'New collection',
+    labelExample: 'To rewatch',
+    collectionExample: 'Rainy day',
+    renameLabel: 'Rename label',
+    renameCollection: 'Rename collection',
+    rename: 'Rename…',
+    delete: 'Delete…',
+    pin: 'Pin to Home',
+    unpin: 'Unpin from Home',
+    deleteLabel: 'Delete label',
+    deleteCollection: 'Delete collection',
+    deleteLabelMessage: (name: string) => `Delete the label “${name}”? It is taken off every title that has it. The titles stay in your library.`,
+    deleteCollectionMessage: (name: string) => `Delete “${name}”? Its films and series stay in your library.`,
+    taken: 'That name is already used.',
+    menuOf: (name: string) => `More for ${name}`,
+    noLabels: 'Labels are your own words for titles: “To rewatch”, “With the kids”. Give one from a title’s menu.',
+    noCollections: 'Collections are your own groups of films, series and clips: “Rainy day”. Add to one from a title’s menu.',
+    emptyLabel: 'No title has this label now.',
+    emptyCollection: 'Nothing is in this collection yet. Add films, series and clips from their menu, or select several on a shelf.',
+    pinned: 'Pinned',
+    /** Selecting several titles on a shelf. */
+    select: 'Select several',
+    stopSelecting: 'Stop selecting',
+    selected: (n: number) => (n === 0 ? 'Select titles' : `${n} selected`),
+    markWatched: 'Mark as watched',
+    save: 'Save',
+    watchlist: 'Add to a watchlist',
+    saved: (n: number) => (n === 1 ? 'Saved 1 title.' : `Saved ${n} titles.`),
+    watched: (n: number) => (n === 1 ? 'Marked 1 title as watched.' : `Marked ${n} titles as watched.`),
+    addedTo: (n: number, name: string) => (n === 1 ? `Added 1 title to “${name}”.` : `Added ${n} titles to “${name}”.`),
+    /** In the search's suggestions. */
+    countLabels: (n: number) => (n === 1 ? '1 label' : `${n} labels`),
+    countCollections: (n: number) => (n === 1 ? '1 collection' : `${n} collections`),
+    labelDetail: (n: number) => (n === 1 ? 'Label · 1 title' : `Label · ${n} titles`),
+    collectionDetail: (n: number) => (n === 1 ? 'Collection · 1 title' : `Collection · ${n} titles`),
   },
   /** A title's files. */
   versions: {
