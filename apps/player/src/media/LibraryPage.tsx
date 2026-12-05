@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import {
   Button, Combobox, ConfirmModal, EmptyState, FilterChips, IconBookmark, IconEdit, IconFileVideo, IconHeart, IconMonitor, IconMusic, IconPlay, IconPlus, IconTrash,
   IconButton, IconCheck, ListRow, MediaRow, Menu, Modal, SegmentedControl, TextButton, TitleGrid, TitleTile, type ComboboxOption, type MenuItem,
@@ -41,7 +41,7 @@ const nameOf = (p: HomePick) => (p.series ? p.series.title || strings.videos.unk
  * A title that was started: a wide tile that plays where it was left, with Play and what else can be done about it
  * over its picture, as on Home (its page, watched, saved, a watchlist, off Continue watching).
  */
-function ContinueTile({ pick, history, onOpen }: { pick: HomePick; history: History; onOpen: (pick: HomePick) => void }) {
+function ContinueTile({ pick, history, onOpen, ...rest }: { pick: HomePick; history: History; onOpen: (pick: HomePick) => void } & Pick<ButtonHTMLAttributes<HTMLButtonElement>, 'tabIndex'>) {
   const playback = usePlayback();
   const notify = useNotify();
   const hide = () => void setSaved('hide', hideKey(pick), true).then(() => notify(strings.mine.hidden(nameOf(pick)), 'info'), (e) => notify(strings.playlists.failed(String(e)), 'error'));
@@ -55,12 +55,13 @@ function ContinueTile({ pick, history, onOpen }: { pick: HomePick; history: Hist
       subtitle={[pick.series ? strings.videos.episodeShort(pick.video.season, pick.video.episode) : '', leftLabel(pick.video, history)].filter(Boolean).join(' · ') || undefined}
       quick={{ series: pick.series, onOpen: () => onOpen(pick), onHide: hide }}
       onClick={() => playback.playVideo(pick.video, { source: pick.series && { series: pick.series } })}
+      {...rest}
     />
   );
 }
 
 /** A watchlist as a tile: its name, how many titles, and the posters of its first four. */
-function WatchlistTile({ list, shelves, onOpen, ...rest }: { list: Watchlist; shelves: Shelves; onOpen: () => void }) {
+function WatchlistTile({ list, shelves, onOpen, ...rest }: { list: Watchlist; shelves: Shelves; onOpen: () => void } & Pick<ButtonHTMLAttributes<HTMLButtonElement>, 'tabIndex'>) {
   const titles = useMemo(() => titlesOf(list.items, shelves.films, shelves.series), [list, shelves]);
   const posters = usePosters(titles.slice(0, 4).map((t) => (t.film ? (t.film.poster ?? t.film.backdrop) : (t.series.poster ?? t.series.backdrop))), 'tile');
   return (
@@ -131,7 +132,7 @@ function OpenWatchlist({ list, shelves, onOpen, onBack }: { list: Watchlist; she
   return (
     <div className="mp-page">
       <div className="mp-page-head">
-        <TextButton onClick={onBack} autoFocus>
+        <TextButton onClick={onBack} autoFocus data-back>
           {strings.watchlists.all}
         </TextButton>
         <Combobox
@@ -194,7 +195,12 @@ function playedOf(library: Library, history: History, kind: 'videos' | 'songs'):
     for (const path of copyPaths(m)) videos.set(path, { video: m });
     for (const v of m.versions ?? []) for (const path of copyPaths(asVersion(m, v))) videos.set(path, { video: asVersion(m, v) });
   }
-  for (const series of library.series) for (const e of series.episodes) videos.set(e.path, { video: e, series });
+  for (const series of library.series) {
+    for (const e of series.episodes) {
+      for (const path of copyPaths(e)) videos.set(path, { video: e, series });
+      for (const v of e.versions ?? []) for (const path of copyPaths(asVersion(e, v))) videos.set(path, { video: asVersion(e, v), series });
+    }
+  }
   const songs = new Map(library.tracks.map((t) => [t.path, t]));
   // A film in parts is listed once, by its part played last, with what was watched of the whole film.
   const listed = new Set<string>();
@@ -299,6 +305,16 @@ function PlayedList({ list, history, onOpen }: { list: Played[]; history: Histor
  */
 export function LibraryPage({ library }: { library: Library }) {
   const [section, setSection] = useRemembered<Section>('pastelmedia_library_section', 'overview', (v) => SECTIONS.some((s) => s.value === v));
+  // Playlists is another page's tree, so the sections are drawn anew there: a section chosen with the keyboard keeps
+  // the focus on its button all the same.
+  const keepInSections = useRef(false);
+  useEffect(() => {
+    if (!keepInSections.current) return;
+    keepInSections.current = false;
+    if (document.activeElement !== document.body) return;
+    const chosen = Array.from(document.querySelectorAll<HTMLElement>('[data-mp-sections] [role="radio"][aria-checked="true"]'));
+    chosen.find((radio) => !radio.closest('[data-mp-page="idle"], [hidden], [inert]'))?.focus();
+  }, [section]);
   const [savedView, setSavedView] = useRemembered<SavedView>('pastelmedia_library_saved', 'titles', (v) => SAVED.some((s) => s.value === v));
   const [historyView, setHistoryView] = useRemembered<HistoryView>('pastelmedia_library_history', 'continuing', (v) => HISTORY.some((s) => s.value === v));
   const history = useHistory();
@@ -351,7 +367,16 @@ export function LibraryPage({ library }: { library: Library }) {
 
   const head = (
     <div className="mp-page-head">
-      <SegmentedControl options={SECTIONS} value={section} onChange={setSection} ariaLabel={strings.mine.sectionsLabel} />
+      <SegmentedControl
+        options={SECTIONS}
+        value={section}
+        onChange={(to) => {
+          keepInSections.current = !!document.activeElement?.closest('[data-mp-sections]');
+          setSection(to);
+        }}
+        ariaLabel={strings.mine.sectionsLabel}
+        data-mp-sections=""
+      />
     </div>
   );
   const page = (controls: ReactNode, content: ReactNode) => (

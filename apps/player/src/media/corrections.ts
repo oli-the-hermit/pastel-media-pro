@@ -59,6 +59,24 @@ export const unmarkVideo = (path: string) => invoke<void>('video_unmark', { path
 export const standAlone = (path: string) => invoke<void>('video_stand_alone', { path });
 /** Files that are not versions of the title they are in get one of their own: together, or each alone. */
 export const splitFiles = (paths: string[], together: boolean, name: string) => invoke<void>('files_split', { paths, together, name: name.trim() || null, year: null });
+/** Files leave the title they are in and become versions of the film `host` is the files of: one step. */
+export const moveFiles = (paths: string[], host: string[]) => invoke<void>('files_move', { paths, host });
+/** Copies of an episode are listed as episodes of their own; or, with `apart` false, with its other copies again. */
+export const episodeApart = (paths: string[], apart: boolean) => invoke<void>('episode_apart', { paths, apart });
+/** Remove from the library: the files are forgotten, never deleted. How many were in it. */
+export const removeFiles = (paths: string[]) => invoke<number>('file_remove', { paths });
+/** Removed files are in the library again, as they were. */
+export const restoreFiles = (paths: string[]) => invoke<number>('file_restore', { paths });
+/** A file that was removed from the library (it is still on the disk, unless `missing`). */
+export interface Removed {
+  path: string;
+  fileName: string;
+  kind: 'video' | 'audio';
+  /** Seconds since 1970. */
+  removedAt: number;
+  missing: boolean;
+}
+export const removedFiles = () => invoke<Removed[]>('removed_list', {});
 /** Another title's files are versions of this one. */
 export const joinFiles = (host: string[], paths: string[]) => invoke<void>('files_join', { host, paths });
 /** Files are the parts of one copy of a film, in this order; or, with `parts` false, no parts, whatever their names say. */

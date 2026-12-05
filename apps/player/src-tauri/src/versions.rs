@@ -80,6 +80,32 @@ pub fn join(conn: &Connection, host: &[i64], files: &[i64]) -> rusqlite::Result<
     Ok(())
 }
 
+/// Takes files out of the title they are in and puts them with another film, as its versions: one step for what
+/// was two (out to a title of their own, then joined from the other film's side). The parts of a copy stay its
+/// parts when all of them move.
+pub fn move_to(conn: &Connection, files: &[i64], host: &[i64]) -> rusqlite::Result<()> {
+    let files: Vec<i64> = files.iter().copied().filter(|id| !host.contains(id)).collect();
+    if files.is_empty() || host.is_empty() {
+        return Ok(());
+    }
+    split(conn, &files, true, None, None)?;
+    join(conn, host, &files)
+}
+
+/// Copies of an episode that are listed as episodes of their own, or (`on` false) with the other copies again. An
+/// episode's copies are the files of its series that say its season and number (`library::group_episodes`); this is
+/// the person's word over that. The file stays the episode it is: only how it is listed changes.
+pub fn apart(conn: &Connection, files: &[i64], on: bool) -> rusqlite::Result<()> {
+    for id in files {
+        if on {
+            put_in(conn, *id, &format!("apart:{id}"))?;
+        } else {
+            conn.execute("UPDATE file_titles SET title = NULL WHERE file_id = ?1 AND title LIKE 'apart:%'", [id])?;
+        }
+    }
+    Ok(())
+}
+
 /// What a version is called; nothing for what its file says.
 pub fn label(conn: &Connection, id: i64, label: Option<&str>) -> rusqlite::Result<()> {
     conn.execute("INSERT INTO file_titles(file_id, label) VALUES (?1, ?2) ON CONFLICT(file_id) DO UPDATE SET label = excluded.label", params![id, written(label)]).map(|_| ())
@@ -131,6 +157,18 @@ pub async fn files_split(app: AppHandle, paths: Vec<String>, together: bool, nam
 #[tauri::command]
 pub async fn files_join(app: AppHandle, host: Vec<String>, paths: Vec<String>) -> Result<(), String> {
     change(&app, |conn| join(conn, &ids(conn, &host)?, &ids(conn, &paths)?).map_err(|e| e.to_string()))
+}
+
+/// The files leave their title and become versions of the film `host` is the files of.
+#[tauri::command]
+pub async fn files_move(app: AppHandle, paths: Vec<String>, host: Vec<String>) -> Result<(), String> {
+    change(&app, |conn| move_to(conn, &ids(conn, &paths)?, &ids(conn, &host)?).map_err(|e| e.to_string()))
+}
+
+/// Copies of an episode are listed on their own (`apart`), or with its other copies again.
+#[tauri::command]
+pub async fn episode_apart(app: AppHandle, paths: Vec<String>, apart: bool) -> Result<(), String> {
+    change(&app, |conn| self::apart(conn, &ids(conn, &paths)?, apart).map_err(|e| e.to_string()))
 }
 
 #[tauri::command]
@@ -198,6 +236,22 @@ mod tests {
         // Into one that was put together before
         join(&conn, &[4, 2], &[3]).unwrap();
         assert_eq!(titles(&conn)[2], (3, Some("own:1".into())));
+    }
+
+    #[test]
+    fn a_file_moves_from_one_film_to_another_in_one_step() {
+        let conn = four();
+        // 3 was taken for a copy of film 7; it is a copy of film 9, which file 4 is
+        move_to(&conn, &[3], &[4]).unwrap();
+        assert_eq!(titles(&conn), [(3, Some("own:4".into())), (4, Some("own:4".into()))]);
+        assert_eq!(state(&conn, 3), Some(("chosen".into(), Some("tmdb:9".into()), 0)), "asked by the number of the film it joined");
+        assert_eq!((state(&conn, 1).unwrap().1.as_deref(), state(&conn, 4).unwrap().2), (Some("tmdb:7"), 5), "the film it left and the one it joined stay as they were");
+        let left: i64 = conn.query_row("SELECT count(*) FROM metadata WHERE file_id = 3 AND external_id = 'tmdb:7'", [], |r| r.get(0)).unwrap();
+        assert_eq!(left, 0, "what was found for the film it left is not its own");
+        // Into the film it is already in, or with nothing to move: nothing happens
+        move_to(&conn, &[4], &[4, 3]).unwrap();
+        move_to(&conn, &[], &[1]).unwrap();
+        assert_eq!(titles(&conn).len(), 2);
     }
 
     /// A film on two discs, twice (a small copy and a large one), and a film in one file beside them.

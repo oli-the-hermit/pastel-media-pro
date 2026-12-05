@@ -27,7 +27,7 @@ pub struct Look {
     pub reasons: Vec<String>,
 }
 
-const MOVIES: &str = "FROM lookups l JOIN files f ON l.kind = 'movie' AND l.key = CAST(f.id AS TEXT) AND f.missing = 0 JOIN videos v ON v.file_id = f.id
+const MOVIES: &str = "FROM lookups l JOIN files f ON l.kind = 'movie' AND l.key = CAST(f.id AS TEXT) AND f.missing = 0 AND f.removed_at IS NULL JOIN videos v ON v.file_id = f.id
      LEFT JOIN overrides o ON o.file_id = f.id LEFT JOIN metadata m ON m.file_id = f.id AND m.source = 'tmdb'
      WHERE l.seen_ok = 0 AND (l.state = 'none' OR (l.state = 'matched' AND l.look = 1)) AND COALESCE(o.kind, 'movie') = 'movie'";
 
@@ -327,7 +327,7 @@ static ASKED_AGAIN: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::n
 #[tauri::command]
 pub async fn episode_get(app: AppHandle, path: String) -> Result<Option<EpisodeInfo>, String> {
     let lib = library::library_get(app.clone()).await?;
-    let Some((key, e)) = lib.series.iter().find_map(|s| Some((s.key.clone(), s.episodes.iter().find(|e| e.path == path)?))) else { return Ok(None) };
+    let Some((key, e)) = lib.series.iter().find_map(|s| Some((s.key.clone(), s.episodes.iter().find(|e| e.path == path || e.files().iter().any(|f| f.path == path))?))) else { return Ok(None) };
     let Some(file_id) = edits::file_id(&e.id) else { return Ok(None) };
     let (found, old) = {
         let db = app.state::<Db>();

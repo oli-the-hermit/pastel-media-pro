@@ -47,6 +47,8 @@ export function useSelecting(listed: readonly OrgTitle[]): Selecting {
       const el = e.target as HTMLElement | null;
       if (e.defaultPrevented || el?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"], [role="menu"], [role="listbox"]')) return;
       if (e.key === 'Escape') {
+        // Used here: the page under this one stays (Esc is also Back, `shell/pageKeys.ts`).
+        e.preventDefault();
         clear();
         setOn(false);
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
@@ -101,7 +103,7 @@ export function SelectionActions({ selecting, more }: { selecting: Selecting; /*
       return filmSaved(saved, t.video) ? Promise.resolve() : setSaved('film', t.video.id, true);
     }).then(() => notify(strings.organise.saved(titles.length), 'success'), failed);
   const watched = () =>
-    void markPlays(titles.flatMap((t) => (t.series ? t.series.episodes.map((e) => e.path) : copyPaths(t.video))), true).then(() => notify(strings.organise.watched(titles.length), 'success'), failed);
+    void markPlays(titles.flatMap((t) => (t.series ? t.series.episodes.flatMap(copyPaths) : copyPaths(t.video))), true).then(() => notify(strings.organise.watched(titles.length), 'success'), failed);
   const toList: MenuItem[] = [
     { key: 'new', label: strings.watchlists.newMenu, onSelect: () => watchlistDialogs.create() },
     ...(lists.length > 0 ? [{ key: 'divider', divider: true as const }] : []),

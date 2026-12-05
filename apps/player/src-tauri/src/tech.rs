@@ -69,7 +69,7 @@ pub fn keep(conn: &Connection, file_id: i64, mtime: i64, d: &Details) -> rusqlit
 pub fn next(conn: &Connection) -> Option<(i64, String, i64)> {
     conn.query_row(
         "SELECT f.id, f.path, f.mtime FROM videos v JOIN files f ON f.id = v.file_id LEFT JOIN file_tech k ON k.file_id = f.id
-         WHERE f.missing = 0 AND (k.file_id IS NULL OR k.mtime <> f.mtime OR k.version < ?1) ORDER BY f.id DESC LIMIT 1",
+         WHERE f.missing = 0 AND f.removed_at IS NULL AND (k.file_id IS NULL OR k.mtime <> f.mtime OR k.version < ?1) ORDER BY f.id DESC LIMIT 1",
         [VERSION],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )

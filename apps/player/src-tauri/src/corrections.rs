@@ -58,6 +58,9 @@ pub fn mark(conn: &Connection, files: &[(i64, Marked)], what: &Mark) -> Result<O
                     params![id, title.unwrap_or(&key), file.season, file.episode, format!("series:{key}")],
                 )
                 .map_err(failed)?;
+                // Said again what it is: kept apart from the copies of the episode it was, it is not from those of
+                // the one it is now.
+                crate::versions::apart(conn, &[*id], false).map_err(failed)?;
                 lookup::now_an_episode(conn, *id, &key);
             }
             Ok(Some(key))

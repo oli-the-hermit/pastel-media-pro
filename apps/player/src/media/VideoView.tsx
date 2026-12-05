@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, IconPrevious, IconSkip, IconViewList, isBlockingOverlayOpen, PlayerControl, VideoPlayer } from '@pastel-studio/react';
+import { Button, IconPrevious, IconSkip, IconViewList, isBlockingOverlayOpen, PlayerControl, SheetFrame, VideoPlayer } from '@pastel-studio/react';
 import { isDesktop } from '@pastel-studio/desktop';
+import { pageKeyFor } from '../shell/pageKeys';
 import { strings } from '../strings';
 import { engine } from './engine';
 import type { Library } from './library';
 import { usePlayback } from './playback';
+import { frameAt, useScrub } from './scrub';
 import { videoName } from './streaming';
 import { useTracks } from './useTracks';
 import { useUpNext } from './useUpNext';
@@ -24,6 +26,8 @@ function hex(cssColor: string): string {
 
 /** How long the controls stay after the last move or key, as the design system's players. */
 const IDLE_MS = 2600;
+/** How wide a frame is drawn over the timeline (an upright one, how tall): as large as it was made. */
+const SCRUB_SIZE = 240;
 
 /**
  * True once nothing has moved for a while, while a video plays: the player hides its controls and the pointer.
@@ -80,12 +84,15 @@ function useWatchingIdle(playing: boolean, held: boolean): boolean {
  * Full screen, kept by the page's root. The player's own would put a black sheet between the page and the picture,
  * which the engine draws behind the window; the root has none. The stylesheet then spreads the player over the page.
  */
-function useFullScreen(): { active: boolean; onToggle: () => void } {
+function useFullScreen(): { active: boolean; onToggle: () => void; leftAt: { current: number } } {
   const [active, setActive] = useState(false);
+  // When full screen was last left: the Esc that left it is not also a Back.
+  const leftAt = useRef(-Infinity);
   useEffect(() => {
     const root = document.documentElement;
     const sync = () => {
       const on = document.fullscreenElement === root;
+      if (!on) leftAt.current = performance.now();
       setActive(on);
       root.classList.toggle('mp-full-screen', on);
     };
@@ -100,8 +107,11 @@ function useFullScreen(): { active: boolean; onToggle: () => void } {
     if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
     else void document.documentElement.requestFullscreen?.().catch(() => {});
   }, []);
-  return { active, onToggle };
+  return { active, onToggle, leftAt };
 }
+
+/** A key that left full screen may still arrive after it: for this long it does nothing more. */
+const JUST_LEFT_MS = 400;
 
 /** How high the controls stand over the picture, about: subtitles move up out of their way while they show. */
 const DOCK = 120;
@@ -150,6 +160,22 @@ export function VideoView({ library = null, onBack }: VideoViewProps) {
     onPlay: (watched) => nextVideo && playVideo(nextVideo, { source: source ?? undefined, watched }),
     onStop: leave,
   });
+
+  // Esc and Backspace go back one layer, as on every page (ux.md §6): out of full screen first (Esc does that by
+  // itself in a browser), then the list of episodes, then the video, as its Back button.
+  const { leftAt } = fullscreen;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || isBlockingOverlayOpen() || pageKeyFor(e) !== 'back') return;
+      e.preventDefault();
+      if (document.fullscreenElement) return void document.exitFullscreen().catch(() => {});
+      if (performance.now() - leftAt.current < JUST_LEFT_MS) return;
+      if (episodes) setEpisodes(false);
+      else leave();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [episodes, leave, leftAt]);
 
   // The player's own keys (J, L, F, C, 0 to 9) work from the start, without a click on it first.
   useEffect(() => {
@@ -203,6 +229,15 @@ export function VideoView({ library = null, onBack }: VideoViewProps) {
 
   const chapters = useMemo(() => shownChapters(tracks.chapters), [tracks.chapters]);
   const skips = useMemo(() => skipsOf(tracks.chapters, media.duration), [tracks.chapters, media.duration]);
+  // Small frames of the video over the timeline, once the app has made them (scrub.rs): only the time until then.
+  const scrub = useScrub(video?.path);
+  const seekPreview = useMemo(() => {
+    if (!scrub) return undefined;
+    return (time: number) => {
+      const frame = frameAt(scrub, time);
+      return frame ? <SheetFrame src={scrub.urls[frame.sheet]} columns={scrub.columns} rows={frame.rows} index={frame.index} aspectRatio={scrub.width / scrub.height} size={SCRUB_SIZE} /> : null;
+    };
+  }, [scrub]);
   if (!video) return null;
   const now = media.currentTime;
   const skip = ready && !media.ended ? skips.find((s) => now >= s.from && now < s.to - 1 && (!idle || now - s.from < SKIP_SHOWN)) : undefined;
@@ -220,6 +255,7 @@ export function VideoView({ library = null, onBack }: VideoViewProps) {
         title={series ? video.episodeTitle || strings.videos.episodeNumber(video.episode, video.lastEpisode) : videoName(video)}
         overline={[series?.title, number].filter(Boolean).join(' · ') || (video.part ? strings.videos.partOf(video.part.index + 1, video.part.of) : undefined)}
         chapters={chapters.length > 0 ? chapters : undefined}
+        seekPreview={seekPreview}
         captions={tracks.captions}
         settings={tracks.settings}
         fullscreen={fullscreen}

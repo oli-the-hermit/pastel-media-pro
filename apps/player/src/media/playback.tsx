@@ -381,8 +381,9 @@ export function PlaybackProvider({ children, greet = true }: { children: React.R
 
   // What comes after and before the video: its film's next and previous part, or else where it was started from.
   const { nextVideo, previousVideo } = useMemo(() => {
-    if (video?.part) return { nextVideo: nextPart(video, 1), previousVideo: nextPart(video, -1) };
     const list = source?.series ? episodesOf(source.series) : (source?.list ?? []);
+    // After the last part of an episode in several files, its series goes on.
+    if (video?.part) return { nextVideo: nextPart(video, 1) ?? (source?.series ? neighbour(list, video, 1) : null), previousVideo: nextPart(video, -1) };
     return { nextVideo: video ? neighbour(list, video, 1) : null, previousVideo: video ? neighbour(list, video, -1) : null };
   }, [source, video]);
   const move = useCallback(

@@ -2,7 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { strings } from '../strings';
-import { EMPTY_LIBRARY, type LibVideo, type Library } from './library';
+import { EMPTY_LIBRARY, type LibVersion, type LibVideo, type Library } from './library';
 import { PlaybackProvider } from './playback';
 import { StreamingPage } from './StreamingPage';
 
@@ -22,6 +22,10 @@ const video = (title: string, more: Partial<LibVideo> = {}): LibVideo => ({
 const ep = (season: number, episode: number, episodeTitle: string | null = null) =>
   video('Dark', { season, episode, episodeTitle, fileName: `Dark.S0${season}E0${episode}.mkv`, path: `D:\\Videos\\Dark\\Dark.S0${season}E0${episode}.mkv` });
 
+/** A copy of the second episode of season 1, which is in two files. */
+const copy = (id: string, name: string, height: number): LibVersion => ({ id, path: `D:\\Videos\\Dark\\${name}`, fileName: name, duration: 3000, width: Math.round((height * 16) / 9), height, size: height * 1e6, missing: false, edition: null });
+const TWICE = [copy('v80', 'Dark.S01E02.2160p.mkv', 2160), copy('v81', 'Dark.S01E02.720p.mkv', 720)];
+
 const LIBRARY: Library = {
   ...EMPTY_LIBRARY,
   roots: ['D:\\Videos'],
@@ -36,7 +40,7 @@ const LIBRARY: Library = {
       ],
     }),
   ],
-  series: [{ id: 's0', title: 'Dark', episodes: [ep(0, 1, 'Behind the scenes'), ep(1, 1, 'Secrets'), ep(1, 2), ep(2, 1, 'Beginnings and Endings')] }],
+  series: [{ id: 's0', title: 'Dark', episodes: [ep(0, 1, 'Behind the scenes'), ep(1, 1, 'Secrets'), { ...ep(1, 2), path: TWICE[0].path, fileName: TWICE[0].fileName, width: 3840, height: 2160, versions: TWICE }, ep(2, 1, 'Beginnings and Endings')] }],
 };
 
 function open(view: 'movies' | 'series') {
@@ -150,6 +154,31 @@ describe('Streaming title pages', () => {
     await user.click(screen.getByRole('button', { name: 'Dark' }));
     expect(screen.getByRole('heading', { name: 'Dark' })).toBeTruthy();
     expect(screen.getByRole('combobox', { name: strings.videos.seasonLabel }).textContent).toContain(strings.videos.season(2));
+  });
+
+  it('lets an episode’s copy be chosen, each with what was watched of it', async () => {
+    const user = await open('series');
+    await user.click(within(screen.getByRole('list', { name: strings.streaming.views.series.label })).getAllByRole('button')[0]);
+    // Its row is one row, and says it has two copies
+    const row = screen.getByRole('button', { name: new RegExp(strings.videos.episodeRow(2, null)) });
+    expect(row.textContent).toContain(strings.versions.copies(2));
+    await user.click(row);
+    const pick = () => screen.getByRole('combobox', { name: strings.videos.versions(2) });
+    const badges = () => Array.from(document.querySelectorAll('.ps-title-header-badges .ps-media-badge'), (b) => b.textContent);
+    expect(pick().textContent).toContain('4K');
+    expect(badges()).toContain('4K');
+    // The large copy is marked as watched; the small one is not
+    await user.click(screen.getByRole('button', { name: strings.mine.markWatched }));
+    expect(screen.getByRole('button', { name: strings.mine.markUnwatched })).toBeTruthy();
+    await user.click(pick());
+    await user.click(screen.getByRole('option', { name: /720p/ }));
+    expect(badges()).toContain('HD');
+    expect(screen.getByRole('button', { name: strings.mine.markWatched })).toBeTruthy();
+    // Back at its series, the episode is watched: one of its copies was
+    await user.click(screen.getByRole('button', { name: 'Dark' }));
+    expect(screen.getByRole('button', { name: new RegExp(strings.videos.episodeRow(2, null)) }).textContent).toContain(strings.videos.watched);
+    await user.click(screen.getByRole('button', { name: new RegExp(strings.videos.episodeRow(2, null)) }));
+    await user.click(screen.getByRole('button', { name: strings.mine.markUnwatched }));
   });
 
   it('opens an episode from the row of pictures too', async () => {
