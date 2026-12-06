@@ -44,7 +44,7 @@ export function SagaPage({ saga, history, onOpenFilm, onBack, backLabel }: {
   return (
     <div className="mp-page">
       <div>
-        <TextButton onClick={onBack} autoFocus>
+        <TextButton onClick={onBack} autoFocus data-back>
           {backLabel}
         </TextButton>
       </div>

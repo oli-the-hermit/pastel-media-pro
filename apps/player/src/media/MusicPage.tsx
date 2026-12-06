@@ -134,7 +134,7 @@ export function OpenAlbum({ album, backLabel, onBack }: { album: AlbumEntry; bac
   return (
     <div className="mp-page">
       <div>
-        <TextButton onClick={onBack} autoFocus>
+        <TextButton onClick={onBack} autoFocus data-back>
           {backLabel}
         </TextButton>
       </div>
@@ -177,7 +177,7 @@ function OpenArtist({ artist, onOpenAlbum, onBack }: { artist: ArtistEntry; onOp
   return (
     <div className="mp-page">
       <div>
-        <TextButton onClick={onBack} autoFocus>
+        <TextButton onClick={onBack} autoFocus data-back>
           {strings.music.allArtists}
         </TextButton>
       </div>

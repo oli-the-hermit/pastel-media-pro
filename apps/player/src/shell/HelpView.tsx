@@ -26,6 +26,17 @@ export function HelpView() {
             </div>
           ))}
         </dl>
+        <p>{h.pageKeysHint}</p>
+        <dl className="mp-keys">
+          {h.pageKeys.map(([keys, what]) => (
+            <div key={keys}>
+              <dt>
+                <kbd>{keys}</kbd>
+              </dt>
+              <dd>{what}</dd>
+            </div>
+          ))}
+        </dl>
       </section>
       <section aria-labelledby="mp-help-issues">
         <h3 id="mp-help-issues">{h.issuesTitle}</h3>

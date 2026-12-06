@@ -47,6 +47,8 @@ export function useSelecting(listed: readonly OrgTitle[]): Selecting {
       const el = e.target as HTMLElement | null;
       if (e.defaultPrevented || el?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"], [role="menu"], [role="listbox"]')) return;
       if (e.key === 'Escape') {
+        // Used here: the page under this one stays (Esc is also Back, `shell/pageKeys.ts`).
+        e.preventDefault();
         clear();
         setOn(false);
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
