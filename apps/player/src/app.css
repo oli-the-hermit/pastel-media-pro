@@ -700,10 +700,34 @@ body {
   min-width: 0;
 }
 
+/* A version's own name: its label says what the field is, over the file it names. */
+.mp-file-named {
+  display: flex;
+  align-items: center;
+  gap: var(--ps-space-8);
+  color: var(--ps-text-2);
+  font-size: var(--ps-font-size-xs);
+}
+
+.mp-file-named > span {
+  flex: none;
+}
+
+.mp-file-named > :last-child {
+  flex: 1;
+  min-width: 0;
+}
+
 .mp-file-name {
   color: var(--ps-text-2);
   font-size: var(--ps-font-size-sm);
   overflow-wrap: anywhere;
+}
+
+/* Settings: what was removed from the library, a list that can be long. */
+.mp-removed {
+  max-height: 40vh;
+  overflow: auto;
 }
 
 .mp-file-facts {

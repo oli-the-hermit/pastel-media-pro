@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import {
   Button, EpisodeCard, IconBookmark, IconButton, IconCheck, IconCopy, IconExternal, IconFileVideo, IconInfo, IconMonitor, IconPlay, IconPlaylistAdd, IconSearch, IconSettings,
-  IconEdit, IconFileImage, IconLayers, IconRefresh, IconTag, IconViewList, IconViewTiles, IconWarning, iconButtonClass, ListRow, MediaBadge, MediaRow, Menu, PersonCard, Select, TextButton, TitleGrid, TitleHeader, TitleTile, formatBytes, formatDuration, formatTime, formatTimeLeft,
+  IconEdit, IconFileImage, IconLayers, IconRefresh, IconTag, IconTrash, IconViewList, IconViewTiles, IconWarning, iconButtonClass, ListRow, MediaBadge, MediaRow, Menu, PersonCard, Select, TextButton, TitleGrid, TitleHeader, TitleTile, formatBytes, formatDuration, formatTime, formatTimeLeft,
   type MenuItem, type TitleTileShape,
 } from '@pastel-studio/react';
 import { isDesktop } from '@pastel-studio/desktop';
@@ -28,7 +28,8 @@ import { usePlayback } from './playback';
 import { languagesOf, quality, versionText } from './quality';
 import { useRemembered } from './remember';
 import { filmSaved, isSaved, saveFilm, seriesKey, setSaved, useSaved } from './saved';
-import { VersionsDialog } from './VersionsDialog';
+import { RemoveTitle } from './removing';
+import { DoubtNote, VersionsDialog } from './VersionsDialog';
 import { itemOfFilm, itemOfSeries, type WatchItem } from './watchlists';
 import { useWatchlistItems } from './WatchlistActions';
 import { asVersion, genresOf, isClip, leftOf, nextEpisode, seriesProgress, seriesState, videoName, videoState } from './streaming';
@@ -42,7 +43,7 @@ type TileRest = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'title'>;
  * name and its facts, the synopsis, Play), then what it holds. The pictures and words come from the art and `.nfo`
  * beside the files; a title with no backdrop of its own gets a frame of its video.
  */
-export function TitlePage({ kind, title, named, facts, badges, languages, keep, onVersions, icon, poster, backdrop, overview, rating, match, info, onPerson, onDetails, gear, organised, onLabel, onCollection, play, also, note, onBack, backLabel, children }: {
+export function TitlePage({ kind, title, named, facts, badges, languages, keep, onVersions, icon, poster, backdrop, overview, rating, match, info, onPerson, onDetails, gear, organised, onLabel, onCollection, play, also, note, notice, onRemove, onBack, backLabel, children }: {
   kind: string;
   title: string;
   /** The name is the person's own (Edit details): TMDB's drawing of the name it had is not shown in its place. */
@@ -83,6 +84,10 @@ export function TitlePage({ kind, title, named, facts, badges, languages, keep, 
   also?: ReactNode;
   /** A line over the actions: the file can't be found. */
   note?: string;
+  /** Something about the title that wants an answer, under its header. */
+  notice?: ReactNode;
+  /** Remove from the library: the last thing in the gear's menu, after a line. */
+  onRemove?: () => void;
   onBack: () => void;
   backLabel: string;
   children?: ReactNode;
@@ -116,7 +121,8 @@ export function TitlePage({ kind, title, named, facts, badges, languages, keep, 
     : [];
   // After Choose pictures, before what changes what the title is.
   const after = (gear ?? []).findIndex((g) => g.key === 'pictures') + 1;
-  const menu = [...(gear ?? []).slice(0, after), ...own, ...(gear ?? []).slice(after), ...refresh];
+  const last: MenuItem[] = onRemove ? [{ key: 'remove-line', divider: true }, { key: 'remove', label: strings.removed.menu, icon: <IconTrash size={16} />, danger: true, onSelect: onRemove }] : [];
+  const menu = [...(gear ?? []).slice(0, after), ...own, ...(gear ?? []).slice(after), ...refresh, ...last];
   // What can be done about the title itself, in the header's top right corner (ux.md §6).
   const tools =
     keep || (isDesktop() && (onDetails || finds || menu.length > 0)) ? (
@@ -203,6 +209,7 @@ export function TitlePage({ kind, title, named, facts, badges, languages, keep, 
       >
         {note ? <p className="mp-title-note">{note}</p> : undefined}
       </TitleHeader>
+      {notice}
       {match && info?.look && finds ? (
         <LookNote
           reasons={info.reasons}
@@ -582,6 +589,7 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, onSaga,
   const [editing, setEditing] = useState<EditTarget | null>(null);
   const [picturing, setPicturing] = useState<EditTarget | null>(null);
   const [filing, setFiling] = useState(false);
+  const [removing, setRemoving] = useState(false);
   const saved = useSaved();
   const trying = useTrying();
   const notify = useNotify();
@@ -594,6 +602,9 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, onSaga,
   const info = useTitleInfo('movie', title.path, title);
   const among = (ids: string[]) => films.filter((f) => f.id !== title.id && filesOf(f).some((x) => ids.includes(x.id)));
   const all = filesOf(title).map((f) => f.path);
+  // What a match is for: not the files that are with the film in doubt, which may be something else.
+  const unsure = new Set(versions.filter((v) => v.doubt).flatMap((v) => partsOf(v)?.map((p) => p.path) ?? [v.path]));
+  const sure = all.filter((p) => !unsure.has(p));
   // The file to look for, of a film in parts: the one that isn't there.
   const lost = (partsOf(video)?.find((p) => p.missing) ?? video).path;
   // No backdrop yet: one is made from the video, ahead of the rest of the library's.
@@ -623,7 +634,7 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, onSaga,
       overview={video.overview}
       rating={video.rating ? { value: video.rating, source: video.ratingSource } : null}
       // Looked for by what it was called before the person's own name for it (Edit details).
-      match={video.missing ? undefined : { kind: 'movie', key: video.path, keys: all.length > 1 ? all : undefined, name: title.said?.title ?? videoName(video), year: (title.said ?? video).year, matched: !!video.matched }}
+      match={video.missing ? undefined : { kind: 'movie', key: video.path, keys: sure.length > 1 ? sure : undefined, name: title.said?.title ?? videoName(video), year: (title.said ?? video).year, matched: !!video.matched }}
       play={
         video.missing
           ? { label: strings.missing.find, icon: <IconSearch />, onClick: () => missing.find({ path: lost, name: videoName(video) }) }
@@ -663,11 +674,14 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, onSaga,
       onPerson={onPerson}
       onDetails={() => setDetails(true)}
       gear={[
+        ...(isClip(video) ? [] : [{ key: 'files', label: strings.versions.menu, icon: <IconCopy size={16} />, onSelect: () => setFiling(true) }]),
         { key: 'edit', label: strings.edit.details, icon: <IconEdit size={16} />, onSelect: () => setEditing({ kind: 'movie', key: title.path, name: videoName(title) }) },
         { key: 'pictures', label: strings.pictures.menu, icon: <IconFileImage size={16} />, onSelect: () => setPicturing({ kind: 'movie', key: title.path, name: videoName(title) }) },
         { key: 'mark', label: strings.edit.what, icon: <IconFileVideo size={16} />, onSelect: () => setMarking(true) },
       ]}
       organised={{ video: title }}
+      notice={isDesktop() ? <DoubtNote film={title} /> : undefined}
+      onRemove={() => setRemoving(true)}
       onLabel={onLabel}
       onCollection={onCollection}
       onBack={onBack}
@@ -678,6 +692,7 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, onSaga,
       <EditDialog target={editing} onClose={() => setEditing(null)} />
       <PicturesDialog target={picturing} onClose={() => setPicturing(null)} />
       <VersionsDialog film={filing ? title : null} onClose={() => setFiling(false)} />
+      <RemoveTitle title={removing ? { name: videoName(title), paths: all } : null} onClose={() => setRemoving(false)} />
       {title.extras?.length ? (
         <MediaRow title={strings.clips.extras} headingLevel={3}>
           {title.extras.map((extra) => (
@@ -763,6 +778,7 @@ export function SeriesTitle({ series, season: asked, backLabel, onBack, onPerson
   const missing = useMissing();
   const [editing, setEditing] = useState<EditTarget | null>(null);
   const [picturing, setPicturing] = useState<EditTarget | null>(null);
+  const [removing, setRemoving] = useState(false);
   /** An episode whose file's details are shown, or that is being marked as something else. */
   const [asking, setAsking] = useState<{ about: 'details' | 'mark'; episode: LibVideo } | null>(null);
   const info = useTitleInfo('show', series.key, series);
@@ -839,11 +855,13 @@ export function SeriesTitle({ series, season: asked, backLabel, onBack, onPerson
           : undefined
       }
       organised={{ series }}
+      onRemove={() => setRemoving(true)}
       onLabel={onLabel}
       onCollection={onCollection}
       onBack={onBack}
       backLabel={backLabel}
     >
+      <RemoveTitle title={removing ? { name: series.title || strings.videos.unknownSeries, paths: series.episodes.flatMap((e) => filesOf(e).map((f) => f.path)) } : null} onClose={() => setRemoving(false)} />
       {/* The row names its own region; the list is named here. */}
       <section className="mp-episodes-section" aria-label={view === 'list' ? seasonName(season) : undefined}>
         <div className="mp-season-line">

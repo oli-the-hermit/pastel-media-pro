@@ -27,7 +27,7 @@ pub struct Look {
     pub reasons: Vec<String>,
 }
 
-const MOVIES: &str = "FROM lookups l JOIN files f ON l.kind = 'movie' AND l.key = CAST(f.id AS TEXT) AND f.missing = 0 JOIN videos v ON v.file_id = f.id
+const MOVIES: &str = "FROM lookups l JOIN files f ON l.kind = 'movie' AND l.key = CAST(f.id AS TEXT) AND f.missing = 0 AND f.removed_at IS NULL JOIN videos v ON v.file_id = f.id
      LEFT JOIN overrides o ON o.file_id = f.id LEFT JOIN metadata m ON m.file_id = f.id AND m.source = 'tmdb'
      WHERE l.seen_ok = 0 AND (l.state = 'none' OR (l.state = 'matched' AND l.look = 1)) AND COALESCE(o.kind, 'movie') = 'movie'";
 

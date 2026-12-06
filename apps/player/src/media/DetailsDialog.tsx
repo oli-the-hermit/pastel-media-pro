@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Button, EmptyState, Modal, SegmentedControl, formatBytes, formatTime } from '@pastel-studio/react';
-import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
-import { standAlone, videoDetails, type Details, type Stream } from './corrections';
+import { videoDetails, type Details, type Stream } from './corrections';
 import type { LibVideo } from './library';
 import { partsOf } from './parts';
 import { languageName } from './watching';
@@ -40,11 +39,10 @@ function factsOf(d: Details): [string, string[]][] {
 }
 
 /**
- * A video's file: its name, where it is and what is in it. For one copy of a film, also "this is not a copy of it".
+ * A video's file: its name, where it is and what is in it.
  * A film in several files has one of these for each part, chosen at the top.
  */
 export function DetailsDialog({ video, onClose }: { video: LibVideo | null; onClose: () => void }) {
-  const notify = useNotify();
   const [details, setDetails] = useState<Details | 'failed' | null>(null);
   const parts = video ? partsOf(video) : null;
   const [part, setPart] = useState(0);
@@ -62,16 +60,6 @@ export function DetailsDialog({ video, onClose }: { video: LibVideo | null; onCl
       alive = false;
     };
   }, [path]);
-  const apart = () => {
-    if (!path) return;
-    void standAlone(path).then(
-      () => {
-        notify(strings.details.apartDone, 'success');
-        onClose();
-      },
-      (e) => notify(strings.match.failed(String(e)), 'error'),
-    );
-  };
   return (
     <Modal isOpen={video !== null} title={strings.details.title} onClose={onClose} dismissible wide>
       {video ? (
@@ -102,7 +90,7 @@ export function DetailsDialog({ video, onClose }: { video: LibVideo | null; onCl
             </dl>
           )}
           <div className="mp-match-foot">
-            {(video.versions?.length ?? 0) > 1 && !parts ? <Button onClick={apart}>{strings.details.apart}</Button> : <span />}
+            <span />
             <Button onClick={onClose}>{strings.details.close}</Button>
           </div>
         </div>
