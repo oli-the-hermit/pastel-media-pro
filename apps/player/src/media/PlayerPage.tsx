@@ -145,7 +145,7 @@ export function PlayerPage({ library, onOpenFiles, onLeaveVideo }: PlayerPagePro
   if (playback.failure) return <CantPlay failure={playback.failure} onOpenFiles={onOpenFiles} />;
   return (
     <EmptyState className="mp-player-empty">
-      <p>{strings.pages.player.empty}</p>
+      <p>{bigPicture ? strings.bigPicture.nothingPlaying : strings.pages.player.empty}</p>
       {bigPicture ? undefined : isDesktop() ? (
         <Button variant="primary" icon={<IconFolderOpen />} onClick={onOpenFiles}>
           {strings.player.open}

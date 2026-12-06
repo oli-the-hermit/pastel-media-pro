@@ -7,7 +7,7 @@ import {
 import { isDesktop } from '@pastel-studio/desktop';
 import { strings } from '../strings';
 import { useDark } from '../theme';
-import { useBigPicture } from '../shell/bigPicture';
+import { byRemote, useBigPicture } from '../shell/bigPicture';
 import { useNotify } from '../shell/notify';
 import { useFocuses } from './focus';
 import { markPlays, progressOf, resumePoint, useHistory, type Play } from './history';
@@ -94,6 +94,8 @@ export function TitlePage({ kind, title, named, facts, badges, languages, keep, 
   backLabel: string;
   children?: ReactNode;
 }) {
+  // What was in use when the page opened: a remote or a controller, or a keyboard and a mouse.
+  const [remote] = useState(byRemote);
   // The large backdrop stands for TMDB's usual one only: a person's own stays as it is.
   const large = info?.backdrop && info.backdropOf === backdrop ? info.backdrop : backdrop;
   const [image, behindLarge, behindUsual, drawn] = usePosters([poster, large, backdrop, info?.logo]);
@@ -173,10 +175,12 @@ export function TitlePage({ kind, title, named, facts, badges, languages, keep, 
         ) : undefined}
       </>
     ) : undefined;
+  // With a remote or a controller the page opens with the focus on Play: the way back is one press up.
+  const toPlay = remote && !!play;
   return (
     <div className="mp-page">
       <div>
-        <TextButton onClick={onBack} autoFocus data-back>
+        <TextButton onClick={onBack} autoFocus={!toPlay} data-back>
           {backLabel}
         </TextButton>
       </div>
@@ -203,7 +207,7 @@ export function TitlePage({ kind, title, named, facts, badges, languages, keep, 
         actions={
           play ? (
             <>
-              <Button variant="primary" size="lg" icon={play.icon ?? <IconPlay />} onClick={play.onClick}>
+              <Button variant="primary" size="lg" icon={play.icon ?? <IconPlay />} onClick={play.onClick} autoFocus={toPlay}>
                 {play.label}
               </Button>
               {also}

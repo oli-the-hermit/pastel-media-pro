@@ -1,6 +1,7 @@
 /** What lies over a playing video: the next episode near the end, the list of episodes, and what else there is once it ended. */
 import { useEffect, useRef, useState } from 'react';
 import { Button, IconButton, IconClose, IconFileVideo, IconPlay, IconReset, MediaRow, PanelHeader, Select, UpNextCard } from '@pastel-studio/react';
+import { byRemote } from '../shell/bigPicture';
 import { strings } from '../strings';
 import { useHistory } from './history';
 import { usePoster, type Library, type LibSeries, type LibVideo } from './library';
@@ -10,6 +11,12 @@ import { isClip, videoName } from './streaming';
 import type { UpNextState } from './useUpNext';
 import { EpisodeTile, seasonName, seasonOf, seasonsOf, VideoTile } from './VideoPages';
 import { filesOf, hasFile } from './parts';
+
+/** Gives the focus to `el` when it is pressed like a button, else to the first thing in it that is. */
+function focusOn(el: HTMLElement | null | undefined): void {
+  const to = el?.matches('button, a[href]') ? el : el?.querySelector<HTMLElement>('button:not(:disabled), a[href]');
+  to?.focus({ preventScroll: true, focusVisible: true } as FocusOptions);
+}
 
 /** The next episode, over the end of one. */
 export function UpNext({ next, series, state }: { next: LibVideo; series?: LibSeries; state: UpNextState }) {
@@ -42,6 +49,12 @@ export function EpisodesPanel({ series, current, onPlay, onClose }: { series: Li
   useEffect(() => {
     list.current?.querySelector<HTMLElement>(`[data-episode-id="${CSS.escape(playing)}"]`)?.scrollIntoView?.({ block: 'nearest' });
   }, [playing, season]);
+  // Opened with a remote or a controller: the focus is on the episode that plays, and the arrows go on from it.
+  useEffect(() => {
+    if (byRemote()) focusOn(list.current?.querySelector<HTMLElement>(`[data-episode-id="${CSS.escape(playing)}"]`) ?? list.current);
+    // Only when the list opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   return (
     <section className="mp-episodes-panel" aria-label={strings.watch.episodes}>
       <PanelHeader
@@ -91,9 +104,15 @@ export function EndScreen({ video, next, library, onNext, onAgain, onPlay }: {
   // As TMDB orders them: the saga first.
   const place = (m: LibVideo) => Math.min(...filesOf(m).map((f) => among.indexOf(f.id)).filter((i) => i >= 0));
   like.sort((a, b) => place(a) - place(b));
+  // With a remote or a controller the first choice has the focus, unless something of the player's still has it.
+  const actions = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const focused = document.activeElement;
+    if (byRemote() && (!focused || focused === document.body || focused.matches('.mp-video-player'))) focusOn(actions.current);
+  }, []);
   return (
     <div className="mp-end">
-      <div className="mp-end-actions">
+      <div className="mp-end-actions" ref={actions}>
         {next ? (
           <Button variant="primary" size="lg" icon={<IconPlay />} onClick={onNext}>
             {strings.watch.nextEpisode}

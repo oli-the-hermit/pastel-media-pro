@@ -4,10 +4,13 @@
  * Here is when: the top bar's button and F11, a launch with `--big-picture` (also while the app runs), the "Start
  * in Big Picture" setting, and the offer when a controller wakes (`BigPictureDialogs.tsx`). Only in the desktop app.
  *
- * While it is on, the root carries `data-mp-mode="tv"`, the mini player is closed, and nothing opens another
- * window, which would lie under this one (`blockedInBigPicture`).
+ * While it is on, the root carries `data-mp-mode="tv"` and the design system's `data-ps-mode="tv"` (larger tiles,
+ * type and controls, a focus ring seen from across a room), the mini player is closed, and nothing opens another
+ * window, which would lie under this one (`blockedInBigPicture`). The bar at the top is `TvBar` then, the arrows
+ * walk the whole window (`App`), and a field brings up a keyboard on the screen (`TvKeyboard`).
  */
 import { useEffect, useSyncExternalStore } from 'react';
+import { padInUse } from '@pastel-studio/react';
 import { isDesktop } from '@pastel-studio/desktop';
 import { closeMini } from '../desktop';
 import { getSettings, useSettings } from '../settings';
@@ -40,8 +43,12 @@ const failedListeners = new Set<(reason: string) => void>();
 
 function show(next: boolean): void {
   on = next;
-  if (next) document.documentElement.dataset.mpMode = 'tv';
-  else delete document.documentElement.dataset.mpMode;
+  const root = document.documentElement;
+  if (next) root.dataset.mpMode = root.dataset.psMode = 'tv';
+  else {
+    delete root.dataset.mpMode;
+    delete root.dataset.psMode;
+  }
   listeners.forEach((l) => l());
 }
 
@@ -76,6 +83,14 @@ export const toggleBigPicture = () => setBigPicture('toggle');
 
 export function isBigPicture(): boolean {
   return on;
+}
+
+/**
+ * A remote or a controller is what is in use: Big Picture, or a controller in the normal window. Where a page
+ * opens, the focus then goes to what is done there most (Play), and not to the way back.
+ */
+export function byRemote(): boolean {
+  return on || padInUse();
 }
 
 const subscribe = (listener: () => void) => {

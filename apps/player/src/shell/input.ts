@@ -9,9 +9,13 @@
  *
  * B is Esc, so in Big Picture, on a page with nothing to go back to, it opens the menu to leave Big Picture or to
  * close the app (`pageKeys.ts`).
+ *
+ * In Big Picture the arrows walk the whole window, not one page: from the top of a page to the bar with the
+ * sections and Back, from its bottom to what plays (`App`). A video keeps them to itself.
  */
 import { useEffect, useRef } from 'react';
-import { createGamepadSource, isBlockingOverlayOpen, performIntent, scrollFocused, type GamepadSource, type InputIntent } from '@pastel-studio/react';
+import { createGamepadSource, isBlockingOverlayOpen, nextSpatialStop, performIntent, scrollFocused, type GamepadSource, type InputIntent } from '@pastel-studio/react';
+import { isBigPicture } from './bigPicture';
 
 /** What the pad can do in the app beyond the keys of a page. */
 export interface PadActions {
@@ -37,7 +41,21 @@ export const PAD_SEEK_S = 10;
 
 /** The page that shows now: `App` marks it. */
 const page = () => document.querySelector<HTMLElement>('[data-mp-page="active"]');
-const options = { root: page };
+
+/**
+ * What the arrows move in. The page that shows; in Big Picture the whole window (`App` marks it), bars and all.
+ * With the focus nowhere (a page just opened) the first press still goes to the page, when it has something to
+ * stop on, and not to the bar above it. A video is its page alone.
+ */
+export function padRoot(): HTMLElement | null {
+  const active = page();
+  const shell = isBigPicture() ? document.querySelector<HTMLElement>('[data-mp-shell]') : null;
+  if (!shell || active?.querySelector('.mp-video')) return active;
+  const focused = document.activeElement;
+  const nowhere = !focused || focused === document.body || !shell.contains(focused);
+  return nowhere && active && nextSpatialStop(active, 'down', null) ? active : shell;
+}
+const options = { root: padRoot };
 
 /** Does what an intent means in this app, and says whether something took it. */
 export function runIntent(intent: InputIntent, app: PadActions): boolean {

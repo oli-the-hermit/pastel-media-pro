@@ -147,7 +147,9 @@ export function VideoView({ library = null, onBack }: VideoViewProps) {
   const playback = usePlayback();
   const hole = useRef<HTMLDivElement>(null);
   const player = useRef<HTMLDivElement>(null);
+  const episodesButton = useRef<HTMLButtonElement>(null);
   const [episodes, setEpisodes] = useState(false);
+  const bigPicture = useBigPicture();
   const video = playback.video;
   const ready = playback.pictureReady;
   const { setVideoBox } = playback;
@@ -191,6 +193,13 @@ export function VideoView({ library = null, onBack }: VideoViewProps) {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [episodes, leave, leftAt]);
+
+  // The list of episodes was put away with the focus in it: the button that opened it has it again.
+  const hadEpisodes = useRef(false);
+  useEffect(() => {
+    if (hadEpisodes.current && !episodes && document.activeElement === document.body) episodesButton.current?.focus({ preventScroll: true });
+    hadEpisodes.current = episodes;
+  }, [episodes]);
 
   // The player's own keys (J, L, F, C, 0 to 9) work from the start, without a click on it first.
   useEffect(() => {
@@ -265,7 +274,10 @@ export function VideoView({ library = null, onBack }: VideoViewProps) {
         controls="overlay"
         fill
         autoHide={false}
-        className={idle ? 'mp-video-player is-idle' : 'mp-video-player'}
+        idle={idle}
+        // In Big Picture the arrows are a remote's: up to Back, down to the controls. Elsewhere only a controller's.
+        dpad={bigPicture || undefined}
+        className="mp-video-player"
         ref={player}
         title={series ? video.episodeTitle || strings.videos.episodeNumber(video.episode, video.lastEpisode) : videoName(video)}
         overline={[series?.title, number].filter(Boolean).join(' · ') || (video.part ? strings.videos.partOf(video.part.index + 1, video.part.of) : undefined)}
@@ -278,7 +290,7 @@ export function VideoView({ library = null, onBack }: VideoViewProps) {
         hasNext={!!nextVideo}
         tools={
           series ? (
-            <PlayerControl variant="ghost" size="sm" surface="overlay" label={strings.watch.episodes} pressed={episodes} onClick={() => setEpisodes(!episodes)}>
+            <PlayerControl ref={episodesButton} variant="ghost" size="sm" surface="overlay" label={strings.watch.episodes} pressed={episodes} onClick={() => setEpisodes(!episodes)}>
               <IconViewList size={18} />
             </PlayerControl>
           ) : video.part && previousVideo?.part ? (

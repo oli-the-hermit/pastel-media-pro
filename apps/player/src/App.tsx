@@ -23,6 +23,8 @@ import { AppTopBar } from './shell/AppTopBar';
 import { useBigPictureDialogs } from './shell/BigPictureDialogs';
 import { useBigPictureWindow } from './shell/bigPicture';
 import { HelpView } from './shell/HelpView';
+import { TvBar } from './shell/TvBar';
+import { TvKeyboard } from './shell/TvKeyboard';
 import { NotifyContext } from './shell/notify';
 import { usePadInput } from './shell/input';
 import { usePageKeys } from './shell/pageKeys';
@@ -98,12 +100,16 @@ function Main({ launchedWithFiles }: { launchedWithFiles: boolean }) {
   usePlayerShortcuts(playback);
   // Big Picture: the window over the whole screen (F11, the top bar, a launch or the setting that asks for it), the
   // menu that leaves it, and the offer when a controller wakes.
-  useBigPictureWindow();
+  const tv = useBigPictureWindow();
   const bigPicture = useBigPictureDialogs(showToast);
   // Esc and Backspace go back, "/" searches; the arrow keys go from one row, grid or button of a page to the next
   // (ux.md §6). Never on the player: its keys are the video's. With nothing to go back to, Big Picture's menu.
   usePageKeys(bigPicture.rootBack);
-  const arrows = useSpatialFocus();
+  const arrows = useSpatialFocus({ disabled: tv });
+  // In Big Picture the arrows are all a remote has: they walk the whole window, from the top of a page up to the
+  // bar with Back and the sections, from its bottom down to what plays. A video keeps them (`VideoView`).
+  const watching = playback.video != null && page === 'player';
+  const windowArrows = useSpatialFocus({ disabled: !tv || watching });
 
   const { error, clearError, skipped, clearSkipped, playOpened } = playback;
   useEffect(() => {
@@ -181,7 +187,7 @@ function Main({ launchedWithFiles }: { launchedWithFiles: boolean }) {
   // A controller, or a TV remote that arrives as one: the pages' keys, and the shoulders for the sections.
   usePadInput({
     playing: !!playback.current || video,
-    watching: video && page === 'player',
+    watching,
     toggle: playback.engine.toggle,
     skip: playback.engine.skip,
     next: playback.next,
@@ -202,8 +208,11 @@ function Main({ launchedWithFiles }: { launchedWithFiles: boolean }) {
       <OrganiseDialogs>
       <TileMenuProvider>
       <AppShell
-        surface={video && page === 'player' && playback.pictureReady ? 'transparent' : 'solid'}
-        nav={
+        data-mp-shell=""
+        {...windowArrows}
+        surface={watching && playback.pictureReady ? 'transparent' : 'solid'}
+        // Big Picture has no menu at the side: its bar at the top holds the sections.
+        nav={tv ? undefined : (
           <NavRail
             label={strings.nav.label}
             items={pages.map(({ key, icon }) => ({ key, label: strings.pages[key].label, icon }))}
@@ -214,14 +223,23 @@ function Main({ launchedWithFiles }: { launchedWithFiles: boolean }) {
             onToggle={drawer.canExpand ? drawer.toggle : undefined}
             footer={({ expanded }) => <AccountMenu profile={PROFILE} compact={!expanded} views={accountViews(appearance)} exit={exit} />}
           />
+        )}
+        topBar={
+          tv ? (
+            <TvBar pages={pages} page={page} onSelect={selectPage} onRootBack={bigPicture.rootBack} onOpenHelp={() => setHelpOpen(true)} />
+          ) : (
+            <AppTopBar title={strings.pages[page].label} onOpenHelp={() => setHelpOpen(true)} />
+          )
         }
-        topBar={<AppTopBar title={strings.pages[page].label} onOpenHelp={() => setHelpOpen(true)} />}
         bottomBar={playback.current && page !== 'player' ? <NowPlaying library={library} /> : undefined}
         overlays={
           <>
-            {/* Not over a film: the corner is the player's, for what can be skipped and what plays next. */}
-            {video && page === 'player' ? undefined : <ImportQueue />}
-            <ToastRegion toasts={toasts} />
+            {/* What comes and goes by itself is no stop for the arrows of a remote. */}
+            <div className="mp-passing" data-ps-spatial={tv ? 'skip' : undefined}>
+              {/* Not over a film: the corner is the player's, for what can be skipped and what plays next. */}
+              {watching ? undefined : <ImportQueue />}
+              <ToastRegion toasts={toasts} />
+            </div>
             <Modal isOpen={helpOpen} title={strings.help.title} onClose={() => setHelpOpen(false)} dismissible>
               <HelpView />
             </Modal>
@@ -241,6 +259,8 @@ function Main({ launchedWithFiles }: { launchedWithFiles: boolean }) {
       </WatchlistDialogs>
       </PlaylistDialogs>
       </ImportProvider>
+      {/* The last thing of the window: it lies over every dialog, one that asks for a name too. */}
+      {tv ? <TvKeyboard /> : undefined}
     </NotifyContext.Provider>
   );
 }

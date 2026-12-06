@@ -54,6 +54,8 @@ describe('Big Picture', () => {
     await enterBigPicture();
     expect(isBigPicture()).toBe(true);
     expect(mode()).toBe('tv');
+    // The design system draws its TV sizes.
+    expect(document.documentElement.getAttribute('data-ps-mode')).toBe('tv');
     expect(sets()).toEqual([{ on: true, size: 150 }]);
     expect(desktop.closeMini).toHaveBeenCalledTimes(1);
     // Asked again while on: nothing more.

@@ -64,8 +64,12 @@ function find(name) {
   if (!n) throw new Error(`Component "${name}" not found: run "Pastel Studio DS: Figma library" first`);
   return n;
 }
+// A name that leaves newer properties out takes the first variant that has the ones it says
+const variantValues = name => Object.fromEntries(name.split(',').map(x => x.split('=').map(t => t.trim())));
+function holds(name, asked) { const have = variantValues(name); return Object.entries(variantValues(asked)).every(([k, val]) => have[k] === val); }
 function variantOf(setName, variantName) {
-  const vnt = find(setName).children.find(c => c.name === variantName);
+  const all = find(setName).children;
+  const vnt = all.find(c => c.name === variantName) || all.find(c => holds(c.name, variantName));
   if (!vnt) throw new Error(`Variant "${variantName}" of ${setName} not found`);
   return vnt;
 }
@@ -78,7 +82,8 @@ function prop(inst, prefix, value) {
 // An instance of a component (or one of its variants) with its properties set. An "Icon"
 // property takes an icon's name.
 function use(setName, variantName, props) {
-  const i = (variantName ? variantOf(setName, variantName) : find(setName)).createInstance();
+  const whole = find(setName);
+  const i = (variantName ? variantOf(setName, variantName) : whole.type === 'COMPONENT_SET' ? whole.children[0] : whole).createInstance();
   for (const [k, val] of Object.entries(props || {})) prop(i, k, k === 'Icon' ? icon(val).id : val);
   return i;
 }
@@ -310,6 +315,7 @@ async function runScreens(app, build) {
 
 const SW = 1440, SH = 900;   // the desktop window's size (apps/player/src-tauri/tauri.conf.json)
 const PAGE_W = 1140;         // the page's width beside the expanded drawer
+const TW = 1280, TH = 720;   // Big Picture on a 1080p TV at 150 %: what the window measures there
 const MP = {};               // Media Pro's components, by name
 
 // ── Small parts ──────────────────────────────────────────
@@ -545,6 +551,82 @@ async function buildComponents() {
     c.description = 'Proposal for Playlists (item 11): a playlist as a tile, its cover made of its first four songs’ covers, its name and how much is in it.';
     MP.Playlist = await own(shelve(sec, c));
   }
+
+  // ── Big Picture (Plan 8, Round N): what a TV shows. The app's TV mode makes every size 1.125 times larger
+  //    (its root is 18 px, not 16) and its tiles 200 and 320 wide; these are drawn at those sizes. ──
+  // The ring of what has the focus: 4 px, outside the shape, so it reads from across a room
+  const ring = async node => { node.strokes = [await paint('structure/focus-ring')]; node.strokeWeight = 4; node.strokeAlign = 'OUTSIDE'; return node; };
+
+  // The bar across the top: Back, the sections, Help and Leave Big Picture (shell/TvBar.tsx, the design system's SectionBar)
+  MP.TvBar = have('TvBar (proposal)');
+  if (!MP.TvBar) {
+    const SECTIONS = [['Player', 'Play'], ['Music', 'Music'], ['Streaming', 'Monitor'], ['Library', 'Bookmark'], ['Subtitles', 'Captions']];
+    const vs = [];
+    for (const [current] of SECTIONS) {
+      const c = figma.createComponent(); c.name = `Section=${current}`; c.layoutMode = 'HORIZONTAL'; c.counterAxisAlignItems = 'CENTER';
+      c.resize(TW, 76); c.primaryAxisSizingMode = 'FIXED'; c.counterAxisSizingMode = 'FIXED';
+      pad(c, null, 'space/24', null, 'space/24'); bindNum(c, 'itemSpacing', 'space/8'); c.fills = [];
+      c.appendChild(iconButton('Back', 'Back', 'md'));
+      for (const [label, ic] of SECTIONS) {
+        const on = label === current, ink = on ? 'accent/on-accent' : 'text/2';
+        const it = auto('HORIZONTAL', label, 'space/10'); it.counterAxisAlignItems = 'CENTER'; pad(it, 'space/14', 'space/20', 'space/14', 'space/20'); radius(it, 'radius/pill');
+        if (on) it.fills = [await paint('accent/accent')];
+        it.appendChild(await iconInst(ic, ink, 20)); it.appendChild(await text(label, 'lg/Bold', ink, 'Label'));
+        c.appendChild(it);
+      }
+      const sp = spacer(); c.appendChild(sp); fill(sp);
+      c.appendChild(iconButton('Help', 'Help', 'md')); c.appendChild(iconButton('FullscreenExit', 'Leave Big Picture', 'md'));
+      vs.push(c);
+    }
+    MP.TvBar = await own(variants(sec, 'TvBar (proposal)', vs, 'Big Picture’s bar (Plan 8, Round N; the design system’s SectionBar). It stands in for the drawer and the title bar on a TV: Back first (a TV remote’s own Back leaves the stream, so the way back is on the screen), then the sections, then Help and Leave Big Picture. Up from the top of a page reaches it; left and right move along it, OK opens. Settings and the profile stay in the normal window.'));
+  }
+
+  // A tile at the TV's size, and how it looks with the focus on it
+  MP.TvTile = have('TvTile (proposal)');
+  if (!MP.TvTile) {
+    const SHAPES = { Cover: [200, 200, 'Music'], Poster: [200, 300, 'FileVideo'], Wide: [320, 180, 'FileVideo'] };
+    const vs = [];
+    for (const shape of Object.keys(SHAPES)) for (const focus of ['False', 'True']) {
+      const [w, h, ic] = SHAPES[shape];
+      const c = figma.createComponent(); c.name = `Shape=${shape}, Focus=${focus}`; c.layoutMode = 'VERTICAL'; c.resize(w, 100); c.counterAxisSizingMode = 'FIXED'; c.primaryAxisSizingMode = 'AUTO';
+      bindNum(c, 'itemSpacing', 'space/10'); c.fills = [];
+      const pic = await picture('Picture', w, h, ic, 'radius/lg'); c.appendChild(pic); if (focus === 'True') await ring(pic);
+      const cap = auto('VERTICAL', 'Caption', 'space/2'); c.appendChild(cap); fill(cap);
+      const t = await text('The Long Way Round', 'md/SemiBold', 'text/1', 'Title'); cap.appendChild(t); fill(t); t.textTruncation = 'ENDING';
+      const s = await text('2021', 'sm/Regular', 'text/2', 'Subtitle'); cap.appendChild(s); fill(s); s.textTruncation = 'ENDING';
+      vs.push(c);
+    }
+    const set = variants(sec, 'TvTile (proposal)', vs, 'Big Picture’s tile (Plan 8, Round N): the tile of Music and Streaming at the TV’s size (200 wide, a wide still 320; the type one step larger). Focus: the ring of what the arrows are on, 4 px in the accent’s focus colour, outside the picture.');
+    const tk = set.addComponentProperty('Title', 'TEXT', 'The Long Way Round'), sk = set.addComponentProperty('Subtitle', 'TEXT', '2021');
+    for (const c of set.children) { c.findOne(n => n.name === 'Title').componentPropertyReferences = { characters: tk }; c.findOne(n => n.name === 'Subtitle').componentPropertyReferences = { characters: sk }; }
+    MP.TvTile = await own(set);
+  }
+
+  // The keyboard on the screen, for a field gone into with OK (shell/TvKeyboard.tsx, the design system's OnScreenKeyboard)
+  MP.TvKeyboard = have('OnScreenKeyboard (proposal)');
+  if (!MP.TvKeyboard) {
+    const KEY = 72, GAP = 8;
+    const c = figma.createComponent(); c.name = 'OnScreenKeyboard (proposal)'; c.layoutMode = 'VERTICAL'; c.primaryAxisSizingMode = 'AUTO'; c.counterAxisSizingMode = 'AUTO';
+    pad(c, 'space/16', 'space/16', 'space/16', 'space/16'); bindNum(c, 'itemSpacing', 'space/8'); radius(c, 'radius/3xl'); c.fills = [await paint('surface/1')]; await elevate(c);
+    const line = auto('HORIZONTAL', 'Typed so far', 'space/2'); fixed(line, 10 * KEY + 9 * GAP, 52); line.counterAxisAlignItems = 'CENTER'; pad(line, null, 'space/16', null, 'space/16'); radius(line, 'radius/pill'); line.fills = [await paint('surface/bg')]; c.appendChild(line);
+    const typed = await text('har', 'lg/Bold', 'text/1', 'Text'); line.appendChild(typed);
+    const caret = figma.createRectangle(); caret.name = 'Caret'; caret.resize(2, 24); caret.fills = [await paint('accent/accent')]; line.appendChild(caret);
+    const key = async (face, span, kind) => {
+      const k = auto('HORIZONTAL', kind || face); fixed(k, span * KEY + (span - 1) * GAP, 56); k.primaryAxisAlignItems = 'CENTER'; k.counterAxisAlignItems = 'CENTER'; radius(k, 'radius/lg');
+      k.fills = [await paint(kind === 'Done' ? 'accent/accent' : 'surface/2')];
+      k.appendChild(await text(face, 'lg/Bold', kind === 'Done' ? 'accent/on-accent' : 'text/1', 'Face'));
+      return k;
+    };
+    for (const letters of ['1234567890', 'qwertyuiop', 'asdfghjkl-', "zxcvbnm'.&"]) {
+      const r = auto('HORIZONTAL', `Row ${letters.slice(0, 3)}`, 'space/8'); c.appendChild(r);
+      for (const ch of letters) { const k = await key(ch, 1); if (ch === 'r') await ring(k); r.appendChild(k); }
+    }
+    const last = auto('HORIZONTAL', 'Row of actions', 'space/8'); c.appendChild(last);
+    last.appendChild(await key('⇧', 2, 'Capital letter or sign')); last.appendChild(await key('Space', 4, 'Space')); last.appendChild(await key('⌫', 2, 'Delete the last character')); last.appendChild(await key('Done', 2, 'Done'));
+    typed.componentPropertyReferences = { characters: c.addComponentProperty('Text', 'TEXT', 'har') };
+    c.description = 'Big Picture’s keyboard (Plan 8, Round N; the design system’s OnScreenKeyboard). A remote and a controller have no keys to type with: OK on a field brings it up over the bottom of the window, also over a dialog that asks for a name. Ten columns: digits, letters, a few marks; the arrows walk the keys, OK presses one, ⇧ is for the next key only. What is typed goes into the field at once, so a search finds as it is typed. Done (or Back) puts it away and the focus is on the field again.';
+    MP.TvKeyboard = await own(shelve(sec, c));
+  }
 }
 
 // ══ The window ═══════════════════════════════════════════
@@ -560,6 +642,23 @@ async function win(f, title, pageLabel, opts) {
   if (opts.imports) prop(top, 'Show imports', true);
   const page = auto('VERTICAL', 'Page', 'space/16'); pad(page, 'space/4', 'space/20', 'space/20', 'space/20'); col.appendChild(page); fillBoth(page);
   return { top, drawer, page };
+}
+// Big Picture's window (Plan 8, Round N): no drawer and no title bar, the bar of the sections across the top
+async function tvWin(f, section) {
+  f.layoutMode = 'VERTICAL'; f.primaryAxisSizingMode = 'FIXED'; f.counterAxisSizingMode = 'FIXED';
+  const bar = MP.TvBar.children.find(x => x.name === `Section=${section}`).createInstance(); f.appendChild(bar); fill(bar);
+  const page = auto('VERTICAL', 'Page', 'space/20'); pad(page, 'space/4', 'space/24', 'space/24', 'space/24'); f.appendChild(page); fillBoth(page); page.clipsContent = true;
+  return { bar, page };
+}
+function tvTile(shape, title, subtitle, focus) {
+  const t = MP.TvTile.children.find(c => c.name === `Shape=${shape}, Focus=${focus ? 'True' : 'False'}`).createInstance();
+  prop(t, 'Title', title); prop(t, 'Subtitle', subtitle || ''); t.name = title; return t;
+}
+// A wrapping grid of TV tiles; `focus` is the one the arrows are on
+function tvGrid(parent, name, shape, items, focus) {
+  const g = gridOf(name); bindNum(g, 'itemSpacing', 'space/20'); bindNum(g, 'counterAxisSpacing', 'space/28'); parent.appendChild(g); fillBoth(g); g.clipsContent = true;
+  items.forEach(([t, s], i) => g.appendChild(tvTile(shape, t, s, i === focus)));
+  return g;
 }
 // A dialog: the design system's Modal, with its title, Close and a body to fill
 async function modal(title, width) {
@@ -959,6 +1058,72 @@ async function buildScreens() {
     const acts = auto('HORIZONTAL', 'Actions', 'space/8'); acts.counterAxisAlignItems = 'CENTER'; pad(acts, 'space/8', null, null, null); main.appendChild(acts);
     acts.appendChild(button('Play', 'Primary', 'md', 'Play')); acts.appendChild(button('Shuffle', 'Secondary', 'md', 'Shuffle')); acts.appendChild(button('Add songs', 'Secondary', 'md', 'PlaylistAdd')); acts.appendChild(iconButton('More', 'More', 'md'));
     trackList(c, SONGS.slice(0, 7), 0);
+    await done(f);
+  }
+
+  // ── Big Picture (Plan 8, Round N): the app on a TV, worked with the arrows and OK of a remote. Built in the app
+  //    on 2026-12-06 and drawn here to design from: 1280 × 720 is a 1080p TV at 150 %. ──
+  const tvHead = async (page, views, view, search, query) => {
+    const head = auto('HORIZONTAL', 'Views', 'space/16'); head.counterAxisAlignItems = 'CENTER'; page.appendChild(head); fill(head);
+    if (views) head.appendChild(await segmented(views, view));
+    grow(head);
+    if (search) { const s = use('SearchField', `Filled=${query ? 'True' : 'False'}`, query ? { Query: query } : { Placeholder: search }); s.name = 'Search'; head.appendChild(s); s.resize(380, s.height); }
+    return head;
+  };
+  const VIEWS = ['Home', 'Movies', 'Series', 'Clips'];
+  if (!exists('Big Picture · Streaming, Home (proposal)')) {
+    // The banner takes most of the first screen: down goes on to the rows under it
+    const f = await screen('Big Picture · Streaming, Home (proposal)', TW, TH); const { page } = await tvWin(f, 'Streaming');
+    await tvHead(page, VIEWS, 'Home');
+    const hero = MP.Hero.createInstance(); page.appendChild(hero); fill(hero);
+    const row = auto('VERTICAL', 'Continue watching', 'space/12'); page.appendChild(row); fill(row);
+    row.appendChild(await text('Continue watching', 'xl/Bold', 'text/1', 'Title'));
+    const titles = auto('HORIZONTAL', 'Titles', 'space/20'); titles.clipsContent = true; row.appendChild(titles); fill(titles);
+    for (const [t, s] of [['Northern Line', 'S1 · E3 · 21 min left'], ['Small Hours', '48 min left'], ['The Lighthouse Keepers', 'S2 · E1 · 39 min left'], ['Tin Stars', '1 h 12 min left']]) titles.appendChild(tvTile('Wide', t, s));
+    await done(f);
+  }
+  if (!exists('Big Picture · Streaming, Movies (proposal)')) {
+    // Five posters across; the ring is on the one the arrows are on. Up from the first row goes to the views, then to the bar.
+    const f = await screen('Big Picture · Streaming, Movies (proposal)', TW, TH); const { page } = await tvWin(f, 'Streaming');
+    await tvHead(page, VIEWS, 'Movies', 'Search films');
+    tvGrid(page, 'Films', 'Poster', FILMS, 1);
+    await done(f);
+  }
+  if (!exists('Big Picture · searching with the keyboard (proposal)')) {
+    // OK on the search field brought the keyboard up; the page finds as it is typed
+    const f = await screen('Big Picture · searching with the keyboard (proposal)', TW, TH); const { page } = await tvWin(f, 'Streaming');
+    await tvHead(page, VIEWS, 'Movies', 'Search films', 'har');
+    tvGrid(page, 'Films', 'Poster', [['Harbour Lights', '2016'], ['The Glass Orchard', '2022']], -1);
+    const kb = MP.TvKeyboard.createInstance(); float(f, kb, (TW - 824) / 2, TH - 404 - 24);
+    await done(f);
+  }
+  if (!exists('Big Picture · a film (proposal)')) {
+    // The page opens with the focus on Play. Back is the first button of the bar.
+    const f = await screen('Big Picture · a film (proposal)', TW, TH); const { page } = await tvWin(f, 'Streaming');
+    await tvHead(page, VIEWS, 'Movies');
+    const back = auto('HORIZONTAL', 'Back'); page.appendChild(back); back.appendChild(button('All films', 'Secondary', 'md', 'Back'));
+    const th = MP.Title.createInstance(); page.appendChild(th);
+    await done(f);
+  }
+  if (!exists('Big Picture · Music, albums (proposal)')) {
+    const f = await screen('Big Picture · Music, albums (proposal)', TW, TH); const { page } = await tvWin(f, 'Music');
+    await tvHead(page, ['Albums', 'Artists', 'Songs'], 'Albums', 'Search songs, albums, artists');
+    tvGrid(page, 'Albums', 'Cover', ALBUMS, 0);
+    await done(f);
+  }
+  if (!exists('Big Picture · Library, collections (proposal)')) {
+    const f = await screen('Big Picture · Library, collections (proposal)', TW, TH); const { page } = await tvWin(f, 'Library');
+    await tvHead(page, ['Overview', 'Watchlists', 'Collections', 'Labels', 'Playlists', 'Saved', 'History'], 'Collections');
+    const count = auto('HORIZONTAL', 'Count', 'space/12'); count.counterAxisAlignItems = 'CENTER'; page.appendChild(count); fill(count);
+    count.appendChild(await text('3 collections', 'sm/Regular', 'text/3', 'How many')); grow(count); count.appendChild(iconButton('Plus', 'New collection', 'md'));
+    tvGrid(page, 'Collections', 'Poster', [['Rainy day', '4 titles · Pinned'], ['With the kids', '11 titles'], ['Long ones', '6 titles']], 0);
+    await done(f);
+  }
+  if (!exists('Big Picture · a video, its controls (proposal)')) {
+    // The video fills the TV. Down on the picture goes to Play, the arrows walk the controls; up goes to its Back.
+    const f = await screen('Big Picture · a video, its controls (proposal)', TW, TH); f.layoutMode = 'VERTICAL'; f.primaryAxisSizingMode = 'FIXED'; f.counterAxisSizingMode = 'FIXED';
+    const vp = use('VideoPlayer', 'State=Controls shown'); vp.name = 'VideoPlayer'; f.appendChild(vp); fillBoth(vp);
+    prop(vp, 'Title', 'The Long Way Round'); prop(vp, 'Overline', 'SEASON 1 · EPISODE 3');
     await done(f);
   }
 }

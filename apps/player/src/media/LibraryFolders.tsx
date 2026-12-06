@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Button, EmptyState, Field, IconButton, IconClose, IconFile, IconFolder, IconFolderPlus, IconRefresh, IconSearch, Switch } from '@pastel-studio/react';
 import { updateSettings, useSettings } from '../settings';
+import { useBigPicture } from '../shell/bigPicture';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
 import { isOver, pickFolderFor, places, relinkPlace, removePlace, rescan, useJobs, type Place } from './import/api';
@@ -12,10 +13,14 @@ import { RemovedFiles } from './removing';
  * Add a folder and Add files, for a page's own kind of media. Beside a page's search they are two bare icon
  * buttons (`icons`), named by their tooltips: actions, not fields or choices, so they carry no shape of their own.
  * Elsewhere they are written out; `primary` is for an empty page, whose one thing to do they are.
+ *
+ * In Big Picture the icons beside a search are not shown: they open a window that would lie under it, and import
+ * is the normal window's. An empty page keeps its buttons, which then say why nothing opens.
  */
 export function AddButtons({ preset, primary = false, icons = false }: { preset: AddPreset; primary?: boolean; icons?: boolean }) {
   const flow = useImportFlow();
-  if (!canAddFolders()) return null;
+  const bigPicture = useBigPicture();
+  if (!canAddFolders() || (icons && bigPicture)) return null;
   if (icons) {
     return (
       <div className="mp-add mp-add--icons">

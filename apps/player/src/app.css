@@ -340,6 +340,12 @@ body {
   overflow-wrap: anywhere;
 }
 
+/* What lies over the window for a moment (toasts, the import queue): a box with no box of its own, so that
+   Big Picture can keep the arrows of a remote from stopping on them. */
+.mp-passing {
+  display: contents;
+}
+
 /* Big Picture's two dialogs (the menu that leaves it, the offer when a controller wakes): what they say, then their
    choices one under the other, so a D-pad goes down through them. */
 .mp-tv-menu {

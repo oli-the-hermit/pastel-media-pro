@@ -13,19 +13,36 @@ through [Sunshine](https://app.lizardbyte.dev/Sunshine/) (on the PC) and
 | A shortcut that ends in `--big-picture` | Opens the app in Big Picture. If the app already runs, that window goes into Big Picture |
 | **Settings → General → Start in Big Picture** | Every start opens in Big Picture |
 | The first press of a controller in the normal window | The app asks once whether to open Big Picture (**Settings → General** turns the question off) |
-| **B** on a controller, or **Esc**, on a page with nothing to go back to | A menu: **Leave Big Picture**, **Close Pastel Media Pro** |
+| **B** on a controller, **Esc**, or the **Back** button at the top left, on a page with nothing to go back to | A menu: **Leave Big Picture**, **Close Pastel Media Pro** |
+| The last button of the bar at the top | Leaves Big Picture |
 
 **Settings → General → Size in Big Picture** sets how large everything is drawn: 100 %, 125 % or 150 %.
 150 % on a 1080p TV gives the page the room of a 1280 × 720 screen.
 
 While Big Picture is on:
 
+- the sections (Player, Music, Streaming, Library) are a bar across the top, with **Back** before them and
+  Help and **Leave Big Picture** after them; tiles, text and buttons are larger, and what has the focus has a
+  thick ring. The profile menu and Settings are in the normal window only;
 - a playing video always fills the screen; the player's full screen button leaves Big Picture;
 - the mini player is closed, and the window has no buttons of its own and is not moved;
 - nothing opens another window, because it would lie under this one: Open files, Add a folder, Choose an
   image and "Open its page" are not done, and a note says so. Leave Big Picture (F11) for those;
 - when the screen's resolution changes (Sunshine sets the TV's when a stream starts), the window is laid
   over the whole screen again within two seconds.
+
+## With arrows and OK alone
+
+A TV remote has arrows and OK, and often nothing else that reaches the app. In Big Picture that is enough:
+
+| What | How |
+|---|---|
+| Another section | **Up** from the top of a page reaches the bar; **left** and **right** move along it, **OK** opens |
+| Back | The first button of the bar. In a video: **up** on the picture, then **OK** on its Back button |
+| A video's controls | **Down** on the picture goes to Play (first to "Skip intro" or the next episode, when one is offered); the arrows move between the controls. **Left** and **right** on the picture go back and forward 5 seconds, **OK** plays or pauses |
+| A slider (the time, the volume) | **OK** goes into it, the arrows change it, **OK** comes out |
+| Typing (a search, a name) | **OK** on the field brings up a keyboard on the screen. Its **Done** key puts it away. A dialog that opens on a name brings it up by itself |
+| Leaving Big Picture, closing the app | The last button of the bar; or Back on a first page, which asks |
 
 ## The shortcut
 
@@ -63,9 +80,9 @@ app open in its normal window, on the PC's desktop.
   gamepad into mouse mode") turns the controller into a mouse when Start (the Menu button) is held. If the
   controller suddenly moves a pointer and no longer the focus, hold Start again.
 - **The TV's own remote:** its arrows and OK reach the app as a controller's D-pad and A where Moonlight
-  passes them on. **Its Back button does not reach the app:** the TV takes it and leaves the stream. A page
-  opened over another has a Back button of its own at its top left; a playing video cannot yet be left with
-  a TV remote alone, so keep a controller at hand for now (B goes back).
+  passes them on. **Its Back button does not reach the app:** the TV takes it and leaves the stream. Use the
+  **Back** button on the screen instead: the first one of the bar at the top, and in a playing video the one
+  that **up** goes to ("With arrows and OK alone", above).
 
 ## When a controller does nothing
 

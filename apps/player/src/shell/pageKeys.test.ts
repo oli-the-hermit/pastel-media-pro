@@ -1,6 +1,6 @@
 import { renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { pageKeyFor, usePageKeys } from './pageKeys';
+import { pageBack, pageKeyFor, usePageKeys } from './pageKeys';
 import type { KeyLike } from './shortcuts';
 
 afterEach(() => {
@@ -139,6 +139,26 @@ describe('usePageKeys', () => {
     expect(back).not.toHaveBeenCalled();
     press('Escape');
     expect(back).toHaveBeenCalledTimes(1);
+  });
+
+  it('goes back for a button as for the key', () => {
+    pages('<button data-back>Back</button>');
+    const back = vi.fn();
+    document.querySelector('[data-back]')!.addEventListener('click', back);
+    const root = vi.fn(() => true);
+    expect(pageBack(root)).toBe(true);
+    expect(back).toHaveBeenCalledTimes(1);
+    expect(root).not.toHaveBeenCalled();
+    // Nothing open over the page: the way out of Big Picture, when there is one.
+    pages('<button>Play</button>');
+    expect(pageBack(root)).toBe(true);
+    expect(root).toHaveBeenCalledTimes(1);
+    expect(pageBack(() => false)).toBe(false);
+    expect(pageBack()).toBe(false);
+    // A video goes back by itself.
+    pages('<div class="mp-video"></div>');
+    expect(pageBack(root)).toBe(false);
+    expect(root).toHaveBeenCalledTimes(1);
   });
 
   it('puts the focus in the page’s search field with a slash, and types nothing into it', () => {
