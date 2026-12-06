@@ -278,6 +278,10 @@ pub fn page_of(conn: &Connection, file: i64) -> Result<String, String> {
 #[tauri::command]
 pub async fn clip_page_open(app: AppHandle, path: String) -> Result<(), String> {
     library::ensure_ready(&app)?;
+    // In Big Picture the browser would open under the window (the page hides the button).
+    if crate::tv::is_on(&app) {
+        return Err("Big Picture is on".into());
+    }
     let url = {
         let db = app.state::<Db>();
         let conn = db.conn()?;

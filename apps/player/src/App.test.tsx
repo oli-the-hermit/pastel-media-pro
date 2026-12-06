@@ -5,7 +5,7 @@ import { App } from './App';
 import { EMPTY_LIBRARY } from './media/library';
 import { PlaybackProvider } from './media/playback';
 import { StreamingPage } from './media/StreamingPage';
-import { reloadSettings } from './settings';
+import { getSettings, reloadSettings } from './settings';
 import { strings } from './strings';
 
 const root = document.documentElement;
@@ -115,6 +115,20 @@ describe('App', () => {
     reloadSettings();
     render(<App />);
     expect(heading()).toBe(strings.pages.player.label);
+  });
+
+  it('keeps Big Picture’s settings: starting in it, its size, and the offer to a controller', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    const dialog = await openSettings(user);
+    expect(getSettings()).toMatchObject({ startInBigPicture: false, offerBigPicture: true, bigPictureSize: 125 });
+    await user.click(within(dialog).getByRole('switch', { name: new RegExp(`^${strings.bigPicture.start}`) }));
+    await user.click(within(dialog).getByRole('switch', { name: new RegExp(`^${strings.bigPicture.offerSetting}`) }));
+    expect(getSettings()).toMatchObject({ startInBigPicture: true, offerBigPicture: false, bigPictureSize: 125 });
+    // A size that is not offered, saved by hand, is the usual one.
+    localStorage.setItem('pastelmedia_settings', JSON.stringify({ bigPictureSize: 300 }));
+    reloadSettings();
+    expect(getSettings().bigPictureSize).toBe(125);
   });
 
   it('follows a settings change made in another window', () => {

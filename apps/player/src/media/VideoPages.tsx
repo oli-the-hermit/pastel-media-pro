@@ -7,6 +7,7 @@ import {
 import { isDesktop } from '@pastel-studio/desktop';
 import { strings } from '../strings';
 import { useDark } from '../theme';
+import { useBigPicture } from '../shell/bigPicture';
 import { useNotify } from '../shell/notify';
 import { useFocuses } from './focus';
 import { markPlays, progressOf, resumePoint, useHistory, type Play } from './history';
@@ -583,6 +584,8 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, onSaga,
   const playback = usePlayback();
   const history = useHistory();
   const missing = useMissing();
+  // The browser would open under Big Picture's window: "Open its page" is not shown there.
+  const bigPicture = useBigPicture();
   const [asked, setAsked] = useState<string | null>(null);
   const [details, setDetails] = useState(false);
   const [marking, setMarking] = useState(false);
@@ -647,7 +650,7 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, onSaga,
               {strings.videos.startOver}
             </Button>
           ) : undefined}
-          {video.url && isDesktop() ? (
+          {video.url && isDesktop() && !bigPicture ? (
             <Button size="lg" icon={<IconExternal />} onClick={() => void openClipPage(video.path).catch((e) => notify(strings.clips.pageFailed(String(e)), 'error'))}>
               {strings.clips.openPage}
             </Button>

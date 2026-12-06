@@ -20,6 +20,8 @@ import { StreamingPage } from './media/StreamingPage';
 import { rememberLastPage, useSettings } from './settings';
 import { accountViews } from './shell/accountViews';
 import { AppTopBar } from './shell/AppTopBar';
+import { useBigPictureDialogs } from './shell/BigPictureDialogs';
+import { useBigPictureWindow } from './shell/bigPicture';
 import { HelpView } from './shell/HelpView';
 import { NotifyContext } from './shell/notify';
 import { usePadInput } from './shell/input';
@@ -94,9 +96,13 @@ function Main({ launchedWithFiles }: { launchedWithFiles: boolean }) {
   }, [pages, page, go]);
 
   usePlayerShortcuts(playback);
+  // Big Picture: the window over the whole screen (F11, the top bar, a launch or the setting that asks for it), the
+  // menu that leaves it, and the offer when a controller wakes.
+  useBigPictureWindow();
+  const bigPicture = useBigPictureDialogs(showToast);
   // Esc and Backspace go back, "/" searches; the arrow keys go from one row, grid or button of a page to the next
-  // (ux.md §6). Never on the player: its keys are the video's.
-  usePageKeys();
+  // (ux.md §6). Never on the player: its keys are the video's. With nothing to go back to, Big Picture's menu.
+  usePageKeys(bigPicture.rootBack);
   const arrows = useSpatialFocus();
 
   const { error, clearError, skipped, clearSkipped, playOpened } = playback;
@@ -184,6 +190,7 @@ function Main({ launchedWithFiles }: { launchedWithFiles: boolean }) {
       const to = pages[(pages.findIndex((p) => p.key === page) + step + pages.length) % pages.length];
       if (to && to.key !== page) selectPage(to.key);
     },
+    woke: bigPicture.padWoke,
   });
 
   return (
@@ -218,6 +225,7 @@ function Main({ launchedWithFiles }: { launchedWithFiles: boolean }) {
             <Modal isOpen={helpOpen} title={strings.help.title} onClose={() => setHelpOpen(false)} dismissible>
               <HelpView />
             </Modal>
+            {bigPicture.dialogs}
           </>
         }
       >

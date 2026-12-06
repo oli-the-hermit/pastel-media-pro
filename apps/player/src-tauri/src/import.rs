@@ -1001,6 +1001,10 @@ pub async fn import_pick_folder(app: AppHandle, title: String) -> Option<String>
     if let Some(lines) = scripted_pick() {
         return lines.first().and_then(|p| canonical(p));
     }
+    // In Big Picture a dialog would lie under the window: nothing is picked (the page hides what asks for one).
+    if crate::tv::is_on(&app) {
+        return None;
+    }
     let picked = app.dialog().file().set_title(title).blocking_pick_folder()?;
     picked.into_path().ok().and_then(|p| p.canonicalize().ok()).map(|p| path_string(&p))
 }
@@ -1011,6 +1015,9 @@ pub async fn import_pick_files(app: AppHandle, title: String, audio: String, vid
     use tauri_plugin_dialog::DialogExt;
     if let Some(lines) = scripted_pick() {
         return lines.iter().filter_map(|p| canonical(p)).collect();
+    }
+    if crate::tv::is_on(&app) {
+        return vec![];
     }
     let all: Vec<&str> = formats::extensions(MediaKind::Audio).into_iter().chain(formats::extensions(MediaKind::Video)).collect();
     let picked = app

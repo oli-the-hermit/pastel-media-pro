@@ -430,6 +430,8 @@ pub async fn picture_open(app: AppHandle, role: String, title: String, images: S
     }
     let file: Option<PathBuf> = match crate::import::scripted_pick() {
         Some(lines) => lines.first().map(PathBuf::from),
+        // In Big Picture a dialog would lie under the window: nothing is picked.
+        None if crate::tv::is_on(&app) => None,
         None => app.dialog().file().set_title(title).add_filter(images, &["jpg", "jpeg", "png"]).blocking_pick_file().and_then(|f| f.into_path().ok()),
     };
     let Some(file) = file else { return Ok(None) };

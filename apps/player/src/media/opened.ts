@@ -5,6 +5,7 @@
  */
 import { useEffect, useRef } from 'react';
 import { isDesktop } from '@pastel-studio/desktop';
+import { blockedInBigPicture } from '../shell/bigPicture';
 import { strings } from '../strings';
 import type { LibTrack, LibVideo } from './library';
 
@@ -20,8 +21,9 @@ export async function launchedWithFiles(): Promise<boolean> {
   return invoke<boolean>('open_launched').catch(() => false);
 }
 
-/** The Open dialog; resolves to the files picked (none when cancelled). */
+/** The Open dialog; resolves to the files picked (none when cancelled, and in Big Picture, which would cover it). */
 export async function pickFiles(): Promise<Opened[]> {
+  if (blockedInBigPicture()) return [];
   return invoke<Opened[]>('open_pick', { title: strings.player.dialogTitle, audioLabel: strings.player.audioFiles, videoLabel: strings.player.videoFiles });
 }
 

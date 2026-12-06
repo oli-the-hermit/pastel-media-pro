@@ -207,6 +207,10 @@ pub async fn open_pick(app: AppHandle, title: String, audio_label: String, video
     let audio = formats::extensions(MediaKind::Audio);
     let video = formats::extensions(MediaKind::Video);
     let all: Vec<&str> = audio.iter().chain(video.iter()).copied().collect();
+    // In Big Picture a dialog would lie under the window: nothing is picked (the page hides what asks for one).
+    if crate::tv::is_on(&app) {
+        return Ok(vec![]);
+    }
     let picked = app
         .dialog()
         .file()

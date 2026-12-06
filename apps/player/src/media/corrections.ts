@@ -3,6 +3,8 @@
  * touches a file: the library remembers it, and a rescan never undoes it.
  */
 
+import { blockedInBigPicture } from '../shell/bigPicture';
+
 /** What a file can be marked as. */
 export type MarkKind = 'movie' | 'episode' | 'clip';
 
@@ -88,7 +90,10 @@ export const setClipKind = (paths: string[], kind: 'music' | 'web' | 'home' | 's
 /** A file is an extra of the film `of` (by any of that film's files); with none, it is no extra, whatever its name says. */
 export const setExtra = (path: string, of: string | null) => invoke<void>('extra_set', { path, of });
 /** Opens the page a downloaded video came from, in the computer's own browser: the app looks its address up itself. */
-export const openClipPage = (path: string) => invoke<void>('clip_page_open', { path });
+export const openClipPage = async (path: string) => {
+  // Not in Big Picture: the browser would open under the window.
+  if (!blockedInBigPicture()) await invoke<void>('clip_page_open', { path });
+};
 /** The app says again whether a file is an extra. */
 export const forgetExtra = (path: string) => invoke<void>('extra_forget', { path });
 /** A title to edit: a film or an episode by its file's path, a series by its key. */

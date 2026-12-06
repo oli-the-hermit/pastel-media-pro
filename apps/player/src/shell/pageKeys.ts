@@ -3,8 +3,10 @@
  * Never while typing, in a dialog or a menu (Esc closes those), and never when something else already used the key
  * (a selection that Esc leaves). The arrow keys are the design system's (`useSpatialFocus`, on each page in `App`).
  * A remote's Back key goes back one layer wherever the focus is: it closes a menu or a dialog too, as Esc does there.
+ * On a page with nothing to go back to, Back is handed to `onRootBack`: in Big Picture that is the menu to leave it
+ * or to close the app (a controller's B arrives here too, as Esc).
  */
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { isBlockingOverlayOpen, performIntent } from '@pastel-studio/react';
 import { TYPING, type KeyLike } from './shortcuts';
 
@@ -29,9 +31,11 @@ const shown = (el: HTMLElement | null | undefined): el is HTMLElement => !!el &&
 /**
  * Runs the pages' keys on the window. Back presses the Back button of the page that shows (`data-back`), so the
  * key does exactly what the button does: the page under it shows, with the focus on the tile that was opened.
- * A page with nothing open over it has no such button, and the key is left alone.
+ * A page with nothing open over it has no such button: `onRootBack` may take the key, else it is left alone.
  */
-export function usePageKeys(): void {
+export function usePageKeys(onRootBack?: () => boolean): void {
+  const rootBack = useRef(onRootBack);
+  rootBack.current = onRootBack;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // A remote's Back key is Esc for whatever has the focus: a menu, a dialog, a field, else the page (below).
@@ -46,7 +50,11 @@ export function usePageKeys(): void {
       const page = document.querySelector(ACTIVE);
       if (action === 'back') {
         const back = page?.querySelector<HTMLElement>('[data-back]');
-        if (!shown(back)) return;
+        if (!shown(back)) {
+          // A playing video goes back by itself (`VideoView`, whose listener comes after this one): the key is its.
+          if (!page?.querySelector('.mp-video') && rootBack.current?.()) e.preventDefault();
+          return;
+        }
         e.preventDefault();
         back.click();
         return;

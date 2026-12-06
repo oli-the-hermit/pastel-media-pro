@@ -254,6 +254,9 @@ fn dispatch(app: &AppHandle, queue: &Arc<Queue>, cmd: &str, args: &Value) -> Res
             Ok(Value::Null)
         }
         "perf_report" => Ok(crate::perf::perf_report(app.clone())),
+        // No window here: what was asked is kept and told back, so the page's Big Picture can be looked at.
+        "tv_state" => to_value(crate::tv::tv_state(app.state())),
+        "tv_set" => to_value(block(crate::tv::tv_set(app.clone(), arg(args, "on")?, arg(args, "size")?))?),
         // The window itself isn't part of the bridge; its engine shows nothing and makes no sound.
         _ if cmd.starts_with("plugin:") => Ok(Value::Null),
         _ => Err(format!("{cmd} isn't available in the browser bridge")),

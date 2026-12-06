@@ -160,4 +160,34 @@ describe('usePadInput', () => {
     // With no app listening there is nothing to suspend.
     expect(suspendPad()).toBeTypeOf('function');
   });
+
+  it('asks first whether the press is taken (the offer of Big Picture), and then does nothing else', () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => frames.push(run));
+    vi.stubGlobal('cancelAnimationFrame', () => {
+      frames.length = 0;
+    });
+    const buttons = Array.from({ length: 17 }, () => ({ pressed: false, value: 0 }));
+    const pad = { index: 0, connected: true, mapping: 'standard', buttons, axes: [0, 0, 0, 0] };
+    vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { getGamepads: () => [pad] }));
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    const press = (button: number, at: number) => {
+      buttons[button] = { pressed: true, value: 1 };
+      frames.shift()!(at);
+      buttons[button] = { pressed: false, value: 0 };
+      frames.shift()!(at + 16);
+    };
+    // Taken the first time only.
+    const woke = vi.fn().mockReturnValueOnce(true).mockReturnValue(false);
+    const app = actions({ woke });
+    const view = renderHook(() => usePadInput(app));
+    frames.shift()!(0);
+    press(7, 16);
+    expect(woke).toHaveBeenCalledTimes(1);
+    expect(app.skip).not.toHaveBeenCalled();
+    press(7, 48);
+    expect(woke).toHaveBeenCalledTimes(2);
+    expect(app.skip).toHaveBeenCalledWith(PAD_SEEK_S);
+    view.unmount();
+  });
 });

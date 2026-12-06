@@ -6,6 +6,9 @@
  * A accept · B and View back · X the tile's Play, else play or pause · Y the tile's menu · Menu a row's "See all" ·
  * LB and RB the section before and after (in a video: the previous and the next one) · LT and RT back and forward
  * 10 seconds · the left stick as the D-pad · the right stick scrolls. Listed in Help.
+ *
+ * B is Esc, so in Big Picture, on a page with nothing to go back to, it opens the menu to leave Big Picture or to
+ * close the app (`pageKeys.ts`).
  */
 import { useEffect, useRef } from 'react';
 import { createGamepadSource, isBlockingOverlayOpen, performIntent, scrollFocused, type GamepadSource, type InputIntent } from '@pastel-studio/react';
@@ -22,6 +25,11 @@ export interface PadActions {
   previous: () => void;
   /** To the section before (-1) or after (1) in the menu at the side. */
   section: (step: 1 | -1) => void;
+  /**
+   * Asked before anything a controller does. `true` takes it: the first press in the normal window shows the offer
+   * to open Big Picture and does nothing else (`BigPictureDialogs.tsx`).
+   */
+  woke?: () => boolean;
 }
 
 /** How far LT and RT go, in seconds; held, they go on. */
@@ -85,8 +93,8 @@ export function usePadInput(actions: PadActions): void {
   latest.current = actions;
   useEffect(() => {
     const pad = createGamepadSource({
-      onIntent: (intent) => void runIntent(intent, latest.current),
-      onScroll: (dx, dy) => void scrollFocused(dx, dy, options),
+      onIntent: (intent) => void (latest.current.woke?.() || runIntent(intent, latest.current)),
+      onScroll: (dx, dy) => void (latest.current.woke?.() || scrollFocused(dx, dy, options)),
     });
     source = pad;
     pad.start();

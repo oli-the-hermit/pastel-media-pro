@@ -340,6 +340,23 @@ body {
   overflow-wrap: anywhere;
 }
 
+/* Big Picture's two dialogs (the menu that leaves it, the offer when a controller wakes): what they say, then their
+   choices one under the other, so a D-pad goes down through them. */
+.mp-tv-menu {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-12);
+}
+
+.mp-tv-menu p {
+  margin: 0;
+}
+
+.mp-tv-menu-hint {
+  color: var(--ps-text-2);
+  font-size: var(--ps-font-size-sm);
+}
+
 /* Settings → Library: a folder that can't be found stays listed, with a note. */
 .mp-folder-text {
   display: flex;

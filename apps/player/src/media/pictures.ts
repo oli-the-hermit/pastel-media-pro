@@ -3,6 +3,7 @@
  * among TMDB's others, frames of the video, or an image of the person's own. A pick is theirs: nothing found later
  * replaces it, and the automatic picture comes back when they let go of it.
  */
+import { blockedInBigPicture } from '../shell/bigPicture';
 import { strings } from '../strings';
 import type { EditWhat } from './corrections';
 
@@ -57,7 +58,9 @@ export const picturesGet = (what: EditWhat) => invoke<PictureState[]>('pictures_
 /** Frames at these moments (hundredths of the video's length, four at most). It takes a moment: an engine reads the file. */
 export const pictureFrames = (what: EditWhat, role: PictureRole, moments: number[]) => invoke<Made[]>('picture_frames', { what, role, moments });
 /** Windows' dialog for an image of the person's own; nothing when they chose none. */
-export const pictureOpen = (role: PictureRole) => invoke<Made | null>('picture_open', { role, title: strings.pictures.openTitle, images: strings.pictures.images });
+export const pictureOpen = async (role: PictureRole) =>
+  // Not in Big Picture: the dialog would lie under the window.
+  blockedInBigPicture() ? null : invoke<Made | null>('picture_open', { role, title: strings.pictures.openTitle, images: strings.pictures.images });
 export const picturePick = (what: EditWhat, role: PictureRole, source: PickSource) => invoke<void>('picture_pick', { what, role, source });
 
 /** One of TMDB's pictures, small, to choose by. */
