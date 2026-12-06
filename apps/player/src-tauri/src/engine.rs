@@ -31,6 +31,9 @@ pub(crate) mod mpv {
         Nothing,
         /// One JPEG per frame shown, in this folder, with no sound: taking a frame out of a video (`frames.rs`).
         Images(&'a std::path::Path),
+        /// One small JPEG per frame shown, in this folder, fitted into a square this many pixels a side, with no
+        /// sound: many frames of one video in one run, a seek apart (`Mpv::strip`, for `scrub.rs`).
+        Strip(&'a std::path::Path, u32),
     }
 
     /// `mpv_event` and the start of `mpv_event_end_file`, from client.h (checked against the shipped header).
@@ -49,6 +52,7 @@ pub(crate) mod mpv {
     const EVENT_NONE: c_int = 0;
     const EVENT_SHUTDOWN: c_int = 1;
     const EVENT_END_FILE: c_int = 7;
+    const EVENT_PLAYBACK_RESTART: c_int = 21;
     const END_FILE_REASON_ERROR: c_int = 4;
     // The handle is only used behind the engine's mutex; libmpv's client API is thread-safe.
     unsafe impl Send for Mpv {}
@@ -93,6 +97,15 @@ pub(crate) mod mpv {
                         opt("vo-image-outdir", &dir.to_string_lossy());
                         opt("ao", "null");
                     }
+                    Output::Strip(dir, side) => {
+                        opt("vo", "image");
+                        opt("vo-image-format", "jpg");
+                        // They are packed into sheets and written again there: little is lost on the way.
+                        opt("vo-image-jpeg-quality", "92");
+                        opt("vo-image-outdir", &dir.to_string_lossy());
+                        opt("ao", "null");
+                        opt("vf", &format!("lavfi=[scale={side}:{side}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=fast_bilinear]"));
+                    }
                 }
                 // PASTEL_MPV_LOG=<file> writes mpv's own log, for diagnosing a file that will not play.
                 if let Ok(log) = std::env::var("PASTEL_MPV_LOG") {
@@ -128,6 +141,35 @@ pub(crate) mod mpv {
                     // Two decoding threads: it works behind everything else.
                     for (k, v) in [("frames", "1"), ("hwdec", "no"), ("hr-seek", "no"), ("keep-open", "no"), ("aid", "no"), ("sid", "no"), ("vd-lavc-threads", "2")] {
                         opt(k, v);
+                    }
+                }
+                if matches!(output, Output::Strip(..)) {
+                    // The file stays open and paused; each seek shows the key frame it lands on, and nothing is read
+                    // ahead of it. Decoded on the graphics card where it can be, and copied back (a 4K film's frames
+                    // took three times as long in software: scrub.rs' `measure`); else in software, on few threads,
+                    // since it works while a film plays.
+                    for (k, v) in [
+                        ("pause", "yes"),
+                        ("hwdec", "auto-copy-safe"),
+                        ("hr-seek", "no"),
+                        ("aid", "no"),
+                        ("sid", "no"),
+                        ("cache", "no"),
+                        ("demuxer-readahead-secs", "0"),
+                        ("vd-lavc-threads", "2"),
+                        ("vd-lavc-skiploopfilter", "all"),
+                        ("vd-lavc-fast", "yes"),
+                    ] {
+                        opt(k, v);
+                    }
+                    // For measuring only (scrub.rs' ignored test): "name=value,name=value" set last.
+                    #[cfg(test)]
+                    if let Ok(extra) = std::env::var("PASTEL_STRIP_OPTS") {
+                        for pair in extra.split(',') {
+                            if let Some((k, v)) = pair.split_once('=') {
+                                opt(k, v);
+                            }
+                        }
                     }
                 }
                 let rc = init(h);
@@ -212,6 +254,95 @@ pub(crate) mod mpv {
                 }
             }
             Err(failure)
+        }
+
+        /// Waits for the frame after a load or a seek to be shown. An error when the file ends first, or after `timeout`.
+        fn wait_shown(&self, timeout: std::time::Duration) -> Result<(), String> {
+            let until = std::time::Instant::now() + timeout;
+            while std::time::Instant::now() < until {
+                let e = unsafe { &*(self.wait_event)(self.h, 0.25) };
+                match e.event_id {
+                    EVENT_PLAYBACK_RESTART => return Ok(()),
+                    EVENT_SHUTDOWN => return Err("the engine stopped".into()),
+                    EVENT_END_FILE if !e.data.is_null() => {
+                        let end = unsafe { &*(e.data as *const EndFile) };
+                        return Err(if end.reason == END_FILE_REASON_ERROR {
+                            unsafe { CStr::from_ptr((self.error_string)(end.error)) }.to_string_lossy().into_owned()
+                        } else {
+                            "the file ended".into()
+                        });
+                    }
+                    _ => {}
+                }
+            }
+            Err("it took too long".into())
+        }
+
+        /// Small frames of one video, one every `every` seconds from its start, with an `Output::Strip` engine whose
+        /// folder is `dir` (emptied first). The file is opened once and sought from frame to frame; each frame is the
+        /// key frame at or before its moment. `each(index, count, file, late)` is called for every frame that was made,
+        /// in order (a moment that gave none is passed over), and stops the run by answering false; `late` is how many
+        /// seconds before its moment the frame is (a video with few key frames gives the same one for many moments);
+        /// the file is removed after the call. Answers how many frames the video has at that pace.
+        pub fn strip(&self, path: &str, every: f64, dir: &std::path::Path, mut each: impl FnMut(usize, usize, &std::path::Path, f64) -> bool) -> Result<usize, String> {
+            use std::time::{Duration, Instant};
+            for old in std::fs::read_dir(dir).map_err(|e| e.to_string())?.flatten() {
+                std::fs::remove_file(old.path()).ok();
+            }
+            self.set("pause", "yes");
+            if self.cmd(&["loadfile", path]) < 0 {
+                return Err("loadfile failed".into());
+            }
+            if let Err(e) = self.wait_shown(Duration::from_secs(30)) {
+                self.cmd(&["stop"]);
+                return Err(e);
+            }
+            let length: f64 = self.get("duration").and_then(|d| d.parse().ok()).unwrap_or(0.0);
+            let count = ((length / every).ceil() as usize).max(1);
+            // The engine numbers its pictures as it writes them: the frame of a moment is the first one after those
+            // that were there before. A picture is whole once a later one exists (they are written one at a time),
+            // so each is handed on one step late.
+            let number = |p: &std::path::Path| p.file_stem().and_then(|s| s.to_str()).and_then(|s| s.parse::<i64>().ok());
+            let newer = |than: i64| -> Option<(i64, std::path::PathBuf)> {
+                let until = Instant::now() + Duration::from_secs(2);
+                loop {
+                    let found = std::fs::read_dir(dir).ok()?.flatten().filter_map(|e| Some((number(&e.path())?, e.path()))).filter(|(n, _)| *n > than).min_by_key(|(n, _)| *n);
+                    if found.is_some() || Instant::now() >= until {
+                        return found;
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            };
+            let mut hand_on = |waiting: &mut Option<(usize, std::path::PathBuf, f64)>| -> bool {
+                let Some((index, file, late)) = waiting.take() else { return true };
+                let go_on = each(index, count, &file, late);
+                std::fs::remove_file(&file).ok();
+                go_on
+            };
+            let (mut last, mut waiting) = (-1i64, None);
+            for index in 0..count {
+                if index > 0 {
+                    let at = format!("{:.3}", index as f64 * every);
+                    // A file that can't be sought (a stream with one key frame) ends the run with what it gave.
+                    if self.cmd(&["seek", &at, "absolute+keyframes"]) < 0 || self.wait_shown(Duration::from_secs(6)).is_err() {
+                        break;
+                    }
+                }
+                let found = newer(last);
+                let shown: Option<f64> = self.get("time-pos").and_then(|t| t.parse().ok());
+                if !hand_on(&mut waiting) {
+                    break;
+                }
+                if let Some((n, file)) = found {
+                    last = n;
+                    waiting = Some((index, file, shown.map_or(0.0, |t| (index as f64 * every - t).max(0.0))));
+                }
+            }
+            self.cmd(&["stop"]);
+            // The last picture is whole once the file is closed.
+            let _ = self.wait_end(Duration::from_secs(5));
+            hand_on(&mut waiting);
+            Ok(count)
         }
 
         /// Ends the engine and frees it. Never for the player's engine: its event thread lives as long as the app.
@@ -409,6 +540,13 @@ fn dll_candidates(app: &AppHandle) -> Vec<PathBuf> {
 pub(crate) fn frame_engine(app: &AppHandle, dir: &std::path::Path) -> Result<mpv::Mpv, String> {
     let dll = dll_candidates(app).into_iter().find(|p| p.is_file()).ok_or("libmpv-2.dll was not found")?;
     mpv::Mpv::new(&dll, mpv::Output::Images(dir))
+}
+
+/// A second engine that writes many small frames of one video into `dir` (`scrub.rs`); the player's is untouched.
+#[cfg(windows)]
+pub(crate) fn strip_engine(app: &AppHandle, dir: &std::path::Path) -> Result<mpv::Mpv, String> {
+    let dll = dll_candidates(app).into_iter().find(|p| p.is_file()).ok_or("libmpv-2.dll was not found")?;
+    mpv::Mpv::new(&dll, mpv::Output::Strip(dir, crate::scrub::WIDTH))
 }
 
 /// Whether the player has a file open and is not paused.

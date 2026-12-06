@@ -45,7 +45,7 @@ pub fn start(app: &AppHandle) -> bool {
     let Some(port) = std::env::var("PASTEL_BRIDGE_PORT").ok().and_then(|p| p.parse::<u16>().ok()) else { return false };
     let Ok(listener) = TcpListener::bind(("127.0.0.1", port)) else { return false };
     let queue = Arc::new(Queue::default());
-    for name in ["import://job", "library://changed", "library://art"] {
+    for name in ["import://job", "library://changed", "library://art", "scrub://ready"] {
         let q = queue.clone();
         app.listen_any(name, move |e| {
             let payload: Value = serde_json::from_str(e.payload()).unwrap_or(Value::Null);
@@ -205,6 +205,7 @@ fn dispatch(app: &AppHandle, queue: &Arc<Queue>, cmd: &str, args: &Value) -> Res
         "places_remove" => to_value(import::places_remove(app.clone(), arg(args, "placeId")?)?),
         "file_relink" => to_value(crate::relink::file_relink(app.clone(), arg(args, "path")?, arg(args, "newPath")?, arg(args, "anyway")?)?),
         "file_forget" => to_value(crate::relink::file_forget(app.clone(), arg(args, "path")?)?),
+        "scrub_want" => to_value(crate::scrub::scrub_want(app.clone(), arg(args, "path")?)?),
         "frames_want" => to_value(crate::frames::frames_want(app.clone(), arg(args, "paths")?, arg(args, "show")?)?),
         "cache_info" => to_value(crate::cache::cache_info(app.clone())?),
         "cache_set_cap" => to_value(crate::cache::cache_set_cap(app.clone(), arg(args, "mb")?)?),

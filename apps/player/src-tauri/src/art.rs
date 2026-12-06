@@ -96,6 +96,10 @@ pub fn answer(app: &AppHandle, path: &str) -> Option<(Vec<u8>, &'static str)> {
     if asked == "ping" {
         return ping().map(|p| (p, "image/jpeg"));
     }
+    // A sheet of a video's small frames: they are kept apart from the pictures (scrub.rs).
+    if let Some(sheet) = asked.strip_prefix("scrub/") {
+        return crate::scrub::read(app, sheet);
+    }
     read(&images_dir(app), asked)
 }
 
