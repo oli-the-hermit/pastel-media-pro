@@ -389,7 +389,18 @@ pub struct Status {
 fn status(app: &AppHandle) -> Result<Status, String> {
     let db = app.state::<Db>();
     let conn = db.conn()?;
-    let count = |state: &str| conn.query_row("SELECT count(*) FROM lookups WHERE state IN (SELECT value FROM json_each(?1))", [state], |r| r.get::<_, i64>(0)).unwrap_or(0) as u64;
+    // Without what is hidden: a number must not say that something is not shown.
+    let hidden = crate::privacy::hidden(app, &conn);
+    let count = |state: &str| {
+        if hidden.is_empty() {
+            return conn.query_row("SELECT count(*) FROM lookups WHERE state IN (SELECT value FROM json_each(?1))", [state], |r| r.get::<_, i64>(0)).unwrap_or(0) as u64;
+        }
+        let rows: Vec<(String, String)> = conn
+            .prepare("SELECT kind, key FROM lookups WHERE state IN (SELECT value FROM json_each(?1))")
+            .and_then(|mut st| st.query_map([state], |r| Ok((r.get(0)?, r.get(1)?)))?.collect())
+            .unwrap_or_default();
+        rows.iter().filter(|(kind, key)| if kind == "movie" { !key.parse().is_ok_and(|id| hidden.file(id)) } else { !hidden.series.contains(key) }).count() as u64
+    };
     let places = conn
         .prepare("SELECT id, path, tmdb_enabled FROM places ORDER BY id")
         .and_then(|mut st| {
@@ -406,7 +417,7 @@ fn status(app: &AppHandle) -> Result<Status, String> {
         places,
         matched: count(r#"["matched","chosen"]"#),
         unmatched: count(r#"["none"]"#),
-        look: crate::look::count(&conn),
+        look: crate::look::count_but(&conn, &hidden),
         waiting,
         trouble,
         album_covers: online::setting(&conn, crate::musicbrainz::SETTING).as_deref() == Some("1"),

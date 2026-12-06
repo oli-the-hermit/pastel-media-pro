@@ -28,6 +28,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/018_organise.sql"),
     include_str!("../migrations/019_clips.sql"),
     include_str!("../migrations/020_removed.sql"),
+    include_str!("../migrations/021_hidden.sql"),
 ];
 
 /// Brings a database up to the latest version.
@@ -47,7 +48,7 @@ fn configure(conn: &Connection) -> rusqlite::Result<()> {
 }
 
 /// Before a library that is in use is changed to a new shape, a copy of it is kept beside it, once per version
-/// ("library-before-020.db"): what a person matched and wrote is theirs. Without a copy nothing is changed.
+/// ("library-before-021.db"): what a person matched and wrote is theirs. Without a copy nothing is changed.
 fn keep_copy(conn: &Connection, path: &Path) -> rusqlite::Result<()> {
     let have: usize = conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? as usize;
     if have == 0 || have >= MIGRATIONS.len() {
@@ -213,7 +214,7 @@ mod tests {
             assert_eq!(rows[1].2.as_deref(), Some("tmdb:2"));
         }
         // The copy is the library as it was
-        let copy = Connection::open(dir.join("library-before-020.db")).unwrap();
+        let copy = Connection::open(dir.join("library-before-021.db")).unwrap();
         let version: i64 = copy.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
         let rows: i64 = copy.query_row("SELECT count(*) FROM lookups", [], |r| r.get(0)).unwrap();
         assert_eq!((version, rows), (7, 7));
@@ -225,7 +226,7 @@ mod tests {
         drop(conn);
         // A new library has nothing to copy
         open(&dir.join("new").join("library.db")).unwrap();
-        assert!(!dir.join("new").join("library-before-020.db").exists());
+        assert!(!dir.join("new").join("library-before-021.db").exists());
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -270,7 +271,7 @@ mod tests {
         assert_eq!(conn.query_row("SELECT count(*) FROM clip_details", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
         drop(conn);
         // The library as it was is kept beside it
-        let copy = Connection::open(dir.join("library-before-020.db")).unwrap();
+        let copy = Connection::open(dir.join("library-before-021.db")).unwrap();
         assert_eq!(copy.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 18);
         drop(copy);
         std::fs::remove_dir_all(&dir).ok();

@@ -80,6 +80,18 @@ pub fn list(conn: &Connection) -> rusqlite::Result<Organise> {
     })
 }
 
+/// The same without what is hidden: no hidden label (its name would tell), no hidden title under a label or in a
+/// collection, and no collection that holds hidden titles alone (it would stand there empty).
+pub fn seen(conn: &Connection, mut all: Organise, hidden: &crate::privacy::Hidden) -> rusqlite::Result<Organise> {
+    let unnamed: Vec<String> = conn.prepare("SELECT name FROM labels WHERE hidden = 1")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    all.labels.retain(|l| !unnamed.contains(&l.name));
+    all.tags.retain(|t| !unnamed.contains(&t.label) && !hidden.title(&t.kind, &t.key));
+    let had: Vec<i64> = all.members.iter().map(|m| m.collection).collect();
+    all.members.retain(|m| !hidden.title(&m.kind, &m.key));
+    all.collections.retain(|c| !had.contains(&c.id) || all.members.iter().any(|m| m.collection == c.id));
+    Ok(all)
+}
+
 /// A name as it is kept: trimmed, its spaces single, and not empty.
 fn named(name: &str) -> Result<String, String> {
     let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -186,7 +198,12 @@ pub async fn organise_list(app: AppHandle) -> Result<Organise, String> {
     library::ensure_ready(&app)?;
     let db = app.state::<Db>();
     let conn = db.conn()?;
-    list(&conn).map_err(|e| e.to_string())
+    let all = list(&conn).map_err(|e| e.to_string())?;
+    if crate::privacy::shown(&app) {
+        return Ok(all);
+    }
+    let hidden = crate::privacy::hidden(&app, &conn);
+    seen(&conn, all, &hidden).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -338,5 +355,24 @@ mod tests {
         assert_eq!(left.members.iter().map(|m| m.key.as_str()).collect::<Vec<_>>(), ["dark", "v2"]);
         // The label itself stays, to be picked again
         assert_eq!(left.labels.len(), 1);
+    }
+
+    #[test]
+    fn what_is_hidden_is_not_listed_and_no_name_tells_of_it() {
+        let conn = crate::db::memory();
+        set_label(&conn, &[item("film", "v1"), item("film", "v2")], "Private", true, 1).unwrap();
+        set_label(&conn, &[item("film", "v1"), item("series", "dark")], "Noir", true, 2).unwrap();
+        let (mixed, secret, empty) = (create_collection(&conn, "Mixed", 3).unwrap().id, create_collection(&conn, "Secret", 3).unwrap().id, create_collection(&conn, "Empty", 3).unwrap().id);
+        set_collection(&conn, mixed, &[item("film", "v1"), item("film", "v3")], true, 4).unwrap();
+        set_collection(&conn, secret, &[item("film", "v1"), item("film", "v2")], true, 4).unwrap();
+        conn.execute("UPDATE labels SET hidden = 1 WHERE name = 'Private'", []).unwrap();
+        let hidden = crate::privacy::Hidden { files: [1, 2].into(), ..Default::default() };
+        let all = seen(&conn, list(&conn).unwrap(), &hidden).unwrap();
+        assert_eq!(all.labels.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["Noir"]);
+        assert_eq!(all.tags.iter().map(|t| (t.key.as_str(), t.label.as_str())).collect::<Vec<_>>(), [("dark", "Noir")]);
+        // A collection of hidden titles alone would stand there empty; one that was always empty stays
+        assert_eq!(all.collections.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Empty", "Mixed"]);
+        assert_eq!(all.members.iter().map(|m| (m.collection, m.key.as_str())).collect::<Vec<_>>(), [(mixed, "v3")]);
+        let _ = empty;
     }
 }

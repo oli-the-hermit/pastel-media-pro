@@ -63,6 +63,8 @@ export interface LibVideo {
   categories?: string[];
   /** Its age rating, as TMDB has it for the country of the app's language ("R", "12"), or the person's own. */
   certification?: string | null;
+  /** Not for every eye: the person said so, or TMDB's adult mark or its age rating does (`privacy.rs`). */
+  nsfw?: boolean;
   /** The saga a film is of (TMDB's): its number and name. */
   saga?: LibSaga | null;
   /** Its name where it was made, when that is another than its title. */
@@ -182,6 +184,8 @@ export interface LibSeries {
   categories?: string[];
   /** Its age rating, as a film's. */
   certification?: string | null;
+  /** Not for every eye, as a film. */
+  nsfw?: boolean;
   /** Its name where it was made, as a film's. */
   originalTitle?: string | null;
   rating?: number | null;

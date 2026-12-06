@@ -42,6 +42,7 @@ mod scrub;
 pub mod search;
 mod tech;
 pub mod tmdb;
+pub mod privacy;
 pub mod tv;
 mod versions;
 mod watchlists;
@@ -99,6 +100,7 @@ pub fn run() {
         .manage(musicbrainz::Covers::default())
         .manage(perf::Perf::default())
         .manage(tv::Tv::default())
+        .manage(privacy::Privacy::default())
         .setup(|app| {
             // Where library.db lives; it is opened on the library's first use, not now (D16).
             if let Ok(dir) = app.path().app_data_dir() {
@@ -208,6 +210,7 @@ pub fn run() {
             people::person_get,
             people::person_about,
             people::people_find,
+            people::known_page_open,
             look::title_refresh,
             online_work::online_status,
             online_work::online_set_key,
@@ -226,6 +229,13 @@ pub fn run() {
             perf::perf_report,
             tv::tv_state,
             tv::tv_set,
+            privacy::privacy_get,
+            privacy::privacy_set,
+            privacy::privacy_label,
+            privacy::privacy_pin,
+            privacy::privacy_unlock,
+            privacy::privacy_lock,
+            privacy::nsfw_mark,
         ])
         .on_window_event(|window, event| {
             if window.label() != "main" {

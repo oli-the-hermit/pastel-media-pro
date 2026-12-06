@@ -162,6 +162,16 @@ pub struct LibVideo {
     /// Its name and year from before the person's own, when they gave it one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub said: Option<Said>,
+    /// TMDB's "adult" mark (a film's; an episode has none of its own).
+    #[serde(skip)]
+    pub adult: bool,
+    /// Not for every eye: the person said so, or its "adult" mark or age rating does (`privacy`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub nsfw: bool,
+    /// Hidden right now: by one of its labels, or as NSFW while those are hidden. Never sent: a hidden title is
+    /// taken out before the library leaves (`privacy::strip`).
+    #[serde(skip)]
+    pub private: bool,
 }
 
 /// One file of a film that has several.
@@ -286,6 +296,13 @@ pub struct LibSeries {
     /// Its name and year from before the person's own, when they gave it one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub said: Option<Said>,
+    /// As a film's: TMDB's "adult" mark, not for every eye, hidden right now.
+    #[serde(skip)]
+    pub adult: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub nsfw: bool,
+    #[serde(skip)]
+    pub private: bool,
     pub episodes: Vec<LibVideo>,
     /// A frame was asked for its backdrop already and gave none; not for the pages.
     #[serde(skip)]
@@ -433,6 +450,7 @@ pub fn forget_library(app: &AppHandle) {
     let state = app.state::<LibraryState>();
     state.generation.fetch_add(1, Ordering::SeqCst);
     *state.library.lock().unwrap() = None;
+    crate::privacy::forget(app);
 }
 
 /// Forgets the library built in memory: the next `library_get` reads the database again.
@@ -440,6 +458,7 @@ pub fn invalidate(app: &AppHandle) {
     let state = app.state::<LibraryState>();
     state.generation.fetch_add(1, Ordering::SeqCst);
     *state.library.lock().unwrap() = None;
+    crate::privacy::forget(app);
     state.cover_sources.lock().unwrap().clear();
     state.covers.lock().unwrap().clear();
 }
@@ -1022,6 +1041,9 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
                     saga: None,
                     original_title: None,
                     said: None,
+                    adult: false,
+                    nsfw: false,
+                    private: false,
                 },
                 kind,
                 // A person's own name for the show is over its folder's.
@@ -1044,6 +1066,8 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
     crate::clips::apply(conn, &mut lib)?;
     // What the person wrote or picked themselves is over all of it.
     crate::edits::apply(conn, &mut lib)?;
+    // What is not for every eye, and what is hidden for now: after the edits, an age rating may be the person's own.
+    crate::privacy::describe(conn, &mut lib)?;
     // An album with no year in its tags takes the one found online with its cover.
     if lib.albums.iter().any(|a| a.year.is_none()) {
         let years: HashMap<String, u32> = conn
@@ -1407,7 +1431,7 @@ pub async fn library_get(app: AppHandle) -> Result<Library, String> {
     }
     if let Some(l) = state.library.lock().unwrap().clone() {
         crate::perf::library_asked(&app, true);
-        return Ok(l);
+        return Ok(crate::privacy::strip(&app, l));
     }
     crate::perf::library_asked(&app, false);
     let began = std::time::Instant::now();
@@ -1420,17 +1444,21 @@ pub async fn library_get(app: AppHandle) -> Result<Library, String> {
     })
     .await
     .map_err(|e| e.to_string())??;
-    crate::perf::library_read(&app, began, lib.tracks.len(), lib.movies.len(), lib.series.len());
     // The library changed while this was read: the page asks again for the new one, so this one is not kept.
     if state.generation.load(Ordering::SeqCst) == generation {
         *state.cover_sources.lock().unwrap() = sources;
         *state.library.lock().unwrap() = Some(lib.clone());
+        crate::privacy::keep(&app, &lib);
         // What it still lacks a picture for is made behind everything else, from the videos themselves; titles not
         // asked about yet are looked up, when the person switched that on.
         crate::frames::after_library(&app, &lib);
         crate::online_work::after_library(&app, &lib);
         crate::tech::after_library(&app);
     }
+    // The page gets it without what is hidden; the work above was given all of it. The speed report counts what
+    // the page was given, so its numbers tell nothing either.
+    let lib = crate::privacy::strip(&app, lib);
+    crate::perf::library_read(&app, began, lib.tracks.len(), lib.movies.len(), lib.series.len());
     Ok(lib)
 }
 

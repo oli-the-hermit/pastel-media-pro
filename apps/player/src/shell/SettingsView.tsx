@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { EmptyState, Field, Select, Switch, Tabs } from '@pastel-studio/react';
 import { LibraryFoldersSettings } from '../media/LibraryFolders';
 import { OnlineSettings } from '../media/OnlineSettings';
+import { PrivacySettings } from '../media/PrivacySettings';
 import { StorageSettings } from '../media/StorageSettings';
 import { LANGUAGE_CODES, languageName } from '../media/watching';
 import { BIG_PICTURE_SIZES, updateSettings, useSettings, type BigPictureSize, type StartPage } from '../settings';
@@ -101,6 +102,8 @@ export function SettingsView() {
         <PlaybackSettings />
       ) : tab === 'subtitles' ? (
         <SubtitleSettings />
+      ) : tab === 'privacy' ? (
+        <PrivacySettings />
       ) : (
         <EmptyState>{'empty' in current ? current.empty : null}</EmptyState>
       )}

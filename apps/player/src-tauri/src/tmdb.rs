@@ -90,6 +90,8 @@ pub struct Title {
     pub title: String,
     pub original_title: Option<String>,
     pub original_language: Option<String>,
+    /// TMDB's own "adult" mark.
+    pub adult: bool,
     pub year: Option<u16>,
     pub overview: Option<String>,
     pub tagline: Option<String>,
@@ -205,6 +207,7 @@ fn title_of(v: &Value, kind: Kind, language: &str) -> Option<Title> {
         // A film has it on itself; a series under `external_ids` (asked for with `append_to_response`)
         imdb_id: text(v, "imdb_id").or_else(|| v.get("external_ids").and_then(|e| text(e, "imdb_id"))).filter(|id| id.starts_with("tt")),
         certification: certification(v, kind, language.get(3..).unwrap_or("US")),
+        adult: v.get("adult").and_then(Value::as_bool).unwrap_or(false),
         status: text(v, "status"),
         poster_path: c.poster_path,
         backdrop_path: text(v, "backdrop_path"),
@@ -244,6 +247,11 @@ fn translation<'a>(v: &'a Value, language: &str) -> Option<&'a Value> {
 }
 
 /// The age rating in a country, or in the United States, or the first there is.
+/// A number as IMDb gives its titles: "tt" and digits, nothing else (it goes into an address).
+pub fn is_imdb_id(id: &str) -> bool {
+    id.strip_prefix("tt").is_some_and(|d| (5..=10).contains(&d.len()) && d.bytes().all(|b| b.is_ascii_digit()))
+}
+
 fn certification(v: &Value, kind: Kind, country: &str) -> Option<String> {
     let all: Vec<(String, String)> = match kind {
         Kind::Movie => list(v.get("release_dates")?, "results")
@@ -472,6 +480,13 @@ impl<'a> Tmdb<'a> {
             out.extend(episodes.into_iter().filter_map(|e| episode(e, e.get("season_number")?.as_u64()? as u32)).filter(|e| e.season > 0));
         }
         Ok(out)
+    }
+
+    /// A title's number at IMDb ("tt0133093"), when TMDB knows one.
+    pub fn imdb_id(&self, kind: Kind, id: u64) -> Result<Option<String>, Failure> {
+        let word = if kind == Kind::Movie { "movie" } else { "tv" };
+        let answer = self.get(&format!("/{word}/{id}/external_ids"), &[])?;
+        Ok(text(&answer, "imdb_id").filter(|i| is_imdb_id(i)))
     }
 
     /// Someone, with everything they did.

@@ -92,7 +92,9 @@ pub async fn removed_list(app: AppHandle) -> Result<Vec<Removed>, String> {
     library::ensure_ready(&app)?;
     let db = app.state::<Db>();
     let conn = db.conn()?;
-    list(&conn).map_err(|e| e.to_string())
+    // Not those that would be hidden if they were in the library: this list names files.
+    let out = crate::privacy::removed_hidden(&app, &conn);
+    list(&conn).map(|all| all.into_iter().filter(|r| !out.contains(&r.path)).collect()).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

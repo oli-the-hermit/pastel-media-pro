@@ -115,6 +115,7 @@ struct Facts {
     certification: Option<String>,
     saga: Option<LibSaga>,
     original_title: Option<String>,
+    adult: bool,
 }
 
 fn of(facts: Option<&Facts>, names: &[String], path: &str, series: bool) -> Vec<String> {
@@ -139,7 +140,7 @@ fn of(facts: Option<&Facts>, names: &[String], path: &str, series: bool) -> Vec<
 /// The facts of each matched title: films by their file's number, series by their key.
 fn facts(conn: &Connection, kind: &str, doc: &str) -> rusqlite::Result<HashMap<String, Facts>> {
     conn.prepare(
-        "SELECT l.key, f.genres, f.language, f.certification, f.collection, f.collection_name, f.original_title
+        "SELECT l.key, f.genres, f.language, f.certification, f.collection, f.collection_name, f.original_title, f.adult
          FROM lookups l JOIN title_facts f ON f.kind = ?2 AND l.external_id = 'tmdb:' || f.id
          WHERE l.kind = ?1 AND l.state IN ('matched', 'chosen')",
     )?
@@ -151,7 +152,7 @@ fn facts(conn: &Connection, kind: &str, doc: &str) -> rusqlite::Result<HashMap<S
             _ => None,
         };
         let original_title = r.get::<_, Option<String>>(6)?.filter(|o| !o.trim().is_empty());
-        Ok((r.get(0)?, Facts { genres, language: r.get(2)?, certification, saga, original_title }))
+        Ok((r.get(0)?, Facts { genres, language: r.get(2)?, certification, saga, original_title, adult: r.get::<_, Option<bool>>(7)?.unwrap_or(false) }))
     })?
     .collect()
 }
@@ -167,12 +168,14 @@ pub fn describe(conn: &Connection, lib: &mut Library) -> rusqlite::Result<()> {
         m.certification = known.and_then(|f| f.certification.clone());
         m.saga = known.and_then(|f| f.saga.clone());
         m.original_title = known.and_then(|f| f.original_title.clone());
+        m.adult = known.is_some_and(|f| f.adult);
     }
     for s in &mut lib.series {
         let known = shows.get(&s.key);
         s.categories = of(known, &s.genres, s.episodes.first().map_or("", |e| e.path.as_str()), true);
         s.certification = known.and_then(|f| f.certification.clone());
         s.original_title = known.and_then(|f| f.original_title.clone());
+        s.adult = known.is_some_and(|f| f.adult);
     }
     Ok(())
 }

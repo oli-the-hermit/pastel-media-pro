@@ -19,6 +19,7 @@ import { usePoster, usePosters, wantFrames, type LibSeries, type LibVersion, typ
 import { MarkDialog } from './MarkDialog';
 import { MatchDialog, type MatchTarget } from './MatchDialog';
 import type { OrgTitle } from './organise';
+import { useNsfwItem } from './nsfwMenu';
 import { OrganisedChips, useOrganiseDialogs } from './OrganiseDialogs';
 import type { Selecting } from './Selecting';
 import { PicturesDialog } from './PicturesDialog';
@@ -114,10 +115,12 @@ export function TitlePage({ kind, title, named, facts, badges, languages, keep, 
       ? [{ key: 'refresh', label: strings.edit.refresh, icon: <IconRefresh size={16} />, onSelect: () => void refreshTitle(match.kind, match.key).then(() => notify(strings.edit.refreshing, 'info'), (e) => notify(strings.match.failed(String(e)), 'error')) }]
       : [];
   const organise = useOrganiseDialogs();
+  const nsfw = useNsfwItem();
   const own: MenuItem[] = organised
     ? [
         { key: 'labels', label: strings.organise.labelsMenu, icon: <IconTag size={16} />, onSelect: () => organise.labels([organised]) },
         { key: 'collections', label: strings.organise.collectionsMenu, icon: <IconLayers size={16} />, onSelect: () => organise.collections([organised]) },
+        ...[nsfw(organised, title)].filter((item): item is MenuItem => !!item),
       ]
     : [];
   // After Choose pictures, before what changes what the title is.
@@ -784,6 +787,7 @@ export function SeriesTitle({ series, season: asked, backLabel, onBack, onPerson
   const [removing, setRemoving] = useState(false);
   /** An episode whose file's details are shown, that is being marked as something else, or whose files are listed. */
   const [asking, setAsking] = useState<{ about: 'details' | 'mark' | 'files'; episode: LibVideo } | null>(null);
+  const nsfw = useNsfwItem();
   const info = useTitleInfo('show', series.key, series);
   const saved = useSaved();
   const trying = useTrying();
@@ -928,6 +932,7 @@ export function SeriesTitle({ series, season: asked, backLabel, onBack, onPerson
                       { key: 'edit', label: strings.edit.details, icon: <IconEdit size={16} />, onSelect: () => setEditing({ kind: 'episode', key: e.path, name: strings.videos.episodeRow(e.episode, e.episodeTitle, e.lastEpisode) }) },
                       { key: 'pictures', label: strings.pictures.menuOne, icon: <IconFileImage size={16} />, onSelect: () => setPicturing({ kind: 'episode', key: e.path, name: strings.videos.episodeRow(e.episode, e.episodeTitle, e.lastEpisode) }) },
                       { key: 'mark', label: strings.edit.what, icon: <IconSettings size={16} />, onSelect: () => setAsking({ about: 'mark', episode: e }) },
+                      ...[nsfw({ episode: e }, strings.videos.episodeRow(e.episode, e.episodeTitle, e.lastEpisode))].filter((item): item is MenuItem => !!item),
                     ]}
                   />
                 ) : undefined}

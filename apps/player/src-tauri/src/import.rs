@@ -1263,7 +1263,17 @@ pub fn places_list(app: AppHandle) -> Result<Vec<PlaceView>, String> {
             })
         })
         .map_err(|e| e.to_string())?;
-    Ok(rows.flatten().collect())
+    let mut places: Vec<PlaceView> = rows.flatten().collect();
+    // Without the hidden files: a number must not say that something is not shown.
+    let hidden = crate::privacy::hidden(&app, &conn);
+    if !hidden.is_empty() {
+        let less = crate::privacy::by_place(&conn, &hidden);
+        for p in &mut places {
+            let (there, missing) = less.get(&p.id).copied().unwrap_or_default();
+            (p.files, p.missing) = (p.files.saturating_sub(there), p.missing.saturating_sub(missing));
+        }
+    }
+    Ok(places)
 }
 
 /// Forgets a place and its files (the files themselves are untouched).

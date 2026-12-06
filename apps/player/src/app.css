@@ -440,6 +440,25 @@ body {
   gap: var(--ps-space-8);
 }
 
+/* Settings → Privacy: a plain sentence, and a part with its own heading (the labels, the PIN). */
+.mp-privacy-note {
+  margin: 0;
+  color: var(--ps-text-2);
+  font-size: var(--ps-font-size-sm);
+}
+
+.mp-privacy-part {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-12);
+}
+
+.mp-privacy-part h3 {
+  margin: 0;
+  font-size: var(--ps-font-size-md);
+  font-weight: var(--ps-font-weight-semibold);
+}
+
 /* A settings tab made of two parts (Library: the folders, then the pictures kept). */
 .mp-settings-parts {
   display: flex;
@@ -622,6 +641,11 @@ body {
 .mp-known-away {
   cursor: default;
   opacity: 0.6;
+}
+
+/* One whose page on the web opens ("See on IMDb"): it can be pressed. */
+.mp-known-away.mp-known-web {
+  cursor: pointer;
 }
 
 /* An unsure match, said on its own page. */
