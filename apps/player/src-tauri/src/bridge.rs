@@ -166,6 +166,7 @@ fn dispatch(app: &AppHandle, queue: &Arc<Queue>, cmd: &str, args: &Value) -> Res
         "files_split" => to_value(block(crate::versions::files_split(app.clone(), arg(args, "paths")?, arg(args, "together")?, arg(args, "name")?, arg(args, "year")?))?),
         "files_join" => to_value(block(crate::versions::files_join(app.clone(), arg(args, "host")?, arg(args, "paths")?))?),
         "files_move" => to_value(block(crate::versions::files_move(app.clone(), arg(args, "paths")?, arg(args, "host")?))?),
+        "episode_apart" => to_value(block(crate::versions::episode_apart(app.clone(), arg(args, "paths")?, arg(args, "apart")?))?),
         "version_label" => to_value(block(crate::versions::version_label(app.clone(), arg(args, "path")?, arg(args, "text")?))?),
         "files_parts" => to_value(block(crate::versions::files_parts(app.clone(), arg(args, "paths")?, arg(args, "parts")?))?),
         "image_focus" => to_value(block(crate::focus::image_focus(app.clone(), arg(args, "hashes")?))?),

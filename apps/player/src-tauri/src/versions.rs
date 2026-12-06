@@ -92,6 +92,20 @@ pub fn move_to(conn: &Connection, files: &[i64], host: &[i64]) -> rusqlite::Resu
     join(conn, host, &files)
 }
 
+/// Copies of an episode that are listed as episodes of their own, or (`on` false) with the other copies again. An
+/// episode's copies are the files of its series that say its season and number (`library::group_episodes`); this is
+/// the person's word over that. The file stays the episode it is: only how it is listed changes.
+pub fn apart(conn: &Connection, files: &[i64], on: bool) -> rusqlite::Result<()> {
+    for id in files {
+        if on {
+            put_in(conn, *id, &format!("apart:{id}"))?;
+        } else {
+            conn.execute("UPDATE file_titles SET title = NULL WHERE file_id = ?1 AND title LIKE 'apart:%'", [id])?;
+        }
+    }
+    Ok(())
+}
+
 /// What a version is called; nothing for what its file says.
 pub fn label(conn: &Connection, id: i64, label: Option<&str>) -> rusqlite::Result<()> {
     conn.execute("INSERT INTO file_titles(file_id, label) VALUES (?1, ?2) ON CONFLICT(file_id) DO UPDATE SET label = excluded.label", params![id, written(label)]).map(|_| ())
@@ -149,6 +163,12 @@ pub async fn files_join(app: AppHandle, host: Vec<String>, paths: Vec<String>) -
 #[tauri::command]
 pub async fn files_move(app: AppHandle, paths: Vec<String>, host: Vec<String>) -> Result<(), String> {
     change(&app, |conn| move_to(conn, &ids(conn, &paths)?, &ids(conn, &host)?).map_err(|e| e.to_string()))
+}
+
+/// Copies of an episode are listed on their own (`apart`), or with its other copies again.
+#[tauri::command]
+pub async fn episode_apart(app: AppHandle, paths: Vec<String>, apart: bool) -> Result<(), String> {
+    change(&app, |conn| self::apart(conn, &ids(conn, &paths)?, apart).map_err(|e| e.to_string()))
 }
 
 #[tauri::command]

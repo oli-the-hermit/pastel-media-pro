@@ -105,12 +105,22 @@ describe('The gear on a title page', () => {
     expect(asked('file_remove')).toEqual({ paths: ['D:\\Videos\\v3.mkv'] });
   });
 
+  it('opens an episode’s files from its row', async () => {
+    const user = await open('series', /Dark/);
+    await user.click(screen.getByRole('button', { name: strings.videos.episodeMenu(strings.videos.episodeRow(1, 'Secrets')) }));
+    await user.click(screen.getByRole('menuitem', { name: strings.versions.menu }));
+    const dialog = await screen.findByRole('dialog', { name: strings.versions.title });
+    expect(within(dialog).getByText(strings.versions.hintEpisodeOne)).toBeTruthy();
+    expect(within(dialog).getAllByRole('listitem')).toHaveLength(1);
+  });
+
   it('edits a series, and an episode from its row', async () => {
     const user = await open('series', /Dark/);
     await user.click(await screen.findByRole('button', { name: strings.edit.menu }));
     expect(items()).toEqual([strings.edit.details, strings.pictures.menu, strings.organise.labelsMenu, strings.organise.collectionsMenu, strings.removed.menu]);
     await user.keyboard('{Escape}');
     await user.click(screen.getByRole('button', { name: strings.videos.episodeMenu(strings.videos.episodeRow(1, 'Secrets')) }));
+    expect(items()).toEqual([strings.mine.markWatched, strings.versions.menu, strings.videos.details, strings.edit.details, strings.pictures.menuOne, strings.edit.what]);
     await user.click(screen.getByRole('menuitem', { name: strings.edit.details }));
     expect(await screen.findByRole('dialog', { name: strings.edit.title })).toBeTruthy();
     expect(asked('edit_get')).toEqual({ what: { kind: 'episode', key: 'D:\\Videos\\v3.mkv' } });

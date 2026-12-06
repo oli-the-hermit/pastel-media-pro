@@ -65,6 +65,34 @@ describe('a film with several files', () => {
   });
 });
 
+describe('an episode with several files', () => {
+  const file = (id: string): LibVersion => ({ id, path: `D:/S/${id}.mkv`, fileName: `${id}.mkv`, duration: 3000, width: 1, height: 1, size: 1, missing: false, edition: null });
+  const first = video('Twin', { season: 1, episode: 1, path: 'D:/S/big.mkv', duration: 3000, versions: [file('big'), file('small')] });
+  const second = video('Twin', { season: 1, episode: 2, duration: 3000 });
+  const twin: LibSeries = { id: 's7', title: 'Twin', episodes: [first, second] };
+  const small = { ...first, path: 'D:/S/small.mkv' };
+
+  it('is one episode: the best copy until another is watched, and then that one', () => {
+    // Nothing to change: the series is the very one the library has
+    expect(shelve({ movies: [], series: [twin, dark] }).series).toEqual([twin, dark]);
+    expect(shelve({ movies: [], series: [twin] }).series[0]).toBe(twin);
+    const watched = new Map([play(small, 600, 9)]);
+    const now = shelve({ movies: [], series: [twin] }, watched).series[0];
+    expect(now.episodes.map((e) => [e.id, e.path])).toEqual([[first.id, 'D:/S/small.mkv'], [second.id, second.path]]);
+    expect(now.episodes[1]).toBe(second);
+  });
+
+  it('has the watch state of the copy watched last, and the series goes on by it', () => {
+    // The small copy was seen to its end after the large one was left part-way: the episode is watched
+    const history = new Map([play(first, 600, 5), play(small, 3000, 9, true)]);
+    const now = shelve({ movies: [], series: [twin] }, history).series[0];
+    expect(videoState(now.episodes[0], history)).toBe('watched');
+    expect(videoState(first, history)).toBe('progress');
+    expect(seriesState(now, history)).toBe('progress');
+    expect(nextEpisode(now, history)).toBe(second);
+  });
+});
+
 describe('the shelves', () => {
   it('puts a video where the person said, whatever its length', () => {
     const short = video('Short', { duration: 300, shelf: 'film' });

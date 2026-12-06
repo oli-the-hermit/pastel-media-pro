@@ -327,7 +327,7 @@ static ASKED_AGAIN: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::n
 #[tauri::command]
 pub async fn episode_get(app: AppHandle, path: String) -> Result<Option<EpisodeInfo>, String> {
     let lib = library::library_get(app.clone()).await?;
-    let Some((key, e)) = lib.series.iter().find_map(|s| Some((s.key.clone(), s.episodes.iter().find(|e| e.path == path)?))) else { return Ok(None) };
+    let Some((key, e)) = lib.series.iter().find_map(|s| Some((s.key.clone(), s.episodes.iter().find(|e| e.path == path || e.files().iter().any(|f| f.path == path))?))) else { return Ok(None) };
     let Some(file_id) = edits::file_id(&e.id) else { return Ok(None) };
     let (found, old) = {
         let db = app.state::<Db>();

@@ -385,8 +385,8 @@ function ExtraTile({ extra, history }: { extra: LibVideo; history: History }) {
 /** A film's picture and sound, as badges. */
 export const movieBadges = (v: LibVideo): string[] => [quality(v)?.short ?? '', v.hdr ?? '', v.channels ?? ''].filter(Boolean);
 
-/** A version of a film, to choose by: its badge, what the person calls it (or its lines and cut), its size. */
-function versionOption(v: LibVersion) {
+/** A version of a film or of an episode, to choose by: its badge, what the person calls it (or its lines and cut), its size. */
+export function versionOption(v: LibVersion) {
   const badge = quality(v);
   const text = v.label || versionText(v);
   return {
@@ -723,7 +723,7 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, onSaga,
  */
 export function EpisodeTile({ episode, history, current, onOpen, of, ...rest }: TileRest & { episode: LibVideo; history: History; current: boolean; onOpen: () => void; of?: string }) {
   const image = usePoster(episode.still ?? episode.backdrop);
-  const play = history.get(episode.path);
+  const play = playFor(episode, history);
   const number = strings.videos.episodeNumber(episode.episode, episode.lastEpisode);
   return (
     <EpisodeCard
@@ -779,8 +779,8 @@ export function SeriesTitle({ series, season: asked, backLabel, onBack, onPerson
   const [editing, setEditing] = useState<EditTarget | null>(null);
   const [picturing, setPicturing] = useState<EditTarget | null>(null);
   const [removing, setRemoving] = useState(false);
-  /** An episode whose file's details are shown, or that is being marked as something else. */
-  const [asking, setAsking] = useState<{ about: 'details' | 'mark'; episode: LibVideo } | null>(null);
+  /** An episode whose file's details are shown, that is being marked as something else, or whose files are listed. */
+  const [asking, setAsking] = useState<{ about: 'details' | 'mark' | 'files'; episode: LibVideo } | null>(null);
   const info = useTitleInfo('show', series.key, series);
   const saved = useSaved();
   const trying = useTrying();
@@ -794,7 +794,7 @@ export function SeriesTitle({ series, season: asked, backLabel, onBack, onPerson
   const season = seasons.includes(pickedSeason) ? pickedSeason : (seasons.find((s) => s > 0) ?? seasons[0] ?? NO_SEASON);
   const episodes = series.episodes.filter((e) => seasonOf(e) === season);
   const first: LibVideo | undefined = next ?? episodes.find((e) => !e.missing);
-  const resumes = !!first && resumePoint(history.get(first.path)) > 0;
+  const resumes = !!first && resumePoint(playFor(first, history)) > 0;
   const realSeasons = seasons.filter((s) => s > 0).length;
   const [view, setView] = useRemembered<EpisodeView>('pastelmedia_episode_view', 'list', (v) => v === 'list' || v === 'row');
   // In the row, the episode the series goes on with is brought into view.
@@ -831,7 +831,7 @@ export function SeriesTitle({ series, season: asked, backLabel, onBack, onPerson
         onSave: () => trying(setSaved('series', seriesKey(series), !isSaved(saved, 'series', seriesKey(series)))),
         item: itemOfSeries(series),
         watched: seen,
-        onWatched: () => trying(markPlays(series.episodes.map((e) => e.path), !seen)),
+        onWatched: () => trying(markPlays(series.episodes.flatMap(copyPaths), !seen)),
       }}
       icon={<IconMonitor size={48} />}
       poster={series.poster}
@@ -903,7 +903,12 @@ export function SeriesTitle({ series, season: asked, backLabel, onBack, onPerson
                   // A click opens the episode's page: the mark says how it stands, not what a click does.
                   icon={e.missing ? <IconWarning size={18} /> : watched ? <IconCheck size={18} /> : onEpisode ? <IconFileVideo size={18} /> : <IconPlay size={18} />}
                   title={strings.videos.episodeRow(e.episode, e.episodeTitle, e.lastEpisode)}
-                  description={[lengthOf(e), e.missing ? strings.missing.short : watched ? strings.videos.watched : leftLabel(e, history), e.episode == null ? e.fileName : '']
+                  description={[
+                    lengthOf(e),
+                    e.missing ? strings.missing.short : watched ? strings.videos.watched : leftLabel(e, history),
+                    (e.versions?.length ?? 0) > 1 ? strings.versions.copies(e.versions?.length ?? 0) : '',
+                    e.episode == null ? e.fileName : '',
+                  ]
                     .filter(Boolean)
                     .join(' · ')}
                   aria-current={playback.video?.id === e.id ? 'true' : undefined}
@@ -914,7 +919,8 @@ export function SeriesTitle({ series, season: asked, backLabel, onBack, onPerson
                     align="end"
                     ariaLabel={strings.videos.episodeMenu(strings.videos.episodeRow(e.episode, e.episodeTitle))}
                     items={[
-                      { key: 'watched', label: watched ? strings.mine.markUnwatched : strings.mine.markWatched, icon: <IconCheck size={16} />, onSelect: () => trying(markPlays([e.path], !watched)) },
+                      { key: 'watched', label: watched ? strings.mine.markUnwatched : strings.mine.markWatched, icon: <IconCheck size={16} />, onSelect: () => trying(markPlays(copyPaths(e), !watched)) },
+                      { key: 'files', label: strings.versions.menu, icon: <IconCopy size={16} />, onSelect: () => setAsking({ about: 'files', episode: e }) },
                       { key: 'details', label: strings.videos.details, icon: <IconInfo size={16} />, onSelect: () => setAsking({ about: 'details', episode: e }) },
                       { key: 'edit', label: strings.edit.details, icon: <IconEdit size={16} />, onSelect: () => setEditing({ kind: 'episode', key: e.path, name: strings.videos.episodeRow(e.episode, e.episodeTitle, e.lastEpisode) }) },
                       { key: 'pictures', label: strings.pictures.menuOne, icon: <IconFileImage size={16} />, onSelect: () => setPicturing({ kind: 'episode', key: e.path, name: strings.videos.episodeRow(e.episode, e.episodeTitle, e.lastEpisode) }) },
@@ -933,6 +939,7 @@ export function SeriesTitle({ series, season: asked, backLabel, onBack, onPerson
       <PicturesDialog target={picturing} onClose={() => setPicturing(null)} />
       <DetailsDialog video={asking?.about === 'details' ? asking.episode : null} onClose={() => setAsking(null)} />
       <MarkDialog video={asking?.about === 'mark' ? asking.episode : null} series={series} onClose={() => setAsking(null)} />
+      <VersionsDialog film={asking?.about === 'files' ? asking.episode : null} series={series} onClose={() => setAsking(null)} />
     </TitlePage>
   );
 }

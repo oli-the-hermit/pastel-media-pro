@@ -37,7 +37,7 @@ export function EpisodesPanel({ series, current, onPlay, onClose }: { series: Li
   const seasons = seasonsOf(series);
   const [season, setSeason] = useState(seasonOf(current));
   const list = useRef<HTMLDivElement>(null);
-  const playing = current.id;
+  const playing = series.episodes.find((e) => hasFile(e, current))?.id ?? current.id;
   useEffect(() => setSeason(seasonOf(current)), [current]);
   useEffect(() => {
     list.current?.querySelector<HTMLElement>(`[data-episode-id="${CSS.escape(playing)}"]`)?.scrollIntoView?.({ block: 'nearest' });

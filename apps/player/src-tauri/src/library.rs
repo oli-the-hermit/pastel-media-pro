@@ -1036,7 +1036,9 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
     describe_series(conn, &mut lib.series)?;
     let parts = part_sets(conn)?;
     let same = same_film(conn, &parts)?;
-    lib.movies = group_versions(std::mem::take(&mut lib.movies), &same, &version_labels(conn)?, &parts);
+    let labels = version_labels(conn)?;
+    lib.movies = group_versions(std::mem::take(&mut lib.movies), &same, &labels, &parts);
+    group_episodes(&mut lib.series, &apart_files(conn)?, &labels, &parts);
     crate::categories::describe(conn, &mut lib)?;
     // What is a clip, of which kind, and which files are a film's extras.
     crate::clips::apply(conn, &mut lib)?;
@@ -1176,7 +1178,7 @@ pub fn files_of_film(conn: &Connection, id: i64) -> rusqlite::Result<Vec<i64>> {
     Ok(ids)
 }
 
-/// What the person calls a film's versions (`versions.rs`).
+/// What the person calls a title's versions (`versions.rs`).
 fn version_labels(conn: &Connection) -> rusqlite::Result<HashMap<String, String>> {
     conn.prepare("SELECT file_id, label FROM file_titles WHERE label IS NOT NULL")?.query_map([], |r| Ok((format!("v{}", r.get::<_, i64>(0)?), r.get(1)?)))?.collect()
 }
@@ -1262,44 +1264,84 @@ fn group_versions(movies: Vec<LibVideo>, same: &Same, labels: &HashMap<String, S
             None => order.push((None, Some(m))),
         }
     }
-    let one = |files: Vec<LibVideo>| {
-        let mut files = copies(files, parts);
-        // One that is only taken for the film is never the one it is shown by.
-        let unsure = |f: &LibVideo| same.doubt.contains(&f.id);
-        files.sort_by(|a, b| (unsure(a), a.missing, b.height.unwrap_or(0), b.width.unwrap_or(0), b.size, &a.path).cmp(&(unsure(b), b.missing, a.height.unwrap_or(0), a.width.unwrap_or(0), a.size, &b.path)));
-        if files.len() < 2 {
-            return files.into_iter().next();
+    order.into_iter().filter_map(|(film, alone)| alone.or_else(|| groups.remove(&film?).and_then(|files| one_title(files, &same.doubt, labels, parts, lend)))).collect()
+}
+
+/// The files of one title as that title: the parts of a copy together (`copies`), and several copies as its versions,
+/// the best picture first (one that can't be found last, one in doubt after the sure ones). The first is the title
+/// itself; what it lacks, the others lend it.
+fn one_title(files: Vec<LibVideo>, doubt: &HashSet<String>, labels: &HashMap<String, String>, parts: &Parts, lend: fn(&mut LibVideo, LibVideo)) -> Option<LibVideo> {
+    let mut files = copies(files, parts);
+    // One that is only taken for the film is never the one it is shown by.
+    let unsure = |f: &LibVideo| doubt.contains(&f.id);
+    files.sort_by(|a, b| (unsure(a), a.missing, b.height.unwrap_or(0), b.width.unwrap_or(0), b.size, &a.path).cmp(&(unsure(b), b.missing, a.height.unwrap_or(0), a.width.unwrap_or(0), a.size, &b.path)));
+    if files.len() < 2 {
+        return files.into_iter().next();
+    }
+    let versions = files
+        .iter()
+        .map(|v| LibVersion {
+            id: v.id.clone(),
+            path: v.path.clone(),
+            file_name: v.file_name.clone(),
+            duration: v.duration,
+            width: v.width,
+            height: v.height,
+            size: v.size,
+            hdr: v.hdr.clone(),
+            channels: v.channels.clone(),
+            audio: v.audio.clone(),
+            subtitles: v.subtitles.clone(),
+            missing: v.missing,
+            label: labels.get(&v.id).cloned(),
+            edition: edition_of(&v.file_name),
+            doubt: doubt.contains(&v.id),
+            parts: v.parts.clone(),
+        })
+        .collect();
+    let mut rest = files.into_iter();
+    let mut main = rest.next()?;
+    for other in rest {
+        lend(&mut main, other);
+    }
+    main.versions = versions;
+    Some(main)
+}
+
+/// What one file of an episode lacks (its name, its picture, its score) comes from another of its files.
+fn lend_episode(main: &mut LibVideo, other: LibVideo) {
+    main.episode_title = main.episode_title.take().or(other.episode_title.clone());
+    main.still = main.still.take().or(other.still.clone());
+    if main.rating.is_none() {
+        (main.rating, main.rating_source) = (other.rating, other.rating_source.clone());
+    }
+    main.matched |= other.matched;
+    lend(main, other);
+}
+
+/// The files the person keeps apart from the other copies of their episode (`versions::apart`), by the file's id.
+fn apart_files(conn: &Connection) -> rusqlite::Result<HashSet<String>> {
+    conn.prepare("SELECT file_id FROM file_titles WHERE title LIKE 'apart:%'")?.query_map([], |r| Ok(format!("v{}", r.get::<_, i64>(0)?)))?.collect()
+}
+
+/// Several files of one episode become one episode: the files of a series that say the same season and number are
+/// its copies, the best picture first, as a film's are (`one_title`). A file that holds two episodes ("E01E02") is
+/// only a copy of one that says the same two; a file with no number is never a copy of anything; one the person
+/// keeps apart (`apart`) stays an episode of its own.
+fn group_episodes(series: &mut [LibSeries], apart: &HashSet<String>, labels: &HashMap<String, String>, parts: &Parts) {
+    let none = HashSet::new();
+    for s in series {
+        let mut at: HashMap<(Option<u32>, u32, Option<u32>), usize> = HashMap::new();
+        let mut groups: Vec<Vec<LibVideo>> = vec![];
+        for e in std::mem::take(&mut s.episodes) {
+            let place = e.episode.filter(|_| !apart.contains(&e.id)).map(|n| *at.entry((e.season, n, e.last_episode)).or_insert(groups.len()));
+            match place {
+                Some(i) if i < groups.len() => groups[i].push(e),
+                _ => groups.push(vec![e]),
+            }
         }
-        let versions = files
-            .iter()
-            .map(|v| LibVersion {
-                id: v.id.clone(),
-                path: v.path.clone(),
-                file_name: v.file_name.clone(),
-                duration: v.duration,
-                width: v.width,
-                height: v.height,
-                size: v.size,
-                hdr: v.hdr.clone(),
-                channels: v.channels.clone(),
-                audio: v.audio.clone(),
-                subtitles: v.subtitles.clone(),
-                missing: v.missing,
-                label: labels.get(&v.id).cloned(),
-                edition: edition_of(&v.file_name),
-                doubt: same.doubt.contains(&v.id),
-                parts: v.parts.clone(),
-            })
-            .collect();
-        let mut rest = files.into_iter();
-        let mut main = rest.next()?;
-        for other in rest {
-            lend(&mut main, other);
-        }
-        main.versions = versions;
-        Some(main)
-    };
-    order.into_iter().filter_map(|(film, alone)| alone.or_else(|| groups.remove(&film?).and_then(one))).collect()
+        s.episodes = groups.into_iter().filter_map(|files| one_title(files, &none, labels, parts, lend_episode)).collect();
+    }
 }
 
 /// What is known of each series as a whole (`shows`): its facts from `tvshow.nfo`, and a backdrop when its folder
@@ -1752,6 +1794,95 @@ mod tests {
         conn.execute("UPDATE files SET missing = 1 WHERE id = 2", []).unwrap();
         let (lib, _) = from_db(&conn).unwrap();
         assert!(lib.movies.iter().any(|m| m.id == "v3" && m.versions.len() == 3 && m.versions[2].missing));
+    }
+
+    /// The same episode in two files (a small copy and a large one) is one row of its series, not two.
+    #[test]
+    fn copies_of_one_episode_are_one_episode_with_its_versions() {
+        let conn = crate::db::memory();
+        conn.execute_batch(
+            "INSERT INTO places(id, path, created_at) VALUES (1, 'D:\\TV', 1);
+             INSERT INTO files(id, place_id, path, size, mtime, kind, added_at, scanned_at) VALUES
+               (1, 1, 'D:\\TV\\Dark\\Dark.S01E01.720p.mkv', 10, 1, 'video', 5, 1),
+               (2, 1, 'D:\\TV\\Dark\\Dark.S01E01.2160p.mkv', 40, 1, 'video', 9, 1),
+               (3, 1, 'D:\\TV\\Dark\\Dark.S01E02.mkv', 10, 1, 'video', 1, 1),
+               (4, 1, 'D:\\TV\\Dark\\Dark.S01E02E03.mkv', 20, 1, 'video', 1, 1),
+               (5, 1, 'D:\\TV\\Dark\\Dark.S02E01.mkv', 10, 1, 'video', 1, 1),
+               (6, 1, 'D:\\TV\\Dark\\Dark.S01E01.Extended.1080p.mkv', 30, 1, 'video', 1, 1),
+               (7, 1, 'D:\\TV\\Dark\\Dark.S01E04.CD1.avi', 10, 1, 'video', 1, 1),
+               (8, 1, 'D:\\TV\\Dark\\Dark.S01E04.CD2.avi', 10, 1, 'video', 1, 1),
+               (9, 1, 'D:\\TV\\Dark\\Dark.S01E04.mkv', 5, 1, 'video', 1, 1),
+               (10, 1, 'D:\\TV\\Dark\\Making of.mkv', 5, 1, 'video', 1, 1),
+               (11, 1, 'D:\\TV\\Dark\\Interview.mkv', 5, 1, 'video', 1, 1);
+             INSERT INTO videos(file_id, kind, title, season, episode, episode_title, width, height, duration_ms) VALUES
+               (1, 'episode', 'Dark', 1, 1, 'Secrets', 1280, 720, 3000000), (2, 'episode', 'Dark', 1, 1, NULL, 3840, 2160, 3000000),
+               (3, 'episode', 'Dark', 1, 2, NULL, 1920, 1080, 3000000), (4, 'episode', 'Dark', 1, 2, NULL, 1920, 1080, 6000000),
+               (5, 'episode', 'Dark', 2, 1, NULL, 1920, 1080, 3000000), (6, 'episode', 'Dark', 1, 1, NULL, 1920, 1080, 3300000),
+               (7, 'episode', 'Dark', 1, 4, NULL, 640, 480, 1500000), (8, 'episode', 'Dark', 1, 4, NULL, 640, 480, 1600000),
+               (9, 'episode', 'Dark', 1, 4, NULL, 320, 240, 3000000),
+               (10, 'episode', 'Dark', NULL, NULL, NULL, 320, 240, 600000), (11, 'episode', 'Dark', NULL, NULL, NULL, 320, 240, 600000);
+             INSERT INTO overrides(file_id, kind, title) VALUES (10, 'episode', 'Dark'), (11, 'episode', 'Dark');
+             INSERT INTO metadata(file_id, source, title, fetched_at) VALUES (1, 'nfo', 'Secrets', 1);
+             INSERT INTO file_titles(file_id, label) VALUES (1, 'For the phone');",
+        )
+        .unwrap();
+        let rows = |conn: &Connection| -> Vec<(String, Vec<String>)> {
+            let (lib, _) = from_db(conn).unwrap();
+            assert_eq!(lib.series.len(), 1);
+            lib.series[0].episodes.iter().map(|e| (e.id.clone(), e.versions.iter().map(|v| v.id.clone()).collect())).collect()
+        };
+        let s = |ids: &[&str]| ids.iter().map(|i| i.to_string()).collect::<Vec<_>>();
+        // Season 1's first episode in three copies, the best picture first; the file with episodes 2 and 3 is not a
+        // copy of episode 2; season 2's first episode is another episode; the two files with no number stay two
+        assert_eq!(
+            rows(&conn),
+            [("v11".into(), s(&[])), ("v10".into(), s(&[])), ("v2".into(), s(&["v2", "v6", "v1"])), ("v3".into(), s(&[])), ("v4".into(), s(&[])), ("v7".into(), s(&["v7", "v9"])), ("v5".into(), s(&[]))]
+        );
+        let (lib, _) = from_db(&conn).unwrap();
+        let first = lib.series[0].episodes.iter().find(|e| e.id == "v2").unwrap();
+        // What the best file lacks comes from another; each copy with its name and its cut
+        assert_eq!((first.episode_title.as_deref(), first.added_at, first.height), (Some("Secrets"), 9, Some(2160)));
+        assert_eq!((first.versions[2].label.as_deref(), first.versions[1].edition.as_deref()), (Some("For the phone"), Some("Extended")));
+        // A copy on two discs is one copy, with the length of both
+        let fourth = lib.series[0].episodes.iter().find(|e| e.id == "v7").unwrap();
+        assert_eq!((fourth.parts.len(), fourth.duration, fourth.versions[0].parts.len(), fourth.versions[1].parts.len()), (2, Some(3100.0), 2, 0));
+        assert_eq!(fourth.files().iter().map(|f| f.id).collect::<Vec<_>>(), ["v7", "v8", "v9"]);
+
+        // Kept apart by the person: an episode of its own again, with the same number; and back
+        crate::versions::apart(&conn, &[6], true).unwrap();
+        let apart = rows(&conn);
+        assert!(apart.contains(&("v2".into(), s(&["v2", "v1"]))) && apart.contains(&("v6".into(), s(&[]))), "{apart:?}");
+        crate::versions::apart(&conn, &[6], false).unwrap();
+        assert!(rows(&conn).contains(&("v2".into(), s(&["v2", "v6", "v1"]))));
+
+        // The best one can't be found: the next one is the episode's file
+        conn.execute("UPDATE files SET missing = 1 WHERE id = 2", []).unwrap();
+        assert!(rows(&conn).contains(&("v6".into(), s(&["v6", "v1", "v2"]))));
+    }
+
+    /// What the person wrote for an episode is on each of its files: whichever of them the episode is shown by.
+    #[test]
+    fn an_episode_s_edits_are_on_each_of_its_copies() {
+        let conn = crate::db::memory();
+        conn.execute_batch(
+            "INSERT INTO places(id, path, created_at) VALUES (1, 'D:\\TV', 1);
+             INSERT INTO files(id, place_id, path, size, mtime, kind, added_at, scanned_at) VALUES
+               (1, 1, 'D:\\TV\\Dark\\Dark.S01E01.720p.mkv', 10, 1, 'video', 1, 1), (2, 1, 'D:\\TV\\Dark\\Dark.S01E01.2160p.mkv', 40, 1, 'video', 1, 1);
+             INSERT INTO videos(file_id, kind, title, season, episode, width, height) VALUES (1, 'episode', 'Dark', 1, 1, 1280, 720), (2, 'episode', 'Dark', 1, 1, 3840, 2160);",
+        )
+        .unwrap();
+        let (lib, _) = from_db(&conn).unwrap();
+        // Asked by the path of the copy that is not the one shown
+        let what = crate::edits::What { kind: "episode".into(), key: "D:\\TV\\Dark\\Dark.S01E01.720p.mkv".into() };
+        crate::edits::save(&conn, &lib, &what, &[crate::edits::Change { field: "episode_name".into(), value: Some("Geheimnisse".into()) }]).unwrap();
+        let on: Vec<i64> = conn.prepare("SELECT file_id FROM file_edits WHERE field = 'episode_name' ORDER BY file_id").unwrap().query_map([], |r| r.get(0)).unwrap().flatten().collect();
+        assert_eq!(on, [1, 2]);
+        let name = |conn: &Connection| from_db(conn).unwrap().0.series[0].episodes[0].episode_title.clone();
+        assert_eq!(name(&conn).as_deref(), Some("Geheimnisse"));
+        // The large copy leaves the library: the episode is the small one, and keeps its name
+        conn.execute("UPDATE files SET removed_at = 5 WHERE id = 2", []).unwrap();
+        let (lib, _) = from_db(&conn).unwrap();
+        assert_eq!((lib.series[0].episodes[0].id.as_str(), lib.series[0].episodes[0].versions.len(), name(&conn).as_deref()), ("v1", 0, Some("Geheimnisse")));
     }
 
     /// A series named like a film, its files with no season mark: each was matched as the film, by its name.

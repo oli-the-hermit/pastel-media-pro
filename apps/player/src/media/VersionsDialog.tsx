@@ -1,17 +1,18 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
-  Button, Checkbox, Combobox, Field, formatBytes, formatDuration, FormActions, IconCopy, IconFileVideo, IconMonitor, IconShare, IconTrash, IconWarning, ListPickerPanel, MediaBadge, Menu, Modal,
+  Button, Checkbox, Combobox, Field, formatBytes, formatDuration, FormActions, IconCopy, IconFileVideo, IconMonitor, IconSettings, IconShare, IconTrash, IconWarning, ListPickerPanel, MediaBadge, Menu, Modal,
   SegmentedControl, TextInput, tidyMenuItems, type ComboboxOption, type MenuItem,
 } from '@pastel-studio/react';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
-import { joinFiles, labelVersion, moveFiles, partFiles, splitFiles } from './corrections';
+import { episodeApart, joinFiles, labelVersion, moveFiles, partFiles, splitFiles } from './corrections';
 import { useLibrary, usePosters, type LibSeries, type LibVersion, type LibVideo } from './library';
 import { firstFew, matcher } from './listing';
 import { MarkDialog } from './MarkDialog';
 import { filesOf, hasFile, partsOf } from './parts';
 import { quality, versionText } from './quality';
 import { useRemove } from './removing';
+import { seriesKey } from './saved';
 import { isClip, videoName } from './streaming';
 
 /** A film's copies: its versions, or the only one it has. */
@@ -196,13 +197,22 @@ export function DoubtNote({ film }: { film: LibVideo }) {
  * A title's files: what each version is called; a copy moved to another title, made an episode, made a title of its
  * own or removed from the library, from its own menu; several ticked files moved out together or said to be one
  * film in several parts; and another title's files put with it. Nothing here touches a file.
+ *
+ * With `series`, the title is an episode of it: its copies are the files of the series that say its season and
+ * number. A copy is moved, said to be something else, listed on its own (and put back with the others) or removed.
  */
-function Files({ film, onClose }: { film: LibVideo; onClose: () => void }) {
+function Files({ film, series, onClose }: { film: LibVideo; series?: LibSeries; onClose: () => void }) {
   const notify = useNotify();
   const remove = useRemove();
   const library = useLibrary(true);
   // As the library has it now: a name that was just written is in it, and files that were just made parts.
-  const current = library?.movies.find((m) => m.id === film.id || hasFile(m, { path: film.path })) ?? film;
+  const show = series ? library?.series.find((s) => seriesKey(s) === seriesKey(series)) : undefined;
+  const current = (series ? show?.episodes : library?.movies)?.find((m) => m.id === film.id || hasFile(m, { path: film.path })) ?? film;
+  // The other entries of its series with its season and number: copies the person listed on their own.
+  const apart = useMemo(() => {
+    const same = (e: LibVideo) => (e.season ?? null) === (current.season ?? null) && e.episode === current.episode && (e.lastEpisode ?? null) === (current.lastEpisode ?? null);
+    return show && current.episode != null ? show.episodes.filter((e) => e.id !== current.id && same(e)) : [];
+  }, [show, current]);
   const copies = useMemo(() => copiesOf(current), [current]);
   const rows = useMemo(() => rowsOf(current), [current]);
   const [picked, setPicked] = useState<string[]>([]);
@@ -236,15 +246,34 @@ function Files({ film, onClose }: { film: LibVideo; onClose: () => void }) {
   const paths = chosen.map((f) => f.path);
   const move = () => run(splitFiles(paths, how === 'together', chosen.length > 1 && how === 'each' ? '' : name), strings.versions.moved(chosen.length), rows.length - chosen.length);
 
+  /** A copy of an episode becomes an entry of its own in the series, with the same number; the toast puts it back. */
+  const listApart = (copy: LibVersion, own: string[]) => {
+    setBusy(true);
+    const undo = () => void episodeApart(own, false).catch(failed);
+    void episodeApart(own, true)
+      .then(() => {
+        setPicked([]);
+        notify(strings.versions.apartDone(copy.fileName), 'success', { action: { label: strings.removed.undo, onClick: undo } });
+      }, failed)
+      .finally(() => setBusy(false));
+  };
   const menuOf = (copy: LibVersion): MenuItem[] => {
     const files = copyFiles(copy);
     const own = files.map((f) => f.path);
     const left = rows.length - files.length;
     return tidyMenuItems([
       { key: 'move', label: strings.versions.moveTo, icon: <IconShare size={16} />, disabled: busy, onSelect: () => setMoving(copy) },
-      { key: 'episode', label: strings.versions.episode, icon: <IconMonitor size={16} />, disabled: busy, onSelect: () => setMarking({ files, alone: true }) },
+      series
+        ? { key: 'what', label: strings.versions.what, icon: <IconSettings size={16} />, disabled: busy, onSelect: () => setMarking({ files, series, alone: true }) }
+        : { key: 'episode', label: strings.versions.episode, icon: <IconMonitor size={16} />, disabled: busy, onSelect: () => setMarking({ files, alone: true }) },
       // The only copy is a title of its own already.
-      ...(copies.length > 1 ? [{ key: 'own', label: strings.versions.own, icon: <IconCopy size={16} />, disabled: busy, onSelect: () => run(splitFiles(own, true, ''), strings.versions.moved(1), left) }] : []),
+      ...(copies.length > 1
+        ? [
+            series
+              ? { key: 'own', label: strings.versions.apart, icon: <IconCopy size={16} />, disabled: busy, onSelect: () => listApart(copy, own) }
+              : { key: 'own', label: strings.versions.own, icon: <IconCopy size={16} />, disabled: busy, onSelect: () => run(splitFiles(own, true, ''), strings.versions.moved(1), left) },
+          ]
+        : []),
       { key: 'line', divider: true },
       {
         key: 'remove',
@@ -286,8 +315,21 @@ function Files({ film, onClose }: { film: LibVideo; onClose: () => void }) {
 
   return (
     <div className="mp-form">
-      <p className="mp-match-count">{rows.length > 1 ? strings.versions.hint : strings.versions.hintOne}</p>
-      <DoubtNote film={current} />
+      <p className="mp-match-count">{series ? (rows.length > 1 ? strings.versions.hintEpisode : strings.versions.hintEpisodeOne) : rows.length > 1 ? strings.versions.hint : strings.versions.hintOne}</p>
+      {series ? undefined : <DoubtNote film={current} />}
+      {apart.length > 0 ? (
+        <div className="mp-look-note" role="note">
+          <IconCopy size={18} />
+          <span>{strings.versions.others(apart.length)}</span>
+          <Button
+            size="sm"
+            disabled={busy}
+            onClick={() => run(episodeApart([...rows.map((r) => r.path), ...apart.flatMap((e) => filesOf(e).map((f) => f.path))], false), strings.versions.rejoined)}
+          >
+            {strings.versions.rejoin}
+          </Button>
+        </div>
+      ) : undefined}
       <div role="list" aria-label={strings.versions.files(rows.length)} className="mp-files">
         {rows.map((r) => (
           <FileRow
@@ -302,7 +344,26 @@ function Files({ film, onClose }: { film: LibVideo; onClose: () => void }) {
           />
         ))}
       </div>
-      {chosen.length > 0 ? (
+      {series ? (
+        // An episode's files are only ticked to say they are one copy in several parts.
+        chosen.length > 1 || someParts ? (
+          <section className="mp-files-move" aria-label={strings.versions.makePartsEpisode}>
+            {chosen.length > 1 ? <p className="mp-match-count">{strings.versions.partsHint}</p> : undefined}
+            <div className="mp-files-actions">
+              {someParts ? (
+                <Button disabled={busy} onClick={() => run(partFiles(paths, false), strings.versions.undidParts)}>
+                  {strings.versions.notParts}
+                </Button>
+              ) : undefined}
+              {chosen.length > 1 ? (
+                <Button disabled={busy} onClick={() => run(partFiles(paths, true), strings.versions.madePartsEpisode(chosen.length))}>
+                  {strings.versions.makePartsEpisode}
+                </Button>
+              ) : undefined}
+            </div>
+          </section>
+        ) : undefined
+      ) : chosen.length > 0 ? (
         <section className="mp-files-move" aria-label={strings.versions.move(chosen.length)}>
           {all ? (
             <p className="mp-match-count">{strings.versions.notAll}</p>
@@ -392,10 +453,11 @@ function Files({ film, onClose }: { film: LibVideo; onClose: () => void }) {
   );
 }
 
-export function VersionsDialog({ film, onClose }: { film: LibVideo | null; onClose: () => void }) {
+/** The files of a film, or (with `series`) of an episode of that series. */
+export function VersionsDialog({ film, series, onClose }: { film: LibVideo | null; series?: LibSeries; onClose: () => void }) {
   return (
     <Modal isOpen={film !== null} title={strings.versions.title} onClose={onClose} wide>
-      {film ? <Files key={film.id} film={film} onClose={onClose} /> : undefined}
+      {film ? <Files key={film.id} film={film} series={series} onClose={onClose} /> : undefined}
     </Modal>
   );
 }
