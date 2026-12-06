@@ -133,6 +133,7 @@ pub fn after_library(app: &AppHandle, lib: &Library) {
             return;
         }
         lookup::ask_lost_again(&conn);
+        lookup::ask_unfound_again(&conn);
         crate::people::fill(&conn);
         pending(&conn, lib)
     };

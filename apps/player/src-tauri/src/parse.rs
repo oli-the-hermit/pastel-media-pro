@@ -90,7 +90,7 @@ pub fn part_of(rel: &str) -> Option<(String, u32)> {
     Some((format!("{}/", folders[..folders.len() - 1].join("/")).to_lowercase(), n))
 }
 
-fn is_generic(title: &str) -> bool {
+pub(crate) fn is_generic(title: &str) -> bool {
     let t = title.trim().to_lowercase();
     t.is_empty()
         || t.len() <= 1
@@ -122,6 +122,19 @@ pub fn special_of(title: &str) -> Option<String> {
 /// A folder's name read as a title: "Mr. Robot (2015) [1080p]" is "Mr. Robot".
 pub fn folder_title(folder: &str) -> String {
     parse_movie(folder).title
+}
+
+/// The folder a film's file is in, read as a title and a year: "The Third Man (1949)/ttm.mkv" is in "The Third Man",
+/// 1949. Not a part's folder ("CD1": the one above it), not a season's, and nothing for a file at the top of its
+/// library folder. `rel` as for `parse`.
+pub fn film_folder(rel: &str) -> Option<(String, Option<u16>)> {
+    let parts: Vec<&str> = rel.split('/').collect();
+    let folder = parts[..parts.len().saturating_sub(1)].iter().rev().find(|f| !PART_FOLDER.is_match(f.trim()))?;
+    if season_of(folder).is_some() {
+        return None;
+    }
+    let read = parse_movie(folder);
+    (!is_generic(&read.title)).then_some((read.title, read.year))
 }
 
 /// A title that ends in a running number, as a show's files named without season marks do ("Show 03"):
@@ -724,6 +737,17 @@ mod tests {
         ] {
             assert_eq!(last_episode(name), last, "{name}");
         }
+    }
+
+    #[test]
+    fn a_films_folder_is_read_as_a_title_too() {
+        assert_eq!(film_folder("The Third Man (1949)/ttm-1080p.mkv"), Some(("The Third Man".to_string(), Some(1949))));
+        assert_eq!(film_folder("Films/The_Third_Man_12345/CD1/a.avi"), Some(("The Third Man 12345".to_string(), None)));
+        assert_eq!(film_folder("ttm.mkv"), None, "at the top of the library folder there is no folder to read");
+        assert_eq!(film_folder("Dark/Season 1/extra.mkv"), None);
+        // What was added to a file's name stays in it: only a lookup that finds nothing reads it another way
+        let p = parse("The_Third_Man_12345.mkv");
+        assert_eq!((p.title.as_str(), p.year), ("The Third Man 12345", None));
     }
 
     #[test]

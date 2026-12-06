@@ -10,7 +10,7 @@
 use crate::db;
 use crate::online::{Failure, Http};
 use crate::numbering::{self, File, How, Placed};
-use crate::score::{self, Local, Score};
+use crate::score::{self, Local, Other, Score};
 use crate::tmdb::{self, Episode, Kind, Omdb, Title, Tmdb};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::HashMap;
@@ -258,6 +258,18 @@ pub fn ask_lost_again(conn: &Connection) {
     let _ = crate::online::set_setting(conn, DONE, "1");
 }
 
+/// What found nothing is asked again, once ever: until 2026-12-06 a name was read one way only, so one with
+/// something added to it ("The_Third_Man_12345"), or a film named only by its folder, found nothing. What the person
+/// found fine as it is stays so.
+pub fn ask_unfound_again(conn: &Connection) {
+    const DONE: &str = "unfound_asked_again";
+    if crate::online::setting(conn, DONE).is_some() {
+        return;
+    }
+    let _ = conn.execute("DELETE FROM lookups WHERE state = 'none' AND seen_ok = 0", []);
+    let _ = crate::online::set_setting(conn, DONE, "1");
+}
+
 /// The person's own answer, when they gave one: its state and id.
 fn chosen(conn: &Connection, kind: &str, key: &str) -> Option<(String, Option<String>)> {
     conn.query_row("SELECT state, external_id FROM lookups WHERE kind = ?1 AND key = ?2 AND state IN ('chosen', 'removed')", params![kind, key], |r| Ok((r.get(0)?, r.get(1)?))).ok()
@@ -315,13 +327,45 @@ fn resolve(ctx: &Ctx, kind: Kind, ids: &[(String, From)], local: &Local, search:
                 let score = match from {
                     From::Chosen => None,
                     From::Beside => Some(Score { points: 100, reasons: vec![] }),
-                    From::Before => Some(score::full(kind, local, &t)),
+                    From::Before => Some(score::again(kind, local, &t)),
                 };
                 return Ok(Some((t, score)));
             }
         }
     }
-    if !search || local.name.trim().is_empty() {
+    if !search {
+        return Ok(None);
+    }
+    // By the name as it reads. When that finds no sure title, the name is read another way (`score::Other`), each in
+    // turn: a guess only when nothing was found at all.
+    let mut best = by_name(ctx, kind, local, &title)?;
+    for other in &local.others {
+        if best.as_ref().is_some_and(|(_, s)| s.points >= score::AUTO || !other.sure) {
+            continue;
+        }
+        if let Some((t, found)) = by_name(ctx, kind, &local.read_as(other), &title)? {
+            // A guess is shown to the person, unless the title is close to the whole name anyway.
+            let found = if other.sure {
+                found
+            } else {
+                let (whole, guess) = (score::full(kind, local, &t), score::guessed(found));
+                if whole.points > guess.points {
+                    whole
+                } else {
+                    guess
+                }
+            };
+            if best.as_ref().is_none_or(|(_, b)| found.points > b.points) {
+                best = Some((t, found));
+            }
+        }
+    }
+    Ok(best.map(|(t, s)| (t, Some(s))))
+}
+
+/// The title a name finds, and how sure that is; nothing when no title is close enough.
+fn by_name(ctx: &Ctx, kind: Kind, local: &Local, title: &dyn Fn(u64) -> Result<Option<Title>, Failure>) -> Result<Option<(Title, Score)>, Failure> {
+    if local.name.trim().is_empty() {
         return Ok(None);
     }
     let mut found: Vec<tmdb::Candidate> = vec![];
@@ -353,7 +397,64 @@ fn resolve(ctx: &Ctx, kind: Kind, ids: &[(String, From)], local: &Local, search:
     for (_, c) in ranked.into_iter().take_while(|(points, _)| points + 10 >= top).take(3) {
         titles.extend(title(c.id)?);
     }
-    Ok(score::best(kind, local, titles).map(|(t, s)| (t, Some(s))))
+    Ok(score::best(kind, local, titles))
+}
+
+/// Where a file is: its path, and inside its library folder (as `parse` reads it), with that folder's own name.
+fn where_is(conn: &Connection, file_id: i64) -> Option<(String, String, Option<String>)> {
+    let (path, place): (String, Option<String>) = conn.query_row("SELECT f.path, p.path FROM files f LEFT JOIN places p ON p.id = f.place_id WHERE f.id = ?1", [file_id], |r| Ok((r.get(0)?, r.get(1)?))).ok()?;
+    let rel = crate::import::rel_of(place.as_deref().map(Path::new), Path::new(&path));
+    let library = place.as_deref().and_then(|p| Path::new(p).file_name()).map(|n| n.to_string_lossy().to_string());
+    Some((path, rel, library))
+}
+
+/// The folder a film's file is in, read as a title, when it says something the file's name doesn't and the folder is
+/// the film's own: every other video in it is this film again (a part, another copy) or an extra. A folder of many
+/// films ("Thrillers") names none of them.
+fn own_folder(conn: &Connection, file_id: i64, name: &str) -> Option<(String, Option<u16>)> {
+    let (path, rel, _) = where_is(conn, file_id)?;
+    let (folder, year) = crate::parse::film_folder(&rel)?;
+    let key = crate::parse::name_key(name);
+    if crate::parse::name_key(&folder) == key {
+        return None;
+    }
+    let prefix = format!("{}{}", Path::new(&path).parent()?.to_string_lossy(), std::path::MAIN_SEPARATOR);
+    let mut beside = conn.prepare("SELECT f.path FROM files f JOIN videos v ON v.file_id = f.id WHERE f.id != ?1 AND substr(f.path, 1, ?2) = ?3").ok()?;
+    let beside: Vec<String> = beside.query_map(params![file_id, prefix.chars().count() as i64, prefix], |r| r.get(0)).ok()?.flatten().collect();
+    let own = beside.iter().filter_map(|p| p.get(prefix.len()..)).filter(|file| !file.contains(['\\', '/'])).all(|file| {
+        let read = crate::parse::parse(file).title;
+        crate::filters::is_extra(file) || crate::parse::is_generic(&read) || crate::parse::name_key(&read) == key
+    });
+    own.then_some((folder, year))
+}
+
+/// The other ways to read a film's name, best first: without the ids added to it, as its own folder is named (as good
+/// as the file's name when the folder has a year, "The Third Man (1949)"; a guess without one), then without its
+/// last words.
+fn film_readings(conn: &Connection, file_id: i64, name: &str) -> Vec<Other> {
+    let mut out = score::cuts(name);
+    if let Some((folder, year)) = own_folder(conn, file_id, name) {
+        let sure = year.is_some();
+        let without_ids = score::cuts(&folder).into_iter().filter(|o| o.sure).map(|o| Other { year, sure, ..o });
+        let of_folder: Vec<Other> = std::iter::once(Other { name: folder.clone(), year, sure }).chain(without_ids).collect();
+        let at = out.iter().position(|o| !o.sure).unwrap_or(out.len());
+        out.splice(at..at, of_folder);
+    }
+    out.truncate(5);
+    out
+}
+
+/// The same for a series: without the ids added to its name, as the folder above its seasons is named, then without
+/// its last words.
+fn show_readings(conn: &Connection, name: &str, episodes: &[File]) -> Vec<Other> {
+    let mut out = score::cuts(name);
+    let folder = episodes.first().and_then(|e| where_is(conn, e.id)).and_then(|(_, rel, library)| crate::parse::show_folder_in(&rel, library.as_deref()));
+    if let Some(folder) = folder.filter(|f| crate::parse::series_key(f) != crate::parse::series_key(name)) {
+        let at = out.iter().position(|o| !o.sure).unwrap_or(out.len());
+        out.insert(at, Other { name: folder, year: None, sure: true });
+    }
+    out.truncate(5);
+    out
 }
 
 /// What a film's file says of itself: the name and year the person gave it, its `.nfo`'s, or its file's, never TMDB's.
@@ -385,7 +486,8 @@ pub fn movie(ctx: &Ctx, file_id: i64, name: &str, year: Option<u16>) -> Result<K
     // A film that has a match is called by TMDB's name in the library: what its own file says is compared.
     let (name, year) = if ids.iter().any(|(_, from)| *from == From::Before) { own_name(ctx.conn, file_id).unwrap_or((name.to_string(), year)) } else { (name.to_string(), year) };
     let minutes: Option<f64> = ctx.conn.query_row("SELECT duration_ms FROM videos WHERE file_id = ?1", [file_id], |r| r.get::<_, Option<f64>>(0)).ok().flatten().map(|ms| ms / 60_000.0);
-    let local = Local { parts: score::parts(&name), name, year, minutes, seasons: vec![] };
+    let others = if search { film_readings(ctx.conn, file_id, &name) } else { vec![] };
+    let local = Local { parts: score::parts(&name), name, year, minutes, seasons: vec![], others };
     match resolve(ctx, Kind::Movie, &ids, &local, search)? {
         Some((t, score)) => keep_movie(ctx, file_id, &t, score, asked_at),
         None => {
@@ -504,7 +606,8 @@ pub fn show(ctx: &Ctx, key: &str, name: &str, year: Option<u16>, episodes: &[Fil
     // A series that has a match is called by TMDB's name in the library: its key is what its files say.
     let before = ids.iter().any(|(_, from)| *from == From::Before);
     let (name, year) = if before { (key.to_string(), None) } else { (name.to_string(), year) };
-    let local = Local { parts: score::parts(&name), name, year, minutes: None, seasons: local_seasons(episodes) };
+    let others = if search { show_readings(ctx.conn, &name, episodes) } else { vec![] };
+    let local = Local { parts: score::parts(&name), name, year, minutes: None, seasons: local_seasons(episodes), others };
     match resolve(ctx, Kind::Show, &ids, &local, search)? {
         Some((t, score)) => {
             let places = places(ctx, &t, episodes)?;
@@ -807,6 +910,77 @@ mod tests {
         assert!(!fake.asked()[asked..].iter().any(|a| a.contains("/search/")));
         let state: String = conn.query_row("SELECT state FROM lookups WHERE kind = 'movie' AND key = '2'", [], |r| r.get(0)).unwrap();
         assert_eq!(state, "chosen");
+
+        std::fs::remove_dir_all(cache).ok();
+    }
+
+    /// The user's own cases (2026-12-06): "The_Third_Man_12345" was not found, and neither was a film named only by
+    /// its folder.
+    #[test]
+    fn a_name_with_something_added_and_a_name_only_the_folder_has_are_found() {
+        let (conn, cache) = library("readings");
+        conn.execute_batch(
+            "INSERT INTO files(id, path, size, mtime, kind, added_at, scanned_at) VALUES
+               (10, 'D:\\F\\The_Third_Man_12345.mkv', 1, 1, 'video', 1, 1), (11, 'D:\\F\\The Third Man (1949)\\ttm-grp.mkv', 1, 1, 'video', 1, 1),
+               (12, 'D:\\F\\The Third Man (1949)\\ttm-grp-trailer.mkv', 1, 1, 'video', 1, 1), (13, 'D:\\F\\The Third Man\\ttm-grp.mkv', 1, 1, 'video', 1, 1),
+               (14, 'D:\\F\\Thrillers\\ttm-grp.mkv', 1, 1, 'video', 1, 1), (15, 'D:\\F\\Thrillers\\Another Film.mkv', 1, 1, 'video', 1, 1),
+               (16, 'D:\\F\\The Third Man Restored Edition.mkv', 1, 1, 'video', 1, 1);
+             INSERT INTO videos(file_id, kind, title, duration_ms) VALUES (10, 'movie', 'x', 6240000), (11, 'movie', 'x', 6240000), (12, 'movie', 'x', 120000), (13, 'movie', 'x', 6240000),
+               (14, 'movie', 'x', 6240000), (15, 'movie', 'x', 6000000), (16, 'movie', 'x', 6240000);",
+        )
+        .unwrap();
+        let found = br#"{"results":[{"id":1092,"title":"The Third Man","original_title":"The Third Man","release_date":"1949-08-31","popularity":30}]}"#.to_vec();
+        let fake = Fake::start(vec![
+            ("/search/movie", 200, br#"{"results":[]}"#.to_vec()),
+            ("/search/movie?query=The+Third+Man&language=en-US&include_adult=false&page=1&api_key=k", 200, found.clone()),
+            ("/search/movie?query=The+Third+Man&language=en-US&include_adult=false&page=1&year=1949&api_key=k", 200, found),
+            ("/movie/1092", 200, br#"{"id":1092,"title":"The Third Man","original_title":"The Third Man","release_date":"1949-08-31","overview":"Vienna.","runtime":104}"#.to_vec()),
+        ]);
+        let http = Http::new();
+        let tmdb = Tmdb { http: &http, base: fake.url.clone(), images: format!("{}/img", fake.url), key: "k".into(), language: "en-US".into() };
+        let ctx = Ctx { conn: &conn, cache: &cache, http: &http, tmdb: &tmdb, omdb: None };
+        // What a lookup came to: its state, whether it is shown to the person, and whether a close name is why.
+        let came_to = |file: i64| -> (String, bool, bool) {
+            conn.query_row("SELECT state, look, coalesce(reasons, '') FROM lookups WHERE kind = 'movie' AND key = ?1", [file.to_string()], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, String>(2)?.contains("close-name")))).unwrap()
+        };
+        let searches = |from: usize| fake.asked()[from..].iter().filter(|a| a.contains("/search/")).count();
+        let (matched, sure, shown) = ("matched".to_string(), false, true);
+
+        // An id at the end is no word of the title: without it the film is found, as surely as by its name.
+        assert_eq!(movie(&ctx, 10, "The Third Man 12345", None), Ok(Kept::Whole), "{:?}", fake.asked());
+        assert_eq!(came_to(10), (matched.clone(), sure, false));
+        // The file's name says nothing TMDB knows; its own folder names the film and its year (the trailer beside it is no other film).
+        assert_eq!(movie(&ctx, 11, "ttm grp", None), Ok(Kept::Whole));
+        assert_eq!(came_to(11), (matched.clone(), sure, false));
+        // A folder with no year is a guess: taken, and shown to the person.
+        assert_eq!(movie(&ctx, 13, "ttm grp", None), Ok(Kept::Whole));
+        assert_eq!(came_to(13), (matched.clone(), shown, true));
+        // A folder of several films names none of them.
+        let before = fake.asked().len();
+        assert_eq!(movie(&ctx, 14, "ttm grp", None), Ok(Kept::Nothing));
+        assert_eq!((came_to(14).0.as_str(), searches(before)), ("none", 1));
+        // Words added to a name: without them the film is found, as a guess.
+        assert_eq!(movie(&ctx, 16, "The Third Man Restored Edition", None), Ok(Kept::Whole));
+        assert_eq!(came_to(16), (matched.clone(), shown, true));
+        // A refresh asks by the title's number, and counts the film as it did: the one found without its id is still sure.
+        ask_again(&conn, "movie", "10");
+        let before = fake.asked().len();
+        assert_eq!(movie(&ctx, 10, "The Third Man", Some(1949)), Ok(Kept::Whole));
+        assert_eq!((came_to(10), searches(before)), ((matched, sure, false), 0));
+        // A name with nothing to cut costs no more than it did: one search.
+        let before = fake.asked().len();
+        assert_eq!(movie(&ctx, 2, "Home video", None), Ok(Kept::Nothing));
+        assert_eq!(searches(before), 1);
+
+        // What found nothing before names were read these ways is asked again, once; what the person found fine is not.
+        conn.execute("UPDATE lookups SET seen_ok = 1 WHERE kind = 'movie' AND key = '14'", []).unwrap();
+        let unfound = || -> Vec<String> { conn.prepare("SELECT key FROM lookups WHERE state = 'none' ORDER BY key").unwrap().query_map([], |r| r.get(0)).unwrap().flatten().collect() };
+        assert_eq!(unfound(), ["14", "2"]);
+        ask_unfound_again(&conn);
+        assert_eq!(unfound(), ["14"]);
+        assert_eq!(movie(&ctx, 2, "Home video", None), Ok(Kept::Nothing));
+        ask_unfound_again(&conn);
+        assert_eq!(unfound(), ["14", "2"], "only once");
 
         std::fs::remove_dir_all(cache).ok();
     }
