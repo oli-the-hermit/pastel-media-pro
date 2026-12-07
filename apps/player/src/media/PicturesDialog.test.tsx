@@ -19,7 +19,7 @@ vi.mock('./pictures', async (original) => ({
 }));
 
 const picture = (role: PictureState['role'], more: Partial<PictureState> = {}): PictureState => ({
-  role, current: `${role}-now`, automatic: `${role}-now`, own: false, source: null, tone: null, automaticTone: null, tmdb: [], chosen: null, frames: role !== 'logo', ...more,
+  role, current: `${role}-now`, automatic: `${role}-now`, own: false, source: null, tone: null, automaticTone: null, tmdb: [], chosen: null, frames: role !== 'logo', made: false, ...more,
 });
 const offered = (path: string, lang: string | null = 'en') => ({ path, lang, width: 2000, height: 3000 });
 
@@ -99,6 +99,29 @@ describe('Choose pictures', () => {
     expect(screen.queryByRole('button', { name: strings.pictures.frames })).toBeNull();
     expect(tiles()).toEqual([strings.pictures.tmdbLabel('EN', 2000, 3000)]);
     expect(tile(strings.pictures.tmdbLabel('EN', 2000, 3000)).className).toContain('is-on-dark');
+  });
+
+  it('makes the first frames by itself where the picture is one the app took from the video, or there is none', async () => {
+    calls.frames.mockImplementation((_what: unknown, of: string) => Promise.resolve(of === 'poster' ? [made('p1', 20), made('p2', 40), made('p1', 60)] : [made('b1', 20)]));
+    const { user } = open(heat, [picture('poster', { current: null, automatic: null }), picture('backdrop', { made: true }), picture('logo', { current: null, automatic: null })]);
+    // No poster at all: frames in a poster's shape come in without a click, and the button is for more. A still
+    // scene gives the same picture at two moments: that is one tile
+    await screen.findByRole('radio', { name: strings.pictures.frameAt(20) });
+    expect(calls.frames).toHaveBeenCalledTimes(1);
+    expect(calls.frames).toHaveBeenLastCalledWith({ kind: 'movie', key: heat.key }, 'poster', frameMoments(0));
+    expect(tiles()).toEqual([strings.pictures.frameAt(20), strings.pictures.frameAt(40)]);
+    expect(screen.getByRole('button', { name: strings.pictures.moreFrames })).toBeTruthy();
+    // A backdrop the app took by itself: the same, beside the one shown now; once, not again when it is opened again
+    await user.click(role(strings.pictures.roles.backdrop));
+    await screen.findByRole('radio', { name: strings.pictures.frameAt(20) });
+    expect(calls.frames).toHaveBeenLastCalledWith(expect.anything(), 'backdrop', frameMoments(0));
+    expect(tiles()).toEqual([strings.pictures.shownNow, strings.pictures.frameAt(20)]);
+    await user.click(role(strings.pictures.roles.logo));
+    await user.click(role(strings.pictures.roles.backdrop));
+    await user.click(role(strings.pictures.roles.poster));
+    expect(calls.frames).toHaveBeenCalledTimes(2);
+    // Nothing is replaced before Save
+    expect(calls.pick).not.toHaveBeenCalled();
   });
 
   it('takes an image of the person’s own, chosen at once, and says why one is refused', async () => {

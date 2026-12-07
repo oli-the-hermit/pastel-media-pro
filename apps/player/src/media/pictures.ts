@@ -36,6 +36,8 @@ export interface PictureState {
   chosen: string | null;
   /** Frames of the video can be offered. */
   frames: boolean;
+  /** The one shown now is a frame the app took from the video by itself, since none was found. */
+  made: boolean;
 }
 
 /** A picture made to be picked: a frame of the video, or an image of the person's own. */
