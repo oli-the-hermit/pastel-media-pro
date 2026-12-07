@@ -385,6 +385,8 @@ pub struct Record {
     pub fp: Option<String>,
     pub kind: MediaKind,
     pub track: Option<(LibTrack, String)>,
+    /// What a song's tags say besides (its genre, the ids MusicBrainz Picard writes).
+    pub tags: library::TrackTags,
     pub video: Option<VideoFacts>,
 }
 
@@ -429,10 +431,11 @@ pub fn read_file(f: &OnDisk, root: Option<&Path>, cache: &Path, counts: &FolderC
         Err(e) => e.to_string(),
         Ok(_) => "it can't be read".to_string(),
     })?;
-    let mut rec = Record { path: path_string(&f.path), size: f.size, mtime: f.mtime, fp: Some(fp), kind: f.kind, track: None, video: None };
+    let mut rec = Record { path: path_string(&f.path), size: f.size, mtime: f.mtime, fp: Some(fp), kind: f.kind, track: None, tags: Default::default(), video: None };
     match f.kind {
         MediaKind::Audio => {
-            rec.track = Some(library::read_track(&f.path).ok_or("it can't be opened, or it is empty")?);
+            let (track, album_artist, tags) = library::read_track_full(&f.path).ok_or("it can't be opened, or it is empty")?;
+            (rec.track, rec.tags) = (Some((track, album_artist)), tags);
         }
         MediaKind::Video => {
             let rel = rel_of(root, &f.path);
@@ -498,6 +501,7 @@ pub fn write_record(conn: &Connection, rec: &Record, place_id: Option<i64>, cach
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![id, t.title, t.artist, album_artist, t.album, t.number, t.disc, t.year, (t.duration * 1000.0) as i64, t.unplayable.then_some("no readable audio")],
         )?;
+        crate::music_tags::keep(conn, id, &rec.tags)?;
     }
     if let Some(v) = &rec.video {
         let mut pictures = vec![];

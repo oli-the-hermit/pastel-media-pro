@@ -567,16 +567,63 @@ fn track_from_name(path: &Path) -> Option<(LibTrack, String)> {
     Some((track, String::new()))
 }
 
+/// What a song's tags say beyond its names (migration 022): its genre, whether its album is marked a compilation,
+/// its label, and the ids MusicBrainz Picard writes, by which an album is known without a search.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TrackTags {
+    pub genre: Option<String>,
+    pub compilation: bool,
+    pub label: Option<String>,
+    /// One edition of the album ("MusicBrainz Album Id").
+    pub mb_release: Option<String>,
+    /// The album itself ("MusicBrainz Release Group Id").
+    pub mb_group: Option<String>,
+    /// The album artist's id, else the song's artist's.
+    pub mb_artist: Option<String>,
+    pub mb_recording: Option<String>,
+    pub mb_track: Option<String>,
+}
+
+/// Whether a text is one of MusicBrainz's ids: 36 characters, hex digits in five groups.
+pub fn is_mbid(s: &str) -> bool {
+    s.len() == 36 && s.bytes().enumerate().all(|(i, b)| if matches!(i, 8 | 13 | 18 | 23) { b == b'-' } else { b.is_ascii_hexdigit() })
+}
+
+fn tag_text(tf: &TaggedFile, get: impl Fn(&Tag) -> Option<&str>) -> Option<String> {
+    Some(text(tf, |t| get(t).map(String::from))).filter(|s| !s.is_empty())
+}
+
+fn track_tags(tf: &TaggedFile) -> TrackTags {
+    // A song by two artists carries two ids: the first is kept. Anything that is not an id is no id.
+    let id = |s: Option<String>| s.and_then(|s| s.split(['/', ';', ',', ' ', '\0']).map(|p| p.trim().to_lowercase()).find(|p| is_mbid(p)));
+    TrackTags {
+        genre: tag_text(tf, |t| t.get_string(ItemKey::Genre)),
+        compilation: tag_text(tf, |t| t.get_string(ItemKey::FlagCompilation)).is_some_and(|v| v != "0"),
+        // An MP3's tag has the label as its publisher (TPUB); the others name it LABEL.
+        label: tag_text(tf, |t| t.get_string(ItemKey::Label)).or_else(|| tag_text(tf, |t| t.get_string(ItemKey::Publisher))),
+        mb_release: id(tag_text(tf, |t| t.get_string(ItemKey::MusicBrainzReleaseId))),
+        mb_group: id(tag_text(tf, |t| t.get_string(ItemKey::MusicBrainzReleaseGroupId))),
+        mb_artist: id(tag_text(tf, |t| t.get_string(ItemKey::MusicBrainzReleaseArtistId))).or_else(|| id(tag_text(tf, |t| t.get_string(ItemKey::MusicBrainzArtistId)))),
+        mb_recording: id(tag_text(tf, |t| t.get_string(ItemKey::MusicBrainzRecordingId))),
+        mb_track: id(tag_text(tf, |t| t.get_string(ItemKey::MusicBrainzTrackId))),
+    }
+}
+
 /// One song's tags and length (cover art skipped), and its album artist. A song whose tags can't be read is named by
 /// its file (`track_from_name`); `None` only for a file that can't be opened or is empty.
 pub(crate) fn read_track(path: &Path) -> Option<(LibTrack, String)> {
+    read_track_full(path).map(|(track, album_artist, _)| (track, album_artist))
+}
+
+/// `read_track`, with what the tags say besides (`TrackTags`); nothing of that for a song named by its file.
+pub(crate) fn read_track_full(path: &Path) -> Option<(LibTrack, String, TrackTags)> {
     let opts = ParseOptions::new().read_cover_art(false);
     let (tf, unplayable) = match Probe::open(path).ok()?.options(opts).read() {
         Ok(tf) => (tf, false),
         // Tags but no readable audio (a downloader left only the tag): keep it, flagged (S6).
         Err(_) => match Probe::open(path).ok()?.options(ParseOptions::new().read_cover_art(false).read_properties(false).parsing_mode(ParsingMode::Relaxed)).read() {
             Ok(tf) => (tf, true),
-            Err(_) => return track_from_name(path),
+            Err(_) => return track_from_name(path).map(|(track, album_artist)| (track, album_artist, TrackTags::default())),
         },
     };
     let stem = path.file_stem()?.to_string_lossy().to_string();
@@ -597,7 +644,7 @@ pub(crate) fn read_track(path: &Path) -> Option<(LibTrack, String)> {
         added_at: 0,
         missing: false,
     };
-    Some((track, if album_artist.is_empty() { artist } else { album_artist }))
+    Some((track, if album_artist.is_empty() { artist } else { album_artist }, track_tags(&tf)))
 }
 
 /// A video as the pages group it: movie or episode, and for an episode the show's folder (above a season folder)
@@ -1464,6 +1511,7 @@ pub async fn library_get(app: AppHandle) -> Result<Library, String> {
         crate::frames::after_library(&app, &lib);
         crate::online_work::after_library(&app, &lib);
         crate::tech::after_library(&app);
+        crate::music_tags::after_library(&app);
     }
     // The page gets it without what is hidden; the work above was given all of it. The speed report counts what
     // the page was given, so its numbers tell nothing either.

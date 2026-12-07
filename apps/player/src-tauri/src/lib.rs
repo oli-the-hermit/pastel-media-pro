@@ -26,6 +26,7 @@ pub mod musicbrainz;
 pub mod online;
 pub mod online_work;
 mod look;
+mod music_tags;
 mod numbering;
 mod open;
 mod clips;
@@ -97,6 +98,7 @@ pub fn run() {
         .manage(scrub::Scrub::default())
         .manage(art::Arts::default())
         .manage(tech::Tech::default())
+        .manage(music_tags::MusicTags::default())
         .manage(online_work::Lookups::default())
         .manage(musicbrainz::Covers::default())
         .manage(covers::Kept::default())
