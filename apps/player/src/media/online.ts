@@ -28,6 +28,23 @@ export interface OnlineStatus {
   trouble: 'key' | 'offline' | 'service' | null;
   /** Covers of albums that have none are looked for at MusicBrainz (no key needed). */
   albumCovers: boolean;
+  /** Albums looked up at MusicBrainz (no key needed). */
+  music: MusicStatus;
+}
+
+/** The "Music" group of Settings → Online. */
+export interface MusicStatus {
+  /** "Look up my music" is on. */
+  on: boolean;
+  /** The folders that hold songs, each with its own switch. */
+  places: PlaceSwitch[];
+  matched: number;
+  unmatched: number;
+  /** How many albums want a person's look. */
+  look: number;
+  waiting: number;
+  /** Why lookups stopped: there is no connection, or MusicBrainz has a fault. */
+  trouble: 'offline' | 'service' | null;
 }
 
 /** One of TMDB's answers to a search. */
@@ -97,6 +114,10 @@ export const setPlace = (placeId: number, enabled: boolean) => invoke<OnlineStat
 export const setLanguage = (language: string) => invoke<OnlineStatus>('online_set_language', { language }).then(keep);
 export const lookUpNow = () => invoke<OnlineStatus>('online_lookup_now').then(keep);
 export const setAlbumCovers = (on: boolean) => invoke<boolean>('online_set_album_covers', { on }).then(() => refreshOnline());
+/** "Look up my music", a music folder's own switch, and "Look up now" for albums. */
+export const setMusic = (on: boolean) => invoke<OnlineStatus>('music_set', { on }).then(keep);
+export const setMusicPlace = (placeId: number, enabled: boolean) => invoke<OnlineStatus>('music_set_place', { placeId, enabled }).then(keep);
+export const lookUpMusicNow = () => invoke<OnlineStatus>('music_lookup_now').then(keep);
 
 /** Searches by name (a year beside it helps), or by an IMDb or TMDB address or number. `year` keeps only that year. */
 export const searchTitles = (kind: TitleKind, query: string, year: number | null = null, page = 1) => invoke<Found>('online_search', { kind, query, year, page });

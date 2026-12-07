@@ -1,14 +1,23 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Button, EmptyState, Field, FieldLock, FormActions, ListPickerPanel, Modal, TextArea, TextInput } from '@pastel-studio/react';
+import { Button, EmptyState, Field, FieldLock, FormActions, ListPickerPanel, Modal, Tabs, TextArea, TextInput } from '@pastel-studio/react';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
 import { editGet, editSave, type EditChange, type EditState, type EditWhat } from './corrections';
+import type { LibSeries, LibVideo } from './library';
+import { MarkForm } from './MarkDialog';
 import { categoryName } from './streaming';
 
 /** A title to edit, with what it is called (shown under the dialog's name). */
 export interface EditTarget extends EditWhat {
   name: string;
+  /**
+   * The file the title is, where it is one (a film, a clip, an episode with its series): Edit details then has a
+   * second tab, Type, for what the file is and where it belongs.
+   */
+  file?: { video: LibVideo; series?: LibSeries };
 }
+
+const TABS = (['details', 'type'] as const).map((key) => ({ key, label: strings.edit.tabs[key] }));
 
 /** A field as the form holds it. It is the person's own once it says something else than the automatic value. */
 interface Held {
@@ -164,12 +173,33 @@ function EditForm({ target, onClose }: { target: EditTarget; onClose: () => void
 /**
  * Edit details: what a film, a series or an episode is called and what is said of it, as the person wants it shown.
  * A field they change is theirs from then on: nothing found online replaces it, and "Use automatic" lets go of it.
- * It never changes what the title is taken for: that is "What is this?" and Find online.
+ * It never changes what the title is taken for: that is its second tab, Type (the file as a film, an episode, a
+ * clip or an extra, and where it belongs; `MarkForm`), shown where the title is one file, and Find online.
  */
-export function EditDialog({ target, onClose }: { target: EditTarget | null; onClose: () => void }) {
+export function EditDialog({ target, onClose, onMarked }: {
+  target: EditTarget | null;
+  onClose: () => void;
+  /** The file was said to be something else, in the Type tab (the series it joined, if it did). */
+  onMarked?: (seriesKey: string | null) => void;
+}) {
+  const [tab, setTab] = useState<'details' | 'type'>('details');
+  // Each opening starts on Details.
+  const opened = target ? `${target.kind}:${target.key}` : null;
+  useEffect(() => setTab('details'), [opened]);
+  const file = target?.file;
   return (
     <Modal isOpen={target !== null} title={strings.edit.title} onClose={onClose} wide>
-      {target ? <EditForm key={`${target.kind}:${target.key}`} target={target} onClose={onClose} /> : undefined}
+      {!target ? undefined : file ? (
+        <Tabs tabs={TABS} value={tab} onChange={(key) => setTab(key as 'details' | 'type')} ariaLabel={strings.edit.title}>
+          {tab === 'details' ? (
+            <EditForm key={`${target.kind}:${target.key}`} target={target} onClose={onClose} />
+          ) : (
+            <MarkForm key={file.video.path} video={file.video} series={file.series} onClose={onClose} onDone={onMarked} />
+          )}
+        </Tabs>
+      ) : (
+        <EditForm key={`${target.kind}:${target.key}`} target={target} onClose={onClose} />
+      )}
     </Modal>
   );
 }

@@ -2,9 +2,10 @@ import { useState } from 'react';
 import { EmptyState, Field, Select, Switch, Tabs } from '@pastel-studio/react';
 import { LibraryFoldersSettings } from '../media/LibraryFolders';
 import { OnlineSettings } from '../media/OnlineSettings';
+import { PrivacySettings } from '../media/PrivacySettings';
 import { StorageSettings } from '../media/StorageSettings';
 import { LANGUAGE_CODES, languageName } from '../media/watching';
-import { updateSettings, useSettings, type StartPage } from '../settings';
+import { BIG_PICTURE_SIZES, updateSettings, useSettings, type BigPictureSize, type StartPage } from '../settings';
 import { strings } from '../strings';
 
 type SettingsTab = keyof typeof strings.settings.tabs;
@@ -12,8 +13,9 @@ type SettingsTab = keyof typeof strings.settings.tabs;
 const TABS = (Object.keys(strings.settings.tabs) as SettingsTab[]).map((key) => ({ key, label: strings.settings.tabs[key].label }));
 
 const START_PAGES = (Object.keys(strings.general.startPages) as StartPage[]).map((value) => ({ value, label: strings.general.startPages[value] }));
+const BIG_PICTURE_SIZE_OPTIONS = BIG_PICTURE_SIZES.map((size) => ({ value: String(size), label: strings.bigPicture.sizes[size] }));
 
-/** General: where the app opens, and whether Streaming shows. Saved as soon as they change. */
+/** General: where the app opens, whether Streaming shows, and Big Picture. Saved as soon as they change. */
 function GeneralSettings() {
   const settings = useSettings();
   return (
@@ -26,6 +28,26 @@ function GeneralSettings() {
         hint={strings.general.showStreamingHint}
         checked={settings.showStreaming}
         onChange={(showStreaming) => updateSettings({ showStreaming })}
+      />
+      <Switch
+        label={strings.bigPicture.start}
+        hint={strings.bigPicture.startHint}
+        checked={settings.startInBigPicture}
+        onChange={(startInBigPicture) => updateSettings({ startInBigPicture })}
+      />
+      <Field label={strings.bigPicture.size} hint={strings.bigPicture.sizeHint} htmlFor="mp-big-picture-size">
+        <Select
+          id="mp-big-picture-size"
+          value={String(settings.bigPictureSize)}
+          options={BIG_PICTURE_SIZE_OPTIONS}
+          onChange={(size) => updateSettings({ bigPictureSize: Number(size) as BigPictureSize })}
+        />
+      </Field>
+      <Switch
+        label={strings.bigPicture.offerSetting}
+        hint={strings.bigPicture.offerSettingHint}
+        checked={settings.offerBigPicture}
+        onChange={(offerBigPicture) => updateSettings({ offerBigPicture })}
       />
     </div>
   );
@@ -80,6 +102,8 @@ export function SettingsView() {
         <PlaybackSettings />
       ) : tab === 'subtitles' ? (
         <SubtitleSettings />
+      ) : tab === 'privacy' ? (
+        <PrivacySettings />
       ) : (
         <EmptyState>{'empty' in current ? current.empty : null}</EmptyState>
       )}

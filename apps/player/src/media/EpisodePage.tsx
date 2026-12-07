@@ -1,11 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Button, IconCopy, IconEdit, IconFileImage, IconFileVideo, IconSearch, IconSettings, MediaRow, Select, formatTime, type MenuItem } from '@pastel-studio/react';
+import { Button, IconCopy, IconEdit, IconFileImage, IconFileVideo, IconSearch, MediaRow, Select, formatTime, type MenuItem } from '@pastel-studio/react';
 import { strings } from '../strings';
 import { DetailsDialog } from './DetailsDialog';
 import { EditDialog, type EditTarget } from './EditDialog';
 import { markPlays, resumePoint, useHistory } from './history';
 import { wantFrames, type LibSeries, type LibVideo } from './library';
-import { MarkDialog } from './MarkDialog';
 import { useMissing } from './missing';
 import { useEpisodeInfo, type Credit, type TitleInfo } from './online';
 import { copyPaths, partsOf, playFor } from './parts';
@@ -48,7 +47,6 @@ export function EpisodeTitle({ series, episode, onOpen, onPerson, onBack, onMark
   const missing = useMissing();
   const trying = useTrying();
   const [details, setDetails] = useState(false);
-  const [marking, setMarking] = useState(false);
   const [asked, setAsked] = useState<string | null>(null);
   const [filing, setFiling] = useState(false);
   const [editing, setEditing] = useState<EditTarget | null>(null);
@@ -86,12 +84,13 @@ export function EpisodeTitle({ series, episode, onOpen, onPerson, onBack, onMark
   const lost = partsOf(video)?.find((p) => p.missing) ?? video;
   const [before, after] = [neighbour(series.episodes, episode, -1), neighbour(series.episodes, episode, 1)];
   const others = series.episodes.filter((e) => seasonOf(e) === season);
-  const target: EditTarget = { kind: 'episode', key: episode.path, name };
+  // Edit details' second tab, Type, says what the file is and where it belongs.
+  const target: EditTarget = { kind: 'episode', key: episode.path, name, file: { video: episode, series } };
+  const picture: EditTarget = { kind: 'episode', key: episode.path, name };
   const gear: MenuItem[] = [
     { key: 'files', label: strings.versions.menu, icon: <IconCopy size={16} />, onSelect: () => setFiling(true) },
     { key: 'edit', label: strings.edit.details, icon: <IconEdit size={16} />, onSelect: () => setEditing(target) },
-    { key: 'pictures', label: strings.pictures.menuOne, icon: <IconFileImage size={16} />, onSelect: () => setPicturing(target) },
-    { key: 'mark', label: strings.edit.what, icon: <IconSettings size={16} />, onSelect: () => setMarking(true) },
+    { key: 'pictures', label: strings.pictures.menuOne, icon: <IconFileImage size={16} />, onSelect: () => setPicturing(picture) },
   ];
   return (
     <TitlePage
@@ -141,8 +140,7 @@ export function EpisodeTitle({ series, episode, onOpen, onPerson, onBack, onMark
     >
       <DetailsDialog video={details ? video : null} onClose={() => setDetails(false)} />
       <VersionsDialog film={filing ? episode : null} series={series} onClose={() => setFiling(false)} />
-      <MarkDialog video={marking ? episode : null} series={series} onClose={() => setMarking(false)} onDone={onMarked} />
-      <EditDialog target={editing} onClose={() => setEditing(null)} />
+      <EditDialog target={editing} onClose={() => setEditing(null)} onMarked={onMarked} />
       <PicturesDialog target={picturing} onClose={() => setPicturing(null)} />
       {found && found.guests.length > 0 && onPerson ? (
         <MediaRow title={strings.videos.guests} headingLevel={3}>

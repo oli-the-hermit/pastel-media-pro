@@ -132,6 +132,12 @@ export function useOrganise(): Organised {
   );
 }
 
+/** What is kept changed behind this store's back (labels were hidden or shown again): read it again. */
+export function reloadOrganise(): Promise<void> {
+  loading = null;
+  return loadOrganise();
+}
+
 /** For tests: forget everything. */
 export function resetOrganise(): void {
   kept = EMPTY;

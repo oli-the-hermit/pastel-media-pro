@@ -4,7 +4,10 @@ import { isDesktop } from '@pastel-studio/desktop';
 import { useNotify } from '../shell/notify';
 import { LookDialog } from './LookDialog';
 import { strings } from '../strings';
-import { lookUpNow, refreshOnline, setAlbumCovers, setKey, setLanguage, setPlace, useOnline, type OnlineStatus, type Service } from './online';
+import {
+  lookUpMusicNow, lookUpNow, refreshOnline, setAlbumCovers, setKey, setLanguage, setMusic, setMusicPlace, setPlace, useOnline,
+  type MusicStatus, type OnlineStatus, type Service,
+} from './online';
 
 const LANGUAGES = Object.entries(strings.online.languages).map(([value, label]) => ({ value, label }));
 
@@ -70,16 +73,69 @@ function progress(s: OnlineStatus): string {
   return [strings.online.matched(s.matched), s.unmatched > 0 ? strings.online.unmatched(s.unmatched) : '', s.waiting > 0 ? strings.online.waiting(s.waiting) : ''].filter(Boolean).join(' · ');
 }
 
+function musicProgress(m: MusicStatus): string {
+  if (m.trouble === 'offline') return strings.online.music.troubleOffline;
+  if (m.trouble === 'service') return strings.online.music.troubleService;
+  return [strings.online.music.matched(m.matched), m.unmatched > 0 ? strings.online.unmatched(m.unmatched) : '', m.waiting > 0 ? strings.online.waiting(m.waiting) : ''].filter(Boolean).join(' · ');
+}
+
+/**
+ * The "Music" group: "Look up my music" (off at first, no key), and once it is on how far it is, Look up now, the
+ * albums that need a look, and each music folder's own switch. The covers switch stays as it was, under it.
+ */
+function MusicGroup({ status, failed }: { status: OnlineStatus; failed: (e: unknown) => void }) {
+  const [looking, setLooking] = useState(false);
+  const words = strings.online.music;
+  const music = status.music;
+  return (
+    <section className="mp-settings-part" aria-labelledby="mp-online-music">
+      <h3 id="mp-online-music">{words.heading}</h3>
+      <Switch label={words.lookUp} hint={words.lookUpHint} checked={music.on} onChange={(on) => void setMusic(on).catch(failed)} />
+      {music.on ? (
+        <>
+          <Field label={words.progressLabel} group>
+            <p className="mp-online-saved">{musicProgress(music)}</p>
+            <div className="mp-add">
+              <Button variant="tonal" size="sm" icon={<IconRefresh />} onClick={() => void lookUpMusicNow().catch(failed)}>
+                {strings.online.lookUpNow}
+              </Button>
+              {music.look > 0 ? (
+                <Button size="sm" onClick={() => setLooking(true)}>
+                  {strings.album.look.open(music.look)}
+                </Button>
+              ) : undefined}
+            </div>
+            <LookDialog open={looking} kind="albums" onClose={() => setLooking(false)} />
+          </Field>
+          {music.places.length > 0 ? (
+            <Field label={words.foldersLabel} hint={words.foldersHint} group>
+              {music.places.map((p) => (
+                <Switch key={p.id} label={p.path} checked={p.enabled} onChange={(enabled) => void setMusicPlace(p.id, enabled).catch(failed)} />
+              ))}
+            </Field>
+          ) : undefined}
+        </>
+      ) : undefined}
+      <Switch
+        label={strings.online.albumCovers}
+        hint={strings.online.albumCoversHint}
+        checked={status.albumCovers}
+        onChange={(on) => void setAlbumCovers(on).catch(failed)}
+      />
+    </section>
+  );
+}
+
 /**
  * Settings → Online: what goes online and to whom, the TMDB key that switches it on, the language, each library
- * folder's own switch, Look up now, and the optional OMDb key for IMDb ratings.
+ * folder's own switch, Look up now, and the optional OMDb key for IMDb ratings; then the music's own group.
  */
 export function OnlineSettings() {
   const [looking, setLooking] = useState(false);
   const notify = useNotify();
   const status = useOnline();
   // Lookups move on by themselves while this is open.
-  const waiting = status?.waiting ?? 0;
+  const waiting = (status?.waiting ?? 0) + (status?.music?.waiting ?? 0);
   useEffect(() => {
     if (waiting === 0) return;
     const id = window.setInterval(() => void refreshOnline(), 3000);
@@ -126,12 +182,7 @@ export function OnlineSettings() {
           <KeyField service="omdb" saved={status.omdbKey} />
         </>
       ) : undefined}
-      <Switch
-        label={strings.online.albumCovers}
-        hint={strings.online.albumCoversHint}
-        checked={status.albumCovers}
-        onChange={(on) => void setAlbumCovers(on).catch(failed)}
-      />
+      <MusicGroup status={status} failed={failed} />
     </div>
   );
 }

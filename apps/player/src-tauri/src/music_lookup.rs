@@ -1,0 +1,837 @@
+//! Which album of MusicBrainz's an album here is, and what is kept of it (Plan 9, Round S). The films' shape
+//! (`lookup.rs`): ids in the files' tags are taken as they are; otherwise a search by name, scored
+//! (`music_score.rs`); a person's own pick, or their "this has no match", is never undone by what is found by
+//! itself. What is kept is the app's own trimmed form of MusicBrainz's answers (`music_docs`), never a tag: the
+//! songs' own names, numbers and years stay as their files say.
+//!
+//! Nothing here decides whether to ask at all: `music_work.rs` does (the switch in Settings, the folder's own).
+
+use crate::db;
+use crate::music_score::{self, Mine, MySong, AUTO, LEAST};
+use crate::musicbrainz::{Album, Edition, Mb, Release};
+use crate::online::Failure;
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::de::DeserializeOwned;
+use serde::Serialize;
+use std::collections::HashSet;
+
+const KIND: &str = "album";
+/// MusicBrainz's facts are free to keep; they are asked again after about half a year, slowly.
+const REFRESH_DAYS: i64 = 180;
+
+/// What an album here is kept under: its artist and its title, each folded, as the library shows them. Unlike
+/// `musicbrainz::album_key` it keeps a title's number and year ("Led Zeppelin II" is not "Led Zeppelin").
+pub fn key(artist: &str, title: &str) -> String {
+    format!("{}|{}", music_score::folded(artist), music_score::folded(title))
+}
+
+/// The ids most of an album's files carry in their tags (MusicBrainz Picard writes them).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TagIds {
+    /// One edition of the album.
+    pub release: Option<String>,
+    /// The album itself.
+    pub group: Option<String>,
+}
+
+/// What an album here says of itself, as it is asked about; nothing for one that is never asked about. `title` is
+/// the album's, `album_artists` what each of its songs names as the album's artist (the song's own when its tags
+/// name none).
+///
+/// - One artist: asked by that name. "Various Artists", or several artists: an album by many.
+/// - No artist at all (files without tags, their album named after their folder): asked only when the folder reads
+///   "Artist - Album", and whatever is found is a guess.
+pub fn said(title: &str, album_artists: &[&str], year: Option<u32>, songs: Vec<MySong>) -> Option<Mine> {
+    let title = title.trim();
+    if title.is_empty() {
+        return None;
+    }
+    let mut names: Vec<&str> = vec![];
+    for a in album_artists.iter().map(|a| a.trim()).filter(|a| !a.is_empty()) {
+        if !names.iter().any(|n| music_score::same(n, a)) {
+            names.push(a);
+        }
+    }
+    match names.as_slice() {
+        [] => {
+            let (artist, album) = title.split_once(" - ")?;
+            let (artist, album) = (artist.trim(), album.trim());
+            (!artist.is_empty() && !album.is_empty()).then(|| Mine { artist: artist.into(), title: album.into(), year, songs, guessed: true })
+        }
+        [one] if !music_score::same(one, "Various Artists") && !music_score::same(one, "Various") => Some(Mine { artist: one.to_string(), title: title.into(), year, songs, guessed: false }),
+        _ => Some(Mine { artist: String::new(), title: title.into(), year, songs, guessed: false }),
+    }
+}
+
+/// Everything one lookup needs.
+pub struct Ctx<'a> {
+    pub conn: &'a Connection,
+    pub mb: &'a Mb<'a>,
+}
+
+/// What a lookup kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kept {
+    /// The album is known now (or still).
+    Whole,
+    /// No album was plain enough, or the person said there is none.
+    Nothing,
+}
+
+/// What is written down of an album that was asked about.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Row {
+    state: String,
+    external: Option<String>,
+    edition: Option<String>,
+    edition_own: bool,
+    score: Option<i32>,
+    reasons: Vec<String>,
+    look: bool,
+    seen_ok: bool,
+}
+
+fn reasons_of(json: Option<String>) -> Vec<String> {
+    json.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default()
+}
+
+fn row(conn: &Connection, key: &str) -> Option<Row> {
+    conn.query_row("SELECT state, external_id, edition, edition_own, score, reasons, look, seen_ok FROM music_lookups WHERE kind = ?1 AND key = ?2", params![KIND, key], |r| {
+        Ok(Row { state: r.get(0)?, external: r.get(1)?, edition: r.get(2)?, edition_own: r.get(3)?, score: r.get(4)?, reasons: reasons_of(r.get(5)?), look: r.get(6)?, seen_ok: r.get(7)? })
+    })
+    .optional()
+    .ok()
+    .flatten()
+}
+
+/// What a lookup came to.
+struct Note<'a> {
+    state: &'a str,
+    external: Option<&'a str>,
+    edition: Option<&'a str>,
+    score: Option<i32>,
+    reasons: Vec<String>,
+    look: bool,
+}
+
+/// Spread out, so a library that came in one day is not asked again in one day.
+fn refresh_at(key: &str, now: i64) -> i64 {
+    let spread = key.bytes().fold(0u32, |sum, b| sum.wrapping_mul(31).wrapping_add(b as u32)) % 31;
+    now + REFRESH_DAYS * 86_400 * (85 + spread as i64) / 100
+}
+
+fn note(conn: &Connection, key: &str, n: Note) {
+    let now = db::now();
+    // A person's own choice is never written over by what was found by itself, the edition they picked stays while
+    // the album is the same one, and what they found fine stays fine.
+    let _ = conn.execute(
+        "INSERT INTO music_lookups(kind, key, state, external_id, edition, tried_at, score, reasons, look, refresh_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+         ON CONFLICT(kind, key) DO UPDATE SET state = CASE WHEN music_lookups.state IN ('chosen', 'removed') THEN music_lookups.state ELSE excluded.state END,
+           external_id = CASE WHEN music_lookups.state IN ('chosen', 'removed') THEN music_lookups.external_id ELSE excluded.external_id END,
+           edition = CASE WHEN music_lookups.edition_own = 1 AND (music_lookups.state IN ('chosen', 'removed') OR music_lookups.external_id IS excluded.external_id) THEN music_lookups.edition ELSE excluded.edition END,
+           edition_own = CASE WHEN music_lookups.edition_own = 1 AND (music_lookups.state IN ('chosen', 'removed') OR music_lookups.external_id IS excluded.external_id) THEN 1 ELSE 0 END,
+           tried_at = excluded.tried_at,
+           seen_ok = CASE WHEN music_lookups.external_id IS excluded.external_id AND music_lookups.state = excluded.state THEN music_lookups.seen_ok ELSE 0 END,
+           score = excluded.score, reasons = excluded.reasons, look = excluded.look, refresh_at = excluded.refresh_at",
+        params![KIND, key, n.state, n.external, n.edition, now, n.score, (!n.reasons.is_empty()).then(|| serde_json::to_string(&n.reasons).unwrap_or_default()), n.look, n.external.map(|_| refresh_at(key, now))],
+    );
+}
+
+/// No answer this time (no connection, a fault at the service): asked again another time. An album that was matched
+/// before keeps what it has.
+pub fn failed(conn: &Connection, key: &str) {
+    let _ = conn.execute(
+        "INSERT INTO music_lookups(kind, key, state, tried_at) VALUES (?1, ?2, 'failed', ?3)
+         ON CONFLICT(kind, key) DO UPDATE SET tried_at = excluded.tried_at WHERE music_lookups.state = 'failed'",
+        params![KIND, key, db::now()],
+    );
+}
+
+fn keep_doc<T: Serialize>(conn: &Connection, kind: &str, id: &str, what: &T) {
+    if let Ok(json) = serde_json::to_string(what) {
+        let _ = conn.execute("INSERT OR REPLACE INTO music_docs(kind, id, lang, json, fetched_at) VALUES (?1, ?2, '', ?3, ?4)", params![kind, id, json, db::now()]);
+    }
+}
+
+fn doc<T: DeserializeOwned>(conn: &Connection, kind: &str, id: &str) -> Option<T> {
+    let json: String = conn.query_row("SELECT json FROM music_docs WHERE kind = ?1 AND id = ?2 AND lang = ''", params![kind, id], |r| r.get(0)).ok()?;
+    serde_json::from_str(&json).ok()
+}
+
+/// An album's editions as MusicBrainz lists them, kept for "Which edition?".
+fn editions_of(ctx: &Ctx, group: &str) -> Result<Vec<Edition>, Failure> {
+    let editions = match ctx.mb.editions(group) {
+        Ok(e) => e,
+        Err(Failure::NotFound) => vec![],
+        Err(e) => return Err(e),
+    };
+    keep_doc(ctx.conn, "editions", group, &editions);
+    Ok(editions)
+}
+
+/// One edition of an album with its songs: the one asked for when it is this album's, else the one the files fit
+/// best. Nothing when MusicBrainz has no such album, or no edition of it with songs.
+fn edition_of(ctx: &Ctx, group: &str, wanted: Option<&str>, mine: &Mine) -> Result<Option<Release>, Failure> {
+    if let Some(id) = wanted {
+        match ctx.mb.release(id) {
+            Ok(r) if r.album.id == group => return Ok(Some(r)),
+            Ok(_) | Err(Failure::NotFound) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    let editions = editions_of(ctx, group)?;
+    let Some(e) = music_score::pick(mine, &editions) else { return Ok(None) };
+    match ctx.mb.release(&e.id) {
+        Ok(r) => Ok(Some(r)),
+        Err(Failure::NotFound) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// The album with what people call it at MusicBrainz, asked only for an album whose files name no genre.
+fn with_genres(ctx: &Ctx, mut album: Album, want_genres: bool) -> Result<Album, Failure> {
+    if want_genres {
+        album.genres = match ctx.mb.genres(&album.id) {
+            Ok(g) => g,
+            Err(Failure::NotFound) => vec![],
+            Err(e) => return Err(e),
+        };
+    }
+    Ok(album)
+}
+
+/// Keeps an album and the edition taken for it, and writes down how it was found.
+fn keep(ctx: &Ctx, key: &str, release: &Release, want_genres: bool, n: Note) -> Result<Kept, Failure> {
+    let album = with_genres(ctx, release.album.clone(), want_genres)?;
+    keep_doc(ctx.conn, "group", &album.id, &album);
+    keep_doc(ctx.conn, "release", &release.edition.id, release);
+    note(ctx.conn, key, Note { external: Some(&album.id), edition: Some(&release.edition.id), ..n });
+    Ok(Kept::Whole)
+}
+
+const TAG_ID: &str = "tag-id";
+
+/// Looks one album up and keeps what was found.
+pub fn album(ctx: &Ctx, key: &str, mine: &Mine, ids: &TagIds, want_genres: bool) -> Result<Kept, Failure> {
+    let before = row(ctx.conn, key);
+    let own_edition = |r: &Row| r.edition.clone().filter(|_| r.edition_own);
+    match before.as_ref() {
+        // "This has no match": never asked again.
+        Some(r) if r.state == "removed" => return Ok(Kept::Nothing),
+        // The person's own pick: brought up to date by its id, and nothing else is looked at.
+        Some(r) if r.state == "chosen" => {
+            let Some(group) = r.external.as_deref() else { return Ok(Kept::Nothing) };
+            let Some(release) = edition_of(ctx, group, own_edition(r).as_deref(), mine)? else { return Ok(Kept::Nothing) };
+            return keep(ctx, key, &release, want_genres, Note { state: "chosen", external: None, edition: None, score: None, reasons: vec![], look: false });
+        }
+        _ => {}
+    }
+    let by_tags = || Note { state: "matched", external: None, edition: None, score: Some(100), reasons: vec![TAG_ID.into()], look: false };
+    // The edition the files name: one call, and sure.
+    if let Some(id) = &ids.release {
+        match ctx.mb.release(id) {
+            Ok(release) => return keep(ctx, key, &release, want_genres, by_tags()),
+            Err(Failure::NotFound) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    // The album the files name: its edition is the one their songs fit.
+    if let Some(group) = &ids.group {
+        if let Some(release) = edition_of(ctx, group, before.as_ref().and_then(own_edition).as_deref(), mine)? {
+            return keep(ctx, key, &release, want_genres, by_tags());
+        }
+    }
+    // Matched before: asked again by the id it has, and as sure as it was.
+    if let Some(r) = before.as_ref().filter(|r| r.state == "matched") {
+        if let Some(group) = r.external.as_deref() {
+            if let Some(release) = edition_of(ctx, group, own_edition(r).as_deref(), mine)? {
+                return keep(ctx, key, &release, want_genres, Note { state: "matched", external: None, edition: None, score: r.score, reasons: r.reasons.clone(), look: r.look });
+            }
+        }
+    }
+    by_name(ctx, key, mine, want_genres)
+}
+
+/// The most a search's answer can still gain from its edition's songs, their lengths and having no rival.
+const STILL_TO_GAIN: i32 = 25;
+
+fn by_name(ctx: &Ctx, key: &str, mine: &Mine, want_genres: bool) -> Result<Kept, Failure> {
+    let nothing = || {
+        note(ctx.conn, key, Note { state: "none", external: None, edition: None, score: None, reasons: vec![], look: false });
+        Ok(Kept::Nothing)
+    };
+    // An album by many is filed under MusicBrainz's "Various Artists".
+    let artist = if mine.artist.trim().is_empty() { "Various Artists" } else { mine.artist.as_str() };
+    let found = ctx.mb.search(artist, &mine.title, 8)?;
+    let mut ranked: Vec<(music_score::Score, &Album)> = found.iter().map(|a| (music_score::first(mine, a), a)).collect();
+    ranked.sort_by(|a, b| b.0.points.cmp(&a.0.points));
+    let Some(best) = ranked.first().map(|r| r.0.points).filter(|p| p + STILL_TO_GAIN >= LEAST) else { return nothing() };
+    // The best answer, and the next when it is nearly as good, are looked at with their editions.
+    let mut tried = vec![];
+    for (first, album) in ranked.iter().take(2).filter(|(s, _)| best - s.points <= 10) {
+        let editions = editions_of(ctx, &album.id)?;
+        let edition = music_score::pick(mine, &editions).cloned();
+        tried.push((music_score::with_edition(first, mine, edition.as_ref()), *album, edition));
+    }
+    tried.sort_by(|a, b| b.0.points.cmp(&a.0.points));
+    let rival = tried.get(1).map(|t| t.0.points).or_else(|| ranked.get(1).map(|r| r.0.points));
+    let (score, album, edition) = tried.remove(0);
+    if score.points + 10 < LEAST {
+        return nothing();
+    }
+    let release = match &edition {
+        Some(e) => match ctx.mb.release(&e.id) {
+            Ok(r) => Some(r),
+            Err(Failure::NotFound) => None,
+            Err(e) => return Err(e),
+        },
+        None => None,
+    };
+    let score = music_score::settle(score, mine, release.as_ref(), rival);
+    if score.points < LEAST {
+        return nothing();
+    }
+    let n = Note { state: "matched", external: None, edition: None, score: Some(score.points), reasons: score.reasons.iter().map(|r| r.to_string()).collect(), look: score.points < AUTO };
+    match release {
+        Some(r) => keep(ctx, key, &r, want_genres, n),
+        // An album with no edition that can be read: known by its name, its kind and its date alone.
+        None => {
+            let album = with_genres(ctx, album.clone(), want_genres)?;
+            keep_doc(ctx.conn, "group", &album.id, &album);
+            note(ctx.conn, key, Note { external: Some(&album.id), ..n });
+            Ok(Kept::Whole)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The person's own answers
+
+fn stored(e: rusqlite::Error) -> Failure {
+    Failure::Other(e.to_string())
+}
+
+fn choose(conn: &Connection, key: &str, external: Option<&str>) -> rusqlite::Result<()> {
+    // `tried_at` 0: should the album's details not be fetched now, they are asked for again by themselves.
+    conn.execute("INSERT OR REPLACE INTO music_lookups(kind, key, state, external_id, tried_at) VALUES (?1, ?2, ?3, ?4, 0)", params![KIND, key, if external.is_some() { "chosen" } else { "removed" }, external]).map(|_| ())
+}
+
+/// "Find it…": the person picked this album of MusicBrainz's. It is fetched before anything is changed.
+pub fn rematch(ctx: &Ctx, key: &str, mine: &Mine, group: &str, want_genres: bool) -> Result<Kept, Failure> {
+    let release = edition_of(ctx, group, None, mine)?.ok_or(Failure::NotFound)?;
+    choose(ctx.conn, key, Some(group)).map_err(stored)?;
+    keep(ctx, key, &release, want_genres, Note { state: "chosen", external: None, edition: None, score: None, reasons: vec![], look: false })
+}
+
+/// "This has no match": what was taken for it is let go, and it is never asked about again.
+pub fn remove_match(conn: &Connection, key: &str) -> Result<(), Failure> {
+    choose(conn, key, None).map_err(stored)
+}
+
+/// "Which edition?": the editions of the album this one was taken for.
+pub fn editions(ctx: &Ctx, key: &str, ask: bool) -> Result<Vec<Edition>, Failure> {
+    let Some(group) = row(ctx.conn, key).filter(|r| matches!(r.state.as_str(), "matched" | "chosen")).and_then(|r| r.external) else { return Ok(vec![]) };
+    match doc::<Vec<Edition>>(ctx.conn, "editions", &group) {
+        Some(kept) if !kept.is_empty() => Ok(kept),
+        _ if ask => editions_of(ctx, &group),
+        // Nothing is asked while "Look up my music" is off: only what is here already.
+        _ => Ok(vec![]),
+    }
+}
+
+/// The person picked an edition (`release`), or gave the choice back (`None`: the one the files fit best).
+pub fn set_edition(ctx: &Ctx, key: &str, mine: &Mine, release: Option<&str>) -> Result<(), Failure> {
+    let Some(group) = row(ctx.conn, key).filter(|r| matches!(r.state.as_str(), "matched" | "chosen")).and_then(|r| r.external) else { return Err(Failure::NotFound) };
+    let taken = match release {
+        Some(id) => {
+            let r = ctx.mb.release(id)?;
+            if r.album.id != group {
+                return Err(Failure::Other("that edition is of another album".into()));
+            }
+            r
+        }
+        None => edition_of(ctx, &group, None, mine)?.ok_or(Failure::NotFound)?,
+    };
+    keep_doc(ctx.conn, "release", &taken.edition.id, &taken);
+    ctx.conn.execute("UPDATE music_lookups SET edition = ?3, edition_own = ?4 WHERE kind = ?1 AND key = ?2", params![KIND, key, taken.edition.id, release.is_some()]).map(|_| ()).map_err(stored)
+}
+
+/// An answer of "Find it…".
+#[derive(Serialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Candidate {
+    pub id: String,
+    pub title: String,
+    pub artist: String,
+    /// "Album", "EP", "Single"…, and what else it is ("Live", "Compilation"…).
+    pub primary: Option<String>,
+    pub secondary: Vec<String>,
+    pub year: Option<u32>,
+}
+
+/// MusicBrainz's albums of that name, by that artist when one is given.
+pub fn search(mb: &Mb, artist: &str, title: &str) -> Result<Vec<Candidate>, Failure> {
+    if title.trim().is_empty() {
+        return Ok(vec![]);
+    }
+    Ok(mb
+        .search(artist.trim(), title.trim(), 12)?
+        .into_iter()
+        .map(|a| Candidate { year: a.year(), artist: a.artists.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", "), id: a.id, title: a.title, primary: a.primary, secondary: a.secondary })
+        .collect())
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// What the pages show
+
+/// What an album's own files say, beside which MusicBrainz's facts are shown.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Own {
+    pub genres: Vec<String>,
+    pub label: Option<String>,
+    pub songs: usize,
+}
+
+/// What is known of one album beyond its songs.
+#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AlbumInfo {
+    /// "matched", "chosen" (the person's pick), "none", "removed" (the person said it has no match) or "failed";
+    /// nothing for an album that was not asked about.
+    pub state: Option<String>,
+    /// Its match wants a person's look, and why.
+    pub look: bool,
+    pub reasons: Vec<String>,
+    /// What it was taken for, as MusicBrainz names it.
+    pub found: Option<String>,
+    pub found_artist: Option<String>,
+    /// MusicBrainz's id of the album.
+    pub group: Option<String>,
+    /// "Album", "EP", "Single", "Broadcast", "Other"; and "Compilation", "Live", "Soundtrack"…
+    pub primary: Option<String>,
+    pub secondary: Vec<String>,
+    /// When it first came out: "1971-06-22", "1971-06" or "1971".
+    pub first: Option<String>,
+    /// The files' own label, else the edition's.
+    pub label: Option<String>,
+    pub catalog: Option<String>,
+    /// The files' own genres; MusicBrainz's only when the files name none (`genres_online`).
+    pub genres: Vec<String>,
+    pub genres_online: bool,
+    /// The edition its songs are taken for, whether the person picked it, and how many songs it holds.
+    pub edition: Option<String>,
+    pub edition_own: bool,
+    pub edition_songs: Option<u32>,
+    /// How many of its songs are here.
+    pub songs: u32,
+    /// Albums are looked up, and this one may be: "Look up my music" is on and its folder's switch too.
+    pub on: bool,
+}
+
+pub fn info(conn: &Connection, key: &str, own: &Own) -> AlbumInfo {
+    let mut info = AlbumInfo { genres: own.genres.clone(), label: own.label.clone(), songs: own.songs as u32, ..Default::default() };
+    let Some(r) = row(conn, key) else { return info };
+    info.state = Some(r.state.clone());
+    if !matches!(r.state.as_str(), "matched" | "chosen") {
+        return info;
+    }
+    info.look = r.state == "matched" && r.look && !r.seen_ok;
+    info.reasons = r.reasons;
+    info.group = r.external.clone();
+    if let Some(album) = r.external.as_deref().and_then(|id| doc::<Album>(conn, "group", id)) {
+        info.found = Some(album.title);
+        info.found_artist = Some(album.artists.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ")).filter(|a| !a.is_empty());
+        info.primary = album.primary;
+        info.secondary = album.secondary;
+        info.first = album.first;
+        if info.genres.is_empty() && !album.genres.is_empty() {
+            info.genres = album.genres;
+            info.genres_online = true;
+        }
+    }
+    if let Some(release) = r.edition.as_deref().and_then(|id| doc::<Release>(conn, "release", id)) {
+        info.edition = Some(release.edition.id.clone());
+        info.edition_own = r.edition_own;
+        info.edition_songs = Some(release.edition.songs()).filter(|n| *n > 0);
+        if info.label.is_none() {
+            if let Some(l) = release.edition.labels.first() {
+                info.label = Some(l.name.clone());
+                info.catalog = l.catalog.clone();
+            }
+        }
+    }
+    info
+}
+
+/// The year an album first came out, for the albums that were matched: the library fills an album's year with it
+/// when its files name none.
+pub fn first_years(conn: &Connection) -> rusqlite::Result<Vec<(String, u32)>> {
+    let rows: Vec<(String, Option<String>)> = conn
+        .prepare(
+            "SELECT l.key, json_extract(d.json, '$.first') FROM music_lookups l JOIN music_docs d ON d.kind = 'group' AND d.id = l.external_id AND d.lang = ''
+             WHERE l.kind = 'album' AND l.state IN ('matched', 'chosen')",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(rows.into_iter().filter_map(|(key, first)| Some((key, first?.get(..4)?.parse::<u32>().ok().filter(|y| *y > 1800)?))).collect())
+}
+
+/// MusicBrainz's id of the album an album here was taken for.
+pub fn group_of(conn: &Connection, key: &str) -> Option<String> {
+    row(conn, key).filter(|r| matches!(r.state.as_str(), "matched" | "chosen")).and_then(|r| r.external)
+}
+
+/// An album that wants a person's look: an unsure match, or one nothing was found for.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Asked {
+    pub key: String,
+    pub found: Option<String>,
+    pub found_artist: Option<String>,
+    pub year: Option<u32>,
+    pub reasons: Vec<String>,
+}
+
+const TO_LOOK: &str = "FROM music_lookups l WHERE l.kind = 'album' AND l.seen_ok = 0 AND (l.state = 'none' OR (l.state = 'matched' AND l.look = 1))";
+
+pub fn to_look(conn: &Connection) -> Vec<Asked> {
+    let rows: Vec<(String, String, Option<String>, Option<String>)> = conn
+        .prepare(&format!("SELECT l.key, l.state, l.external_id, l.reasons {TO_LOOK} ORDER BY l.key"))
+        .and_then(|mut st| st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect())
+        .unwrap_or_default();
+    rows.into_iter()
+        .map(|(key, state, external, reasons)| {
+            let album = external.filter(|_| state == "matched").and_then(|id| doc::<Album>(conn, "group", &id));
+            Asked {
+                key,
+                year: album.as_ref().and_then(Album::year),
+                found_artist: album.as_ref().map(|a| a.artists.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ")).filter(|a| !a.is_empty()),
+                found: album.map(|a| a.title),
+                reasons: reasons_of(reasons),
+            }
+        })
+        .collect()
+}
+
+pub fn look_count(conn: &Connection) -> u64 {
+    conn.query_row(&format!("SELECT count(*) {TO_LOOK}"), [], |r| r.get::<_, i64>(0)).unwrap_or(0) as u64
+}
+
+/// How many albums were found, and how many were asked about and not found.
+pub fn counts(conn: &Connection) -> (u64, u64) {
+    let of = |states: &str| conn.query_row(&format!("SELECT count(*) FROM music_lookups WHERE kind = 'album' AND state IN ({states})"), [], |r| r.get::<_, i64>(0)).unwrap_or(0) as u64;
+    (of("'matched', 'chosen'"), of("'none'"))
+}
+
+/// The person looked: it is right as it is (or it has no match and needs none).
+pub fn seen_ok(conn: &Connection, key: &str) -> rusqlite::Result<()> {
+    conn.execute("UPDATE music_lookups SET seen_ok = 1 WHERE kind = ?1 AND key = ?2", params![KIND, key]).map(|_| ())
+}
+
+/// "Look up now": what found nothing, or got no answer, is asked again.
+pub fn ask_unfound_again(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute("DELETE FROM music_lookups WHERE kind = 'album' AND (state = 'failed' OR (state = 'none' AND seen_ok = 0))", []).map(|_| ())
+}
+
+/// What was asked about albums that are in the library no more is let go, with what was kept of MusicBrainz's
+/// answers for them.
+pub fn prune(conn: &Connection, here: &HashSet<String>) -> usize {
+    let keys: Vec<String> = conn.prepare("SELECT key FROM music_lookups WHERE kind = 'album'").and_then(|mut st| st.query_map([], |r| r.get(0))?.collect()).unwrap_or_default();
+    let gone: Vec<&String> = keys.iter().filter(|k| !here.contains(*k)).collect();
+    for key in &gone {
+        let _ = conn.execute("DELETE FROM music_lookups WHERE kind = 'album' AND key = ?1", [key]);
+    }
+    if !gone.is_empty() {
+        let _ = conn.execute_batch(
+            "DELETE FROM music_docs WHERE kind IN ('group', 'editions') AND id NOT IN (SELECT external_id FROM music_lookups WHERE external_id IS NOT NULL);
+             DELETE FROM music_docs WHERE kind = 'release' AND id NOT IN (SELECT edition FROM music_lookups WHERE edition IS NOT NULL);",
+        );
+    }
+    gone.len()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::online::fake::Fake;
+    use crate::online::Http;
+    use serde_json::{json, Value};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    const JONI: &str = "a6de8ef9-b1a2-4e62-b0b7-8d7e5a1e0a11";
+    const BLUE: &str = "11111111-1111-4111-8111-111111111111";
+    const BLUE_LIVE: &str = "22222222-2222-4222-8222-222222222222";
+    const FOLK: &str = "33333333-3333-4333-8333-333333333333";
+
+    fn group(id: &str, title: &str, artist: (&str, &str), first: &str, primary: &str, secondary: &[&str]) -> Value {
+        json!({ "id": id, "score": 100, "title": title, "primary-type": primary, "secondary-types": secondary, "first-release-date": first,
+                "artist-credit": [{ "name": artist.1, "artist": { "id": artist.0, "name": artist.1 } }] })
+    }
+
+    fn listed(id: &str, songs: u32, date: &str) -> Value {
+        json!({ "id": id, "title": "x", "status": "Official", "date": date, "country": "US", "label-info": [{ "catalog-number": "MS 2038", "label": { "name": "Reprise" } }],
+                "media": [{ "position": 1, "format": "CD", "track-count": songs }] })
+    }
+
+    fn release(id: &str, of: Value, songs: u32, secs: u64) -> Value {
+        let tracks: Vec<Value> = (1..=songs).map(|n| json!({ "position": n, "number": n.to_string(), "title": format!("Song {n}"), "length": secs * 1000, "recording": { "id": format!("r{n}"), "title": format!("Song {n}") } })).collect();
+        let mut v = listed(id, songs, "1971-06-22");
+        v["media"][0]["tracks"] = json!(tracks);
+        v["release-group"] = of;
+        v
+    }
+
+    fn body(v: Value) -> Vec<u8> {
+        v.to_string().into_bytes()
+    }
+
+    fn browse(group: &str) -> String {
+        format!("/release?release-group={group}&inc=media%2Blabels&limit=100&fmt=json")
+    }
+
+    fn mine(artist: &str, title: &str, songs: u32) -> Mine {
+        Mine { artist: artist.into(), title: title.into(), year: None, songs: (1..=songs).map(|n| MySong { disc: None, number: Some(n), title: format!("Song {n}"), secs: 200.0 }).collect(), guessed: false }
+    }
+
+    fn state(conn: &Connection, key: &str) -> (String, Option<String>, Option<i32>, bool) {
+        let r = row(conn, key).unwrap();
+        (r.state, r.external, r.score, r.look)
+    }
+
+    fn joni() -> (&'static str, &'static str) {
+        (JONI, "Joni Mitchell")
+    }
+
+    #[test]
+    fn an_albums_key_keeps_its_number_and_what_is_never_asked_about_is_left_out() {
+        assert_eq!(key("Led Zeppelin", "Led Zeppelin II"), "led zeppelin|led zeppelin 2");
+        assert_ne!(key("Led Zeppelin", "Led Zeppelin II"), key("Led Zeppelin", "Led Zeppelin"));
+        assert_eq!(key("", "English Folk"), "|english folk");
+        // One artist; "Various Artists" or several artists are an album by many
+        assert_eq!(said("Blue", &["Joni Mitchell", "joni mitchell"], Some(1971), vec![]).map(|m| (m.artist, m.guessed)), Some(("Joni Mitchell".into(), false)));
+        assert_eq!(said("English Folk", &["Various Artists"], None, vec![]).map(|m| m.artist), Some(String::new()));
+        assert_eq!(said("English Folk", &["Bella Hardy", "Jim Moray"], None, vec![]).map(|m| m.artist), Some(String::new()));
+        // Files without tags: only a folder that reads "Artist - Album", and that is a guess
+        let guess = said("Joni Mitchell - Blue", &["", ""], None, vec![]).unwrap();
+        assert_eq!((guess.artist.as_str(), guess.title.as_str(), guess.guessed), ("Joni Mitchell", "Blue", true));
+        assert_eq!(said("Recordings", &[""], None, vec![]), None);
+        assert_eq!(said("", &["Joni Mitchell"], None, vec![]), None, "the songs without an album");
+    }
+
+    #[test]
+    fn ids_in_the_tags_need_one_call_and_are_sure() {
+        let blue = || group(BLUE, "Blue", joni(), "1971-06-22", "Album", &[]);
+        let fake = Fake::start(vec![("/release/e1", 200, body(release("e1", blue(), 10, 200))), ("/release/e2", 200, body(release("e2", blue(), 10, 200))), ("/release", 200, body(json!({ "releases": [listed("e2", 10, "1971")] })))]);
+        let (http, conn) = (Http::new(), db::memory());
+        let calls = AtomicUsize::new(0);
+        let pause = || {
+            calls.fetch_add(1, Ordering::SeqCst);
+        };
+        let mb = Mb { http: &http, base: fake.url.clone(), pause: &pause };
+        let ctx = Ctx { conn: &conn, mb: &mb };
+        // The edition's id: one call, whatever the files call the album
+        let named = mine("J. Mitchell", "Blue (my copy)", 10);
+        assert_eq!(album(&ctx, "k1", &named, &TagIds { release: Some("e1".into()), group: Some(BLUE.into()) }, false), Ok(Kept::Whole));
+        assert_eq!(fake.asked().len(), 1);
+        assert_eq!(state(&conn, "k1"), ("matched".into(), Some(BLUE.into()), Some(100), false));
+        let of = info(&conn, "k1", &Own { genres: vec!["Folk".into()], label: None, songs: 10 });
+        assert_eq!((of.found.as_deref(), of.found_artist.as_deref(), of.primary.as_deref(), of.first.as_deref()), (Some("Blue"), Some("Joni Mitchell"), Some("Album"), Some("1971-06-22")));
+        assert_eq!((of.label.as_deref(), of.catalog.as_deref(), of.edition.as_deref(), of.edition_songs, of.songs), (Some("Reprise"), Some("MS 2038"), Some("e1"), Some(10), 10));
+        assert_eq!((of.genres.clone(), of.genres_online, of.reasons.clone(), of.look), (vec!["Folk".to_string()], false, vec!["tag-id".to_string()], false));
+        // Only the album's id: its editions, then the one the songs fit
+        assert_eq!(album(&ctx, "k2", &named, &TagIds { release: None, group: Some(BLUE.into()) }, false), Ok(Kept::Whole));
+        assert_eq!(fake.asked().len(), 3);
+        assert_eq!(row(&conn, "k2").unwrap().edition.as_deref(), Some("e2"));
+        // The pause ran before every call
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+        // An edition MusicBrainz has no more: on to the album's id
+        assert_eq!(album(&ctx, "k3", &named, &TagIds { release: Some("gone".into()), group: Some(BLUE.into()) }, false), Ok(Kept::Whole));
+        assert_eq!(row(&conn, "k3").unwrap().edition.as_deref(), Some("e2"));
+    }
+
+    #[test]
+    fn an_album_is_found_by_name_and_a_part_of_it_loses_nothing() {
+        let blue = || group(BLUE, "Blue", joni(), "1971-06-22", "Album", &[]);
+        let live = group(BLUE_LIVE, "Blue (Live)", joni(), "1999", "Album", &["Live"]);
+        let fake = Fake::start(vec![
+            ("/release-group/", 200, body(json!({ "release-groups": [live, blue()] }))),
+            ("/release", 200, body(json!({ "releases": [listed("e-12", 12, "1971"), listed("e-10", 10, "1990")] }))),
+            ("/release/e-12", 200, body(release("e-12", blue(), 12, 200))),
+            ("/release/e-10", 200, body(release("e-10", blue(), 10, 200))),
+            (&format!("/release-group/{BLUE}"), 200, body(json!({ "id": BLUE, "genres": [{ "name": "folk", "count": 9 }, { "name": "singer-songwriter", "count": 12 }, { "name": "pop", "count": 1 }] }))),
+        ]);
+        let (http, conn) = (Http::new(), db::memory());
+        let mb = Mb { http: &http, base: fake.url.clone(), pause: &|| {} };
+        let ctx = Ctx { conn: &conn, mb: &mb };
+        // Nine of twelve songs: the edition that holds them all, and as sure as the whole album
+        let part = Mine { songs: mine("", "", 12).songs.into_iter().filter(|s| s.number.is_some_and(|n| n <= 9)).collect(), ..mine("Joni Mitchell", "Blue", 0) };
+        assert_eq!(album(&ctx, "part", &part, &TagIds::default(), true), Ok(Kept::Whole));
+        let (st, external, score, look) = state(&conn, "part");
+        assert_eq!((st.as_str(), external.as_deref(), look), ("matched", Some(BLUE), false));
+        assert!(score.is_some_and(|s| s >= AUTO), "{score:?}");
+        let asked = fake.asked();
+        assert!(asked[0].contains("release-group/?query=") && asked[0].contains("Joni") && asked[0].contains("fmt=json"), "{}", asked[0]);
+        // Search, the editions of the album and of the next best answer, one edition, and its genres since the
+        // files name none
+        assert_eq!(asked.len(), 5, "{asked:?}");
+        let of = info(&conn, "part", &Own { genres: vec![], label: Some("My own label".into()), songs: 9 });
+        assert_eq!((of.songs, of.edition_songs, of.edition.as_deref()), (9, Some(10), Some("e-10")), "nine of ten: the edition nearest to what is here");
+        assert_eq!((of.genres.clone(), of.genres_online), (vec!["singer-songwriter".to_string(), "folk".into(), "pop".into()], true));
+        assert_eq!((of.label.as_deref(), of.catalog), (Some("My own label"), None), "the files' own label stays");
+        // The whole album fits the edition of twelve
+        assert_eq!(album(&ctx, "whole", &mine("Joni Mitchell", "Blue", 12), &TagIds::default(), false), Ok(Kept::Whole));
+        assert_eq!(row(&conn, "whole").unwrap().edition.as_deref(), Some("e-12"));
+        // Another artist's album of that name is no match, and that is written down
+        assert_eq!(album(&ctx, "other", &mine("Somebody Else", "Blue", 10), &TagIds::default(), false), Ok(Kept::Nothing));
+        assert_eq!(state(&conn, "other"), ("none".into(), None, None, false));
+        assert_eq!(counts(&conn), (2, 1));
+        // The year the album first came out, for a library whose files name none
+        let mut years = first_years(&conn).unwrap();
+        years.sort();
+        assert_eq!(years, [("part".to_string(), 1971), ("whole".to_string(), 1971)]);
+    }
+
+    #[test]
+    fn an_album_by_many_is_asked_as_various_artists_and_a_folders_name_is_never_sure() {
+        let various = (crate::musicbrainz::VARIOUS, "Various Artists");
+        let folk = || group(FOLK, "English Folk", various, "2001", "Album", &["Compilation"]);
+        let blue = || group(BLUE, "Blue", joni(), "1971-06-22", "Album", &[]);
+        let fake = Fake::start(vec![("/release-group/", 200, body(json!({ "release-groups": [folk()] }))), ("/release", 200, body(json!({ "releases": [listed("f1", 12, "2001")] }))), ("/release/f1", 200, body(release("f1", folk(), 12, 200)))]);
+        let (http, conn) = (Http::new(), db::memory());
+        let mb = Mb { http: &http, base: fake.url.clone(), pause: &|| {} };
+        let ctx = Ctx { conn: &conn, mb: &mb };
+        let many = said("English Folk", &["Bella Hardy", "Jim Moray"], None, mine("", "", 12).songs).unwrap();
+        assert_eq!(album(&ctx, "folk", &many, &TagIds::default(), false), Ok(Kept::Whole));
+        assert!(fake.asked()[0].contains("Various"), "{}", fake.asked()[0]);
+        let (_, _, score, look) = state(&conn, "folk");
+        assert!(score.is_some_and(|s| s >= AUTO) && !look, "sure by its songs: {score:?}");
+        assert_eq!(info(&conn, "folk", &Own::default()).secondary, ["Compilation"]);
+        // Fewer songs than the edition holds: it may be this album, and it wants a look
+        let some = Mine { songs: many.songs[..5].iter().map(|s| MySong { secs: 0.0, ..s.clone() }).collect(), ..many.clone() };
+        assert_eq!(album(&ctx, "folk-part", &some, &TagIds::default(), false), Ok(Kept::Whole));
+        let of = info(&conn, "folk-part", &Own { songs: 5, ..Default::default() });
+        assert!(of.look && of.state.as_deref() == Some("matched"), "{of:?}");
+        assert_eq!(to_look(&conn).iter().map(|a| (a.key.as_str(), a.found.as_deref(), a.year)).collect::<Vec<_>>(), [("folk-part", Some("English Folk"), Some(2001))]);
+        // The person looked: it is right
+        seen_ok(&conn, "folk-part").unwrap();
+        assert_eq!((look_count(&conn), info(&conn, "folk-part", &Own::default()).look), (0, false));
+
+        // Files without tags in a folder "Joni Mitchell - Blue": everything fits, and it is still a guess
+        fake.set("/release-group/", 200, body(json!({ "release-groups": [blue()] })));
+        fake.set("/release", 200, body(json!({ "releases": [listed("e1", 10, "1971")] })));
+        fake.set("/release/e1", 200, body(release("e1", blue(), 10, 200)));
+        let guess = said("Joni Mitchell - Blue", &[""], None, mine("", "", 10).songs).unwrap();
+        assert_eq!(album(&ctx, "guess", &guess, &TagIds::default(), false), Ok(Kept::Whole));
+        let r = row(&conn, "guess").unwrap();
+        assert_eq!((r.score, r.look, r.reasons.contains(&"guess".to_string())), (Some(AUTO - 1), true, true));
+    }
+
+    #[test]
+    fn two_albums_that_are_as_good_want_a_look() {
+        let blue = || group(BLUE, "Blue", joni(), "1971-06-22", "Album", &[]);
+        let again = || group(BLUE_LIVE, "Blue", joni(), "1971", "Album", &[]);
+        let fake = Fake::start(vec![
+            ("/release-group/", 200, body(json!({ "release-groups": [blue(), again()] }))),
+            (&browse(BLUE), 200, body(json!({ "releases": [listed("e1", 12, "1971")] }))),
+            (&browse(BLUE_LIVE), 200, body(json!({ "releases": [listed("e9", 12, "1971")] }))),
+            ("/release/e1", 200, body(release("e1", blue(), 12, 200))),
+        ]);
+        let (http, conn) = (Http::new(), db::memory());
+        let mb = Mb { http: &http, base: fake.url.clone(), pause: &|| {} };
+        assert_eq!(album(&Ctx { conn: &conn, mb: &mb }, "k", &mine("Joni Mitchell", "Blue", 10), &TagIds::default(), false), Ok(Kept::Whole));
+        let r = row(&conn, "k").unwrap();
+        assert!(r.look && r.reasons.contains(&"several".to_string()), "{r:?}");
+        // Search, both albums' editions, one edition
+        assert_eq!(fake.asked().len(), 4, "{:?}", fake.asked());
+    }
+
+    #[test]
+    fn a_persons_pick_and_their_no_are_never_undone() {
+        let blue = || group(BLUE, "Blue", joni(), "1971-06-22", "Album", &[]);
+        let live = || group(BLUE_LIVE, "Blue (Live)", joni(), "1999", "Album", &["Live"]);
+        let fake = Fake::start(vec![
+            ("/release-group/", 200, body(json!({ "release-groups": [blue(), live()] }))),
+            (&browse(BLUE), 200, body(json!({ "releases": [listed("e1", 10, "1971"), listed("e2", 10, "1990")] }))),
+            (&browse(BLUE_LIVE), 200, body(json!({ "releases": [listed("l1", 10, "1999")] }))),
+            ("/release/e1", 200, body(release("e1", blue(), 10, 200))),
+            ("/release/e2", 200, body(release("e2", blue(), 10, 200))),
+            ("/release/l1", 200, body(release("l1", live(), 10, 200))),
+        ]);
+        let (http, conn) = (Http::new(), db::memory());
+        let mb = Mb { http: &http, base: fake.url.clone(), pause: &|| {} };
+        let ctx = Ctx { conn: &conn, mb: &mb };
+        let me = mine("Joni Mitchell", "Blue", 10);
+        assert_eq!(album(&ctx, "k", &me, &TagIds::default(), false), Ok(Kept::Whole));
+        assert_eq!(group_of(&conn, "k").as_deref(), Some(BLUE));
+        // "Find it…": the person says it is the live album
+        assert_eq!(rematch(&ctx, "k", &me, BLUE_LIVE, false), Ok(Kept::Whole));
+        assert_eq!(state(&conn, "k"), ("chosen".into(), Some(BLUE_LIVE.into()), None, false));
+        // Asked again later (a refresh): by its id, and it stays their pick, whatever a search would say
+        let before = fake.asked().len();
+        assert_eq!(album(&ctx, "k", &me, &TagIds::default(), false), Ok(Kept::Whole));
+        assert_eq!(state(&conn, "k").0, "chosen");
+        assert_eq!(info(&conn, "k", &Own::default()).found.as_deref(), Some("Blue (Live)"));
+        assert!(fake.asked()[before..].iter().all(|a| !a.contains("query=")), "no search for a pick");
+        // An album MusicBrainz does not have is not taken, and nothing changes
+        assert_eq!(rematch(&ctx, "k", &me, "nothing-there", false), Err(Failure::NotFound));
+        assert_eq!(group_of(&conn, "k").as_deref(), Some(BLUE_LIVE));
+
+        // "Which edition?": the person's edition stays over a refresh; given back, it is the one that fits
+        assert_eq!(rematch(&ctx, "k", &me, BLUE, false), Ok(Kept::Whole));
+        assert_eq!(editions(&ctx, "k", false).unwrap().iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["e1", "e2"]);
+        set_edition(&ctx, "k", &me, Some("e2")).unwrap();
+        assert_eq!(album(&ctx, "k", &me, &TagIds::default(), false), Ok(Kept::Whole));
+        let of = info(&conn, "k", &Own::default());
+        assert_eq!((of.edition.as_deref(), of.edition_own), (Some("e2"), true));
+        assert_eq!(set_edition(&ctx, "k", &me, Some("l1")), Err(Failure::Other("that edition is of another album".into())));
+        set_edition(&ctx, "k", &me, None).unwrap();
+        let of = info(&conn, "k", &Own::default());
+        assert_eq!((of.edition.as_deref(), of.edition_own), (Some("e1"), false));
+
+        // "This has no match": nothing is asked, now or ever
+        remove_match(&conn, "k").unwrap();
+        let before = fake.asked().len();
+        assert_eq!(album(&ctx, "k", &me, &TagIds { release: Some("e1".into()), group: None }, true), Ok(Kept::Nothing));
+        assert_eq!(fake.asked().len(), before);
+        let of = info(&conn, "k", &Own { genres: vec!["Folk".into()], ..Default::default() });
+        assert_eq!((of.state.as_deref(), of.found, of.genres), (Some("removed"), None, vec!["Folk".to_string()]));
+        ask_unfound_again(&conn).unwrap();
+        assert_eq!(state(&conn, "k").0, "removed");
+    }
+
+    #[test]
+    fn a_busy_service_is_waited_for_and_nothing_is_written_down_meanwhile() {
+        let blue = || group(BLUE, "Blue", joni(), "1971-06-22", "Album", &[]);
+        let fake = Fake::start(vec![("/release-group/", 503, b"{}".to_vec()), ("/release", 200, body(json!({ "releases": [listed("e1", 10, "1971")] }))), ("/release/e1", 200, body(release("e1", blue(), 10, 200)))]);
+        let (http, conn) = (Http::new(), db::memory());
+        let mb = Mb { http: &http, base: fake.url.clone(), pause: &|| {} };
+        let ctx = Ctx { conn: &conn, mb: &mb };
+        let me = mine("Joni Mitchell", "Blue", 10);
+        // 503 is what MusicBrainz answers when it is asked too fast; 429 says how long to wait
+        let busy = album(&ctx, "k", &me, &TagIds::default(), false);
+        assert_eq!(busy, Err(Failure::Busy(None)));
+        assert_eq!(row(&conn, "k"), None);
+        let mut misses = 0;
+        assert_eq!(crate::online_work::then(&busy, &mut misses), crate::online_work::Then::Again(std::time::Duration::from_secs(3)));
+        fake.set("/release-group/", 429, b"{}".to_vec());
+        let slow = album(&ctx, "k", &me, &TagIds::default(), false);
+        assert_eq!(crate::online_work::then(&slow, &mut misses), crate::online_work::Then::Again(std::time::Duration::from_secs(7)));
+        // A fault half way: the album is asked again as a whole, and what it was matched with before stays
+        fake.set("/release-group/", 200, body(json!({ "release-groups": [blue()] })));
+        assert_eq!(album(&ctx, "k", &me, &TagIds::default(), false), Ok(Kept::Whole));
+        fake.set("/release", 500, b"{}".to_vec());
+        conn.execute("UPDATE music_lookups SET tried_at = 0", []).unwrap();
+        let fault = album(&ctx, "k", &me, &TagIds::default(), false);
+        assert_eq!(fault, Err(Failure::Server(500)));
+        assert_eq!(crate::online_work::then(&fault, &mut misses), crate::online_work::Then::Leave(std::time::Duration::from_secs(60)));
+        failed(&conn, "k");
+        assert_eq!(state(&conn, "k").0, "matched");
+        // One that was never matched is written down as tried, and "Look up now" asks it again
+        failed(&conn, "new");
+        assert_eq!(state(&conn, "new").0, "failed");
+        ask_unfound_again(&conn).unwrap();
+        assert_eq!(row(&conn, "new"), None);
+        // What was asked about an album that left the library goes with it
+        assert_eq!(prune(&conn, &HashSet::new()), 1);
+        assert_eq!(conn.query_row("SELECT count(*) FROM music_docs", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+    }
+}

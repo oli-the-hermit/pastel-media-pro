@@ -64,6 +64,40 @@ function PicturesForm({ target, onClose }: { target: EditTarget; onClose: () => 
   const urls = usePosters(hashes);
   const urlOf = (hash: string | null) => (hash ? (urls[hashes.indexOf(hash)] ?? undefined) : null);
 
+  const failed = (e: unknown) => {
+    const why = String(e);
+    notify(why === 'too-large' ? strings.pictures.tooLarge : why === 'not-a-picture' ? strings.pictures.notPicture : why === 'picture-gone' ? strings.pictures.gone : strings.match.failed(why), 'error');
+  };
+  /** Frames of the video for one of the pictures, at other moments each time. `quiet`: nobody asked, so nothing is said when none can be made. */
+  const makeFrames = (of: PictureRole, quiet: boolean) => {
+    const batch = batches[of] ?? 0;
+    setBusy('frames');
+    setBatches((b) => ({ ...b, [of]: batch + 1 }));
+    void pictureFrames({ kind, key }, of, frameMoments(batch))
+      .then(
+        (pictures) => {
+          if (pictures.length === 0 && !quiet) notify(strings.pictures.noFrames, 'info');
+          setMade((all) => {
+            // The same picture twice is one tile: a still scene gives the same frame at several moments, and one
+            // already offered may come again.
+            const had = all[of] ?? [];
+            const fresh = pictures.filter((p, i) => !had.some((m) => m.hash === p.hash) && pictures.findIndex((q) => q.hash === p.hash) === i);
+            return { ...all, [of]: [...had, ...fresh] };
+          });
+        },
+        (e) => (quiet ? undefined : failed(e)),
+      )
+      .finally(() => setBusy(null));
+  };
+  // The picture that is open is one the app took from the video by itself, or the title has none: other frames are
+  // made at once, to choose among (the user's fix of 2026-12-07). Once for each picture; more are the button's.
+  const lacking = shown !== null && shown.frames && (shown.made || !shown.current) && batches[shown.role] === undefined && busy === null;
+  useEffect(() => {
+    if (lacking && role) makeFrames(role, true);
+    // Only when a picture that lacks one is opened: the function is made anew at every drawing.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lacking, role]);
+
   if (state === null) return <EmptyState size="sm">{strings.pictures.reading}</EmptyState>;
   if (!roles || !shown || !role) return <EmptyState size="sm">{strings.pictures.failed}</EmptyState>;
 
@@ -71,7 +105,8 @@ function PicturesForm({ target, onClose }: { target: EditTarget; onClose: () => 
   const mine = made[role] ?? [];
   const options: PictureOption[] = [];
   if (shown.current) {
-    options.push({ value: NOW, label: strings.pictures.shownNow, image: urlOf(shown.current), badge: strings.pictures.now, caption: shown.own ? sourceName(shown.source) : strings.pictures.automatic, on: surfaceOf(shown.tone) });
+    const from = shown.own ? sourceName(shown.source) : shown.made ? strings.pictures.frame : strings.pictures.automatic;
+    options.push({ value: NOW, label: strings.pictures.shownNow, image: urlOf(shown.current), badge: strings.pictures.now, caption: from, on: surfaceOf(shown.tone) });
   }
   // Behind a pick: the picture that would show by itself. Choosing it lets go of the pick.
   if (shown.own) options.push({ value: AUTOMATIC, label: strings.pictures.theAutomatic, image: urlOf(shown.automatic), badge: strings.pictures.automatic, caption: strings.pictures.useAutomatic, on: surfaceOf(shown.automaticTone) });
@@ -107,21 +142,6 @@ function PicturesForm({ target, onClose }: { target: EditTarget; onClose: () => 
     const fresh = pictures.filter((p) => !mine.some((m) => m.hash === p.hash));
     setMade((all) => ({ ...all, [role]: [...mine, ...fresh] }));
     if (pick && pictures[0]) setChosen((c) => ({ ...c, [role]: `made:${pictures[0].hash}` }));
-  };
-  const failed = (e: unknown) => {
-    const why = String(e);
-    notify(why === 'too-large' ? strings.pictures.tooLarge : why === 'not-a-picture' ? strings.pictures.notPicture : why === 'picture-gone' ? strings.pictures.gone : strings.match.failed(why), 'error');
-  };
-  const frames = () => {
-    const batch = batches[role] ?? 0;
-    setBusy('frames');
-    void pictureFrames(what, role, frameMoments(batch))
-      .then((pictures) => {
-        setBatches((b) => ({ ...b, [role]: batch + 1 }));
-        if (pictures.length === 0) notify(strings.pictures.noFrames, 'info');
-        add(pictures, false);
-      }, failed)
-      .finally(() => setBusy(null));
   };
   const open = () => {
     setBusy('open');
@@ -167,7 +187,7 @@ function PicturesForm({ target, onClose }: { target: EditTarget; onClose: () => 
         primaryDisabled={busy !== null || picks.length === 0}
         leading={
           shown.frames ? (
-            <Button disabled={busy !== null} onClick={frames}>
+            <Button disabled={busy !== null} onClick={() => makeFrames(role, false)}>
               {busy === 'frames' ? strings.pictures.making : mine.some((m) => m.at != null) ? strings.pictures.moreFrames : strings.pictures.frames}
             </Button>
           ) : undefined

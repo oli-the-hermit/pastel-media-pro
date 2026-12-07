@@ -4,7 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { NotifyContext } from '../shell/notify';
 import { strings } from '../strings';
 import { resetHistory } from './history';
-import { EMPTY_LIBRARY, type LibVideo, type Library } from './library';
+import { EMPTY_LIBRARY, type LibSeries, type LibVideo, type Library } from './library';
 import { resetOrganise } from './organise';
 import { OrganiseDialogs } from './OrganiseDialogs';
 import { PlaybackProvider } from './playback';
@@ -32,7 +32,11 @@ const talk = video('v3', 'Talk', { year: 2024, duration: 2700, shelf: 'clip', cl
 const walk = video('v4', 'Walk', { year: 2023, duration: 1260, shelf: 'clip', clipKind: 'web', channel: 'Slow Walks' });
 const song = video('v5', 'Song', { year: 2019, duration: 240, shelf: 'clip', clipKind: 'music', channel: 'SomeBandVEVO', artist: 'Some Band' });
 const holiday = video('v6', 'Holiday', { duration: 300, shelf: 'clip' });
-const LIBRARY: Library = { ...EMPTY_LIBRARY, roots: ['D:\\Videos'], movies: [heat, ronin, talk, walk, song, holiday], series: [] };
+// A series with an extra of its own: a file the person said is its.
+const pilot = video('v30', 'Dark', { season: 1, episode: 1, episodeTitle: 'Secrets', duration: 3000 });
+const teaser = video('v31', 'Teaser', { shelf: 'clip', extraKind: 'trailer', duration: 90 });
+const dark = { id: 's0', key: 'dark', title: 'Dark', year: 2017, genres: [], categories: [], matched: false, episodes: [pilot], extras: [teaser] } as unknown as LibSeries;
+const LIBRARY: Library = { ...EMPTY_LIBRARY, roots: ['D:\\Videos'], movies: [heat, ronin, talk, walk, song, holiday], series: [dark] };
 
 // The desktop app's commands: the page is given a stand-in, which hands out the library and answers the rest with nothing.
 const invoke = vi.fn(async (cmd?: string, _args?: Record<string, unknown>): Promise<unknown> => {
@@ -42,6 +46,7 @@ const invoke = vi.fn(async (cmd?: string, _args?: Record<string, unknown>): Prom
   if (cmd === 'organise_list') return { labels: [], collections: [] };
   if (cmd?.endsWith('_list') || cmd === 'people_find') return [];
   if (cmd === 'image_focus') return {};
+  if (cmd === 'edit_get') return { fields: {}, categories: null };
   return null;
 });
 type Internals = { __TAURI_INTERNALS__?: unknown };
@@ -62,14 +67,14 @@ beforeEach(() => {
 
 /** What a command was last called with. */
 const asked = (cmd: string) => invoke.mock.calls.filter(([c]) => c === cmd).at(-1)?.[1];
-const grid = (shelf: 'movies' | 'clips') => screen.getByRole('list', { name: strings.streaming.views[shelf].label });
+const grid = (shelf: 'movies' | 'clips' | 'series') => screen.getByRole('list', { name: strings.streaming.views[shelf].label });
 const tiles = (list: HTMLElement) => within(list).getAllByRole('button').filter((b) => b.classList.contains('ps-title-tile'));
 const titles = (list: HTMLElement) => tiles(list).map((b) => b.querySelector('.ps-title-tile-title')?.textContent);
 const seconds = (list: HTMLElement) => tiles(list).map((b) => b.querySelector('.ps-title-tile-subtitle')?.textContent ?? '');
 
 /** What the page says in passing (a toast in the app). */
 const notify = vi.fn();
-async function open(shelf: 'movies' | 'clips') {
+async function open(shelf: 'movies' | 'clips' | 'series') {
   const user = userEvent.setup();
   render(
     <NotifyContext.Provider value={notify}>
@@ -84,16 +89,18 @@ async function open(shelf: 'movies' | 'clips') {
   return user;
 }
 /** A title's page, from its tile on a shelf. */
-async function page(shelf: 'movies' | 'clips', name: RegExp) {
+async function page(shelf: 'movies' | 'clips' | 'series', name: RegExp) {
   const user = await open(shelf);
   await user.click(within(grid(shelf)).getByRole('button', { name }));
   return user;
 }
-/** "What is this?" for the title whose page is open. */
+/** Edit details’ Type tab for the title whose page is open: what the file is, and where it belongs. */
 async function whatIsThis(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByRole('button', { name: strings.edit.menu }));
-  await user.click(screen.getByRole('menuitem', { name: strings.edit.what }));
-  return screen.findByRole('dialog', { name: strings.mark.title });
+  await user.click(screen.getByRole('menuitem', { name: strings.edit.details }));
+  const dialog = await screen.findByRole('dialog', { name: strings.edit.title });
+  await user.click(within(dialog).getByRole('tab', { name: strings.edit.tabs.type }));
+  return dialog;
 }
 
 describe('The Clips shelf', () => {
@@ -204,7 +211,7 @@ describe('A clip’s page', () => {
   });
 });
 
-describe('What is this?', () => {
+describe('Edit details, Type', () => {
   it('gives a clip its kind', async () => {
     const user = await page('clips', /^Holiday/);
     const dialog = await whatIsThis(user);
@@ -232,9 +239,9 @@ describe('What is this?', () => {
     const dialog = await whatIsThis(user);
     await user.click(within(dialog).getByRole('radio', { name: strings.mark.kinds.extra }));
     const save = within(dialog).getByRole('button', { name: strings.mark.save });
-    // The library's films, not its clips; nothing is saved before one is picked
+    // The library's films and series, not its clips; nothing is saved before one is picked
     const films = await within(dialog).findAllByRole('checkbox');
-    expect(films.map((f) => f.closest('label')?.textContent ?? f.getAttribute('aria-label'))).toEqual([expect.stringContaining('Heat'), expect.stringContaining('Ronin')]);
+    expect(films.map((f) => f.closest('label')?.textContent ?? f.getAttribute('aria-label'))).toEqual([expect.stringContaining('Dark'), expect.stringContaining('Heat'), expect.stringContaining('Ronin')]);
     expect(save).toHaveProperty('disabled', true);
     await user.type(within(dialog).getByPlaceholderText(strings.clips.findFilm), 'hea');
     await user.click(within(dialog).getByRole('checkbox', { name: /Heat/ }));
@@ -243,6 +250,27 @@ describe('What is this?', () => {
     await vi.waitFor(() => expect(asked('extra_set')).toEqual({ path: holiday.path, of: heat.path }));
     // It stays what it is called: only where it is shown changes
     expect(asked('video_mark')).toBeUndefined();
+  });
+
+  it('makes a file an extra of a series, named by one of its episodes', async () => {
+    const user = await page('clips', /^Holiday/);
+    const dialog = await whatIsThis(user);
+    await user.click(within(dialog).getByRole('radio', { name: strings.mark.kinds.extra }));
+    await user.click(await within(dialog).findByRole('checkbox', { name: /Dark/ }));
+    await user.click(within(dialog).getByRole('button', { name: strings.mark.save }));
+    await vi.waitFor(() => expect(asked('extra_set')).toEqual({ path: holiday.path, of: pilot.path }));
+  });
+});
+
+describe('A series’ extras', () => {
+  it('are a row on its page, as a film’s are', async () => {
+    const user = await page('series', /^Dark/);
+    const row = await screen.findByRole('region', { name: strings.clips.extras });
+    expect(titles(row)).toEqual(['Teaser']);
+    expect(seconds(row)).toEqual([`${strings.clips.extra.trailer} · 2 min`]);
+    await user.click(within(row).getByRole('button', { name: strings.clips.extraMenu('Teaser') }));
+    await user.click(screen.getByRole('menuitem', { name: strings.clips.notExtra }));
+    await vi.waitFor(() => expect(asked('extra_set')).toEqual({ path: teaser.path, of: null }));
   });
 });
 

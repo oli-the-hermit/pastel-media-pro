@@ -3,9 +3,14 @@
  * database (O16). Read with `useSettings`, which follows changes from any window.
  */
 import { useSyncExternalStore } from 'react';
+import { TILE_DEFAULT, tileWidthOf } from './media/tileSize';
 
 /** Where a plain launch opens. A launch with files always opens on the player (D16). */
 export type StartPage = 'player' | 'music' | 'streaming' | 'last';
+
+/** How much larger Big Picture draws everything, in percent (the Rust side knows the same three, `tv.rs`). */
+export const BIG_PICTURE_SIZES = [100, 125, 150] as const;
+export type BigPictureSize = (typeof BIG_PICTURE_SIZES)[number];
 
 export interface Settings {
   startOn: StartPage;
@@ -18,9 +23,27 @@ export interface Settings {
   /** The languages that come first: a two-letter code, or nothing for the file's own. Subtitles can also be 'off'. */
   audioLanguage: string;
   subtitleLanguage: string;
+  /** The app opens in Big Picture: over the whole screen, for a TV and a controller (Plan 8). */
+  startInBigPicture: boolean;
+  bigPictureSize: BigPictureSize;
+  /** A controller that wakes in the normal window is answered with the offer to open Big Picture, once per run. */
+  offerBigPicture: boolean;
+  /** How wide a poster, a cover or a round tile is, in every grid and row (`media/tileSize.ts`). */
+  tileWidth: number;
 }
 
-export const DEFAULT_SETTINGS: Settings = { startOn: 'player', showStreaming: true, showReview: true, playNext: true, audioLanguage: '', subtitleLanguage: '' };
+export const DEFAULT_SETTINGS: Settings = {
+  startOn: 'player',
+  showStreaming: true,
+  showReview: true,
+  playNext: true,
+  audioLanguage: '',
+  subtitleLanguage: '',
+  startInBigPicture: false,
+  bigPictureSize: 125,
+  offerBigPicture: true,
+  tileWidth: TILE_DEFAULT,
+};
 
 const KEY = 'pastelmedia_settings';
 const LAST_PAGE_KEY = 'pastelmedia_last_page';
@@ -44,6 +67,10 @@ function read(): Settings {
       playNext: typeof saved.playNext === 'boolean' ? saved.playNext : DEFAULT_SETTINGS.playNext,
       audioLanguage: code(saved.audioLanguage) && saved.audioLanguage !== 'off' ? saved.audioLanguage! : DEFAULT_SETTINGS.audioLanguage,
       subtitleLanguage: code(saved.subtitleLanguage) ? saved.subtitleLanguage! : DEFAULT_SETTINGS.subtitleLanguage,
+      startInBigPicture: typeof saved.startInBigPicture === 'boolean' ? saved.startInBigPicture : DEFAULT_SETTINGS.startInBigPicture,
+      bigPictureSize: BIG_PICTURE_SIZES.includes(saved.bigPictureSize as BigPictureSize) ? (saved.bigPictureSize as BigPictureSize) : DEFAULT_SETTINGS.bigPictureSize,
+      offerBigPicture: typeof saved.offerBigPicture === 'boolean' ? saved.offerBigPicture : DEFAULT_SETTINGS.offerBigPicture,
+      tileWidth: tileWidthOf(saved.tileWidth),
     };
   } catch {
     return DEFAULT_SETTINGS;

@@ -23,6 +23,9 @@ builds the same screens into a file laid out the older way (a `Screens` page).
 - **TitleHeader:** the head of a film's or a series' page.
 - Proposals, which the design system doesn't have yet: **FilterChip**, **LibraryToolbar**,
   **HeroCarousel**, **MediaRow**, **PlaylistTile**.
+- Big Picture's parts (Plan 8, Round N; built in the app, drawn here as proposals to design from):
+  **TvBar** (Back, the sections, Help and Leave Big Picture; one variant per section), **TvTile**
+  (the tile at the TV's size, with and without the focus ring) and **OnScreenKeyboard**.
 
 **Screens**, each a 1440 × 900 desktop window (the app's default size).
 
@@ -45,6 +48,14 @@ Proposals, from the 2026-11-26 list (not built in the app yet; a starting point 
 - Streaming: Home (the banner of up to six titles, Continue watching, rows; drawn taller than the
   window to show the whole page); Movies, Series and Clips with search and filters.
 - Playlists: the playlists; a new playlist; a playlist.
+
+Big Picture (Plan 8, Round N: the app on a TV, worked with the arrows and OK of a remote), each
+1280 × 720, a 1080p TV at 150 %. Built in the app; marked "(proposal)" because the look is still to
+be designed:
+
+- Streaming: Home; Movies (the ring on a poster); searching with the keyboard on the screen; a film.
+- Music: the albums. Library: the collections.
+- A video with its controls, filling the TV.
 
 Sizes and wording of the first group come from `apps/player/src` (`App.tsx`, `shell/`, `media/`,
 `app.css`) and `apps/player/src/strings.ts`. The albums, films, folders and files shown are made up.

@@ -169,7 +169,7 @@ fn root_of(path: &str) -> String {
 #[serde(rename_all = "camelCase")]
 pub struct Pictures {
     pub count: u64,
-    /// Of them: the small copies for tiles, the timeline sheets, and those that were not there.
+    /// Of them: the copies for tiles (small, or medium on a TV), the timeline sheets, and those that were not there.
     pub small: u64,
     pub sheets: u64,
     pub missing: u64,
@@ -215,7 +215,7 @@ pub fn picture(app: &AppHandle, path: &str, began: Instant, bytes: Option<usize>
     }
     if path.contains("scrub/") {
         p.sheets += 1;
-    } else if path.ends_with("-s") {
+    } else if path.ends_with("-s") || path.ends_with("-m") {
         p.small += 1;
     }
 }

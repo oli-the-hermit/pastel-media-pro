@@ -1,11 +1,15 @@
 import { useEffect, useState, type ButtonHTMLAttributes } from 'react';
-import { IconFileVideo, IconMonitor, MediaRow, TextButton, TitleTile } from '@pastel-studio/react';
+import { IconButton, IconExternal, IconFileVideo, IconMonitor, MediaRow, TextButton, TitleTile } from '@pastel-studio/react';
+import { isDesktop } from '@pastel-studio/desktop';
+import { blockedInBigPicture } from '../shell/bigPicture';
+import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
 import type { Play } from './history';
 import { usePoster, type LibSeries, type LibVideo } from './library';
 import { personAbout, personInfo, posterOf, type About, type Known, type PersonInfo } from './online';
 import { SeriesGrid, VideoGrid } from './VideoPages';
 import { hasFile } from './parts';
+import { openKnownPage } from './privacy';
 
 type History = ReadonlyMap<string, Play>;
 
@@ -40,9 +44,16 @@ function factsOf(about: About): string[] {
   ].filter(Boolean);
 }
 
-/** A title someone is known for: one of the library's opens, another only says what it is. */
+/**
+ * A title someone is known for: one of the library's opens; another opens its page on the web (IMDb, or TMDB's own
+ * when IMDb has none), by the tile itself and by a button that shows over its picture with the pointer or the focus.
+ * A hidden title is one the library does not have, so it gets that page like any other.
+ */
 function KnownTile({ known, onOpen, ...rest }: { known: Known; onOpen?: () => void } & Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'title'>) {
+  const notify = useNotify();
   const [poster, setPoster] = useState<string>();
+  // Its page opens in the computer's browser: in Big Picture that would be under the window, and a note says so.
+  const onWeb = !onOpen && isDesktop() ? () => void (blockedInBigPicture() || openKnownPage(known.kind, known.id).catch((e) => notify(strings.privacy.pageFailed(String(e)), 'error'))) : undefined;
   useEffect(() => {
     let alive = true;
     void posterOf(known.posterPath).then((p) => alive && setPoster(p));
@@ -57,9 +68,16 @@ function KnownTile({ known, onOpen, ...rest }: { known: Known; onOpen?: () => vo
       subtitle={[known.year ? String(known.year) : '', onOpen ? strings.person.here : ''].filter(Boolean).join(' · ') || undefined}
       image={poster}
       icon={known.kind === 'movie' ? <IconFileVideo size={32} /> : <IconMonitor size={32} />}
-      aria-disabled={onOpen ? undefined : true}
-      className={onOpen ? undefined : 'mp-known-away'}
-      onClick={onOpen}
+      aria-disabled={onOpen || onWeb ? undefined : true}
+      className={onOpen ? undefined : onWeb ? 'mp-known-away mp-known-web' : 'mp-known-away'}
+      action={
+        onWeb ? (
+          <IconButton surface="overlay" label={strings.privacy.seeOnImdbFor(known.title)} onClick={onWeb}>
+            <IconExternal size={20} />
+          </IconButton>
+        ) : undefined
+      }
+      onClick={onOpen ?? onWeb}
       {...rest}
     />
   );

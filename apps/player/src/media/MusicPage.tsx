@@ -1,25 +1,30 @@
-import { useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes } from 'react';
 import {
-  AlbumPage, Button, Combobox, EmptyState, FilterChips, IconMusic, IconPlay, IconShuffle, IconUser, TextButton, TitleGrid, TitleTile, TrackList,
-  type ComboboxOption,
+  AlbumPage, Button, Combobox, EmptyState, FilterChips, IconLayers, IconMusic, IconPlay, IconSearch, IconShuffle, IconUser, IconWarning, LabelsProvider,
+  TextButton, TitleGrid, TitleTile, TrackList,
+  type ComboboxOption, type MenuItem,
 } from '@pastel-studio/react';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
+import { AlbumMatchDialog, EditionDialog, type AlbumTarget, type EditionTarget } from './AlbumDialogs';
 import { useHistory } from './history';
 import { AddButtons } from './LibraryFolders';
 import { useMissing } from './missing';
 import { shuffled } from './listing';
-import { toAlbum, toTrack, useCover, type LibTrack, type Library } from './library';
+import { toAlbum, toTrack, useCover, useLibraryChanges, useLibraryReads, type LibTrack, type Library } from './library';
 import {
   MUSIC_SORTS, MUSIC_VIEWS, asLibAlbum, buildMusic, searchMusic, sortAlbums, sortArtists, sortSongs, suggestMusic,
   type AlbumEntry, type ArtistEntry, type MusicSort, type MusicView,
 } from './music';
+import { albumLookOk, firstOf, kindOf, lookupFailure, reasonsOf, searchOf, useAlbumInfo, type AlbumInfo } from './musicLookup';
 import { usePlayback } from './playback';
 import { useAddToPlaylist } from './PlaylistActions';
 import { useQueueActions } from './QueueActions';
 import { useRemembered } from './remember';
+import { sameItems, useLatest } from './steady';
 import { albumKey, isSaved, savedOf, setSaved, useSaved } from './saved';
 import { SortMenu } from './SortMenu';
+import { TileSizeSlider } from './TileSizeSlider';
 
 const VIEW_OPTIONS = MUSIC_VIEWS.map((value) => ({ value, label: strings.music.views[value] }));
 const DEFAULT_SORTS: Record<MusicView, MusicSort> = { songs: 'az', albums: 'az', artists: 'az' };
@@ -55,12 +60,25 @@ export function useLikes(): { liked: ReadonlySet<string>; like: (id: string, on:
   return { liked, like: (id, on) => void setSaved('song', id, on).catch((e) => notify(strings.playlists.failed(String(e)), 'error')) };
 }
 
+/** The same album to look at: its name, who it is by, its cover and its songs. */
+const sameAlbum = (a: AlbumEntry, b: AlbumEntry) =>
+  a === b || (a.id === b.id && a.title === b.title && a.artist === b.artist && a.various === b.various && a.coverId === b.coverId && sameItems(a.tracks, b.tracks));
+
+/** A grid's album, drawn again only when the album itself changes, or whether it is the one that plays. */
+const GridAlbum = memo(
+  function GridAlbum({ album, current, onPress }: { album: AlbumEntry; current: boolean; /** Never changes (`useLatest`). */ onPress: (id: string) => void }) {
+    return <AlbumTile album={album} current={current} onOpen={() => onPress(album.id)} />;
+  },
+  (a, b) => a.current === b.current && a.onPress === b.onPress && sameAlbum(a.album, b.album),
+);
+
 export function AlbumsGrid({ albums, onOpen }: { albums: AlbumEntry[]; onOpen: (id: string) => void }) {
   const playing = usePlayback().current?.id;
+  const press = useLatest(onOpen);
   return (
     <TitleGrid aria-label={strings.music.albums}>
       {albums.map((a) => (
-        <AlbumTile key={a.id} album={a} current={!!playing && a.tracks.some((t) => t.id === playing)} onOpen={() => onOpen(a.id)} />
+        <GridAlbum key={a.id} album={a} current={!!playing && a.tracks.some((t) => t.id === playing)} onPress={press} />
       ))}
     </TitleGrid>
   );
@@ -115,8 +133,41 @@ export function SongsList({ songs, label }: { songs: LibTrack[]; label: string }
   );
 }
 
+/** "Released" is the day an album first came out, whichever edition the files are. */
+const ALBUM_WORDS = { released: strings.album.firstReleased };
+
+/**
+ * What is known of an album beyond its songs and has no place on its card: when it first came out (when only the
+ * month or the year is known, or it is another year than the files say), its genres, and "9 of 12 songs" when the
+ * album has more songs than are here. Nothing while nothing of it is known.
+ */
+function AlbumMore({ info, year }: { info: AlbumInfo | null; year: number | null }) {
+  if (!info) return null;
+  const first = firstOf(info.first);
+  const parts = [
+    first?.words && (first.words !== String(first.year) || first.year !== year) ? strings.album.firstReleasedIn(first.words) : '',
+    info.genres.join(', '),
+    info.editionSongs && info.songs < info.editionSongs ? strings.album.part(info.songs, info.editionSongs) : '',
+  ].filter(Boolean);
+  if (parts.length === 0) return null;
+  return (
+    <p className="mp-title-facts mp-album-more">
+      {parts.map((p) => (
+        <span key={p}>{p}</span>
+      ))}
+    </p>
+  );
+}
+
 export function OpenAlbum({ album, backLabel, onBack }: { album: AlbumEntry; backLabel: string; onBack: () => void }) {
-  const cover = useCover(album.coverId);
+  // A cover found online while the page is open is shown once the library was read again (the app knows it by then).
+  const cover = useCover(album.coverId, useLibraryReads());
+  // What was found of it online, once "Look up my music" is on (Settings → Online); its own tags come first.
+  // Read again whenever the library says it changed: a lookup that ended, a pick, another edition.
+  const info = useAlbumInfo(album.lookup, useLibraryChanges());
+  const [finding, setFinding] = useState<AlbumTarget | null>(null);
+  const [editing, setEditing] = useState<EditionTarget | null>(null);
+  const [seen, setSeen] = useState(false);
   const playback = usePlayback();
   const addTo = useAddToPlaylist();
   const queueThem = useQueueActions();
@@ -126,11 +177,31 @@ export function OpenAlbum({ album, backLabel, onBack }: { album: AlbumEntry; bac
   const saved = useSaved();
   const notify = useNotify();
   const key = albumKey(album);
+  const kind = useMemo(() => kindOf(info), [info]);
   const view = useMemo(
-    () => toAlbum({ ...asLibAlbum(album), artist: album.various ? strings.music.variousArtists : album.artist }, tracks, cover),
-    [album, tracks, cover],
+    () =>
+      toAlbum({ ...asLibAlbum(album), artist: album.various ? strings.music.variousArtists : album.artist }, tracks, cover, {
+        ...(kind ? { kind: kind.kind } : {}),
+        label: info?.label ? [info.label, info.catalog].filter(Boolean).join(' · ') : undefined,
+        releaseDate: firstOf(info?.first ?? null)?.date,
+      }),
+    [album, tracks, cover, info, kind],
   );
+  // The design system names four kinds: the word for this one ("Live album", "Soundtrack") is said in its place.
+  const kindWords = useMemo(() => (kind ? { album: kind.word, ep: kind.word, single: kind.word, compilation: kind.word } : undefined), [kind]);
   const playingHere = playback.current != null && tracks.some((t) => t.id === playback.current?.id);
+  const lookup = album.lookup;
+  const target: AlbumTarget | null = lookup ? { key: lookup, ...(album.various ? { title: album.title, artist: '' } : searchOf(album.title, album.artist)) } : null;
+  const matched = info?.state === 'matched' || info?.state === 'chosen';
+  // In the album's own menu, after what acts on its songs: which edition it is, and which album.
+  const about: MenuItem[] =
+    info?.on && target && info.state
+      ? [
+          { key: 'album-divider', divider: true },
+          ...(matched && info.group ? [{ key: 'album-edition', label: strings.album.edition, icon: <IconLayers size={16} />, onSelect: () => setEditing({ key: target.key, edition: info.edition, own: info.editionOwn }) }] : []),
+          { key: 'album-find', label: matched ? strings.album.link : strings.album.linkFind, icon: <IconSearch size={16} />, onSelect: () => setFinding(target) },
+        ]
+      : [];
   return (
     <div className="mp-page">
       <div>
@@ -138,33 +209,53 @@ export function OpenAlbum({ album, backLabel, onBack }: { album: AlbumEntry; bac
           {backLabel}
         </TextButton>
       </div>
-      <AlbumPage
-        album={view}
-        playing={playingHere && playback.engine.playing}
-        onPlayPause={() => (playingHere ? playback.engine.toggle() : playback.playTracks(tracks, 0))}
-        currentId={playback.current?.id}
-        isPlaying={playback.engine.playing}
-        onPlayTrack={(t) => {
-          const i = tracks.findIndex((x) => x.id === t.id);
-          if (playback.current?.id === t.id) playback.engine.toggle();
-          else playback.playTracks(tracks, i);
-        }}
-        onPause={playback.engine.pause}
-        onUnavailable={(t) => {
-          const song = tracks.find((x) => x.id === t.id);
-          if (song) missing.find({ path: song.path, name: song.title });
-        }}
-        actions={[...queueThem(tracks), ...addTo(tracks.map((t) => t.path))]}
-        saved={isSaved(saved, 'album', key)}
-        onSavedChange={(on) => void setSaved('album', key, on).catch((e) => notify(strings.playlists.failed(String(e)), 'error'))}
-        likedIds={liked}
-        onTrackLikedChange={(t, on) => like(t.id, on)}
-        rowActions={(t) => {
-          const song = tracks.find((x) => x.id === t.id);
-          if (song?.missing) return missing.menu({ path: song.path, name: song.title });
-          return song ? [...queueThem([song]), ...addTo([song.path])] : [];
-        }}
-      />
+      {info?.look && info.found && lookup && !seen ? (
+        <div className="mp-look-note" role="note">
+          <IconWarning size={18} />
+          <span>{strings.album.unsure(strings.album.foundAs(info.found, info.foundArtist), reasonsOf(info.reasons).join(', '))}</span>
+          <Button size="sm" onClick={() => void albumLookOk(lookup).then(() => setSeen(true), (e) => notify(lookupFailure(e), 'error'))}>
+            {strings.look.right}
+          </Button>
+          {info.on ? (
+            <Button size="sm" variant="tonal" onClick={() => setFinding(target)}>
+              {strings.look.find}
+            </Button>
+          ) : undefined}
+        </div>
+      ) : undefined}
+      <LabelsProvider labels={ALBUM_WORDS}>
+        <AlbumPage
+          album={view}
+          labels={kindWords}
+          playing={playingHere && playback.engine.playing}
+          onPlayPause={() => (playingHere ? playback.engine.toggle() : playback.playTracks(tracks, 0))}
+          currentId={playback.current?.id}
+          isPlaying={playback.engine.playing}
+          onPlayTrack={(t) => {
+            const i = tracks.findIndex((x) => x.id === t.id);
+            if (playback.current?.id === t.id) playback.engine.toggle();
+            else playback.playTracks(tracks, i);
+          }}
+          onPause={playback.engine.pause}
+          onUnavailable={(t) => {
+            const song = tracks.find((x) => x.id === t.id);
+            if (song) missing.find({ path: song.path, name: song.title });
+          }}
+          actions={[...queueThem(tracks), ...addTo(tracks.map((t) => t.path)), ...about]}
+          saved={isSaved(saved, 'album', key)}
+          onSavedChange={(on) => void setSaved('album', key, on).catch((e) => notify(strings.playlists.failed(String(e)), 'error'))}
+          likedIds={liked}
+          onTrackLikedChange={(t, on) => like(t.id, on)}
+          rowActions={(t) => {
+            const song = tracks.find((x) => x.id === t.id);
+            if (song?.missing) return missing.menu({ path: song.path, name: song.title });
+            return song ? [...queueThem([song]), ...addTo([song.path])] : [];
+          }}
+        />
+      </LabelsProvider>
+      <AlbumMore info={info} year={album.year} />
+      <AlbumMatchDialog target={finding} onClose={() => setFinding(null)} />
+      <EditionDialog target={editing} onClose={() => setEditing(null)} />
     </div>
   );
 }
@@ -231,7 +322,7 @@ export function MusicPage({ library }: { library: Library }) {
   const sort = MUSIC_SORTS.includes(sorts[view]) ? sorts[view] : 'az';
   // The history is only read once something asks for it: the "Recently played" order.
   const history = useHistory(sort === 'played');
-  const index = useMemo(() => buildMusic(library), [library]);
+  const index = useMemo(() => buildMusic({ tracks: library.tracks, albums: library.albums }), [library.tracks, library.albums]);
   const found = useMemo(() => searchMusic(index, query), [index, query]);
   const songs = useMemo(() => sortSongs(found.songs, sort, history), [found, sort, history]);
   const albums = useMemo(() => sortAlbums(found.albums, sort, history), [found, sort, history]);
@@ -313,7 +404,10 @@ export function MusicPage({ library }: { library: Library }) {
         </div>
         <div className="mp-page-head">
           <FilterChips options={VIEW_OPTIONS} value={view} onChange={setView} ariaLabel={strings.music.viewsLabel} />
-          <SortMenu orders={MUSIC_SORTS} labels={strings.music.sorts} value={sort} onChange={(value) => setSorts({ ...sorts, [view]: value })} />
+          <div className="mp-page-tail">
+            {view !== 'songs' ? <TileSizeSlider /> : undefined}
+            <SortMenu orders={MUSIC_SORTS} labels={strings.music.sorts} value={sort} onChange={(value) => setSorts({ ...sorts, [view]: value })} />
+          </div>
         </div>
       </div>
       {count === 0 ? (

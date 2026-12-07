@@ -7,7 +7,8 @@ use crate::library;
 use crate::lookup::DAY;
 use crate::online::{self, Failure, Http};
 use crate::parse;
-use crate::tmdb::{Person, Title, Tmdb};
+use crate::privacy::Hidden;
+use crate::tmdb::{Kind, Person, Title, Tmdb};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -112,8 +113,9 @@ pub struct PersonInfo {
     pub series: Vec<String>,
 }
 
-/// What of someone's is in the library; nothing when nothing is.
-pub fn of(conn: &Connection, id: u64) -> rusqlite::Result<Option<PersonInfo>> {
+/// What of someone's is in the library; nothing when nothing is. `out`: the files and series that are not to be
+/// named (hidden ones, and files taken out of the library): someone who is in those alone is nobody here.
+pub fn of(conn: &Connection, id: u64, out: &Hidden) -> rusqlite::Result<Option<PersonInfo>> {
     let name: Option<String> = conn.query_row("SELECT name FROM people WHERE id = ?1", [id as i64], |r| r.get(0)).optional()?;
     let Some(name) = name else { return Ok(None) };
     // Through the lookups, so only what is here is named.
@@ -124,6 +126,11 @@ pub fn of(conn: &Connection, id: u64) -> rusqlite::Result<Option<PersonInfo>> {
         )?
         .query_map([id as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
         .collect::<rusqlite::Result<_>>()?;
+    let all = rows.len();
+    let rows: Vec<_> = rows.into_iter().filter(|(kind, key, _)| if kind == "movie" { !key.parse().is_ok_and(|id| out.file(id)) } else { !out.series.contains(key) }).collect();
+    if rows.is_empty() && all > 0 {
+        return Ok(None);
+    }
     let mut info = PersonInfo { id, name, face: art::kept(conn, "person", id, "face"), ..Default::default() };
     let mut parts: HashMap<&str, usize> = HashMap::new();
     for (kind, key, part) in &rows {
@@ -140,7 +147,7 @@ pub fn of(conn: &Connection, id: u64) -> rusqlite::Result<Option<PersonInfo>> {
 }
 
 /// The people of the library whose name has what was typed, those with most titles here first.
-pub fn find(conn: &Connection, query: &str, most: usize) -> rusqlite::Result<Vec<PersonInfo>> {
+pub fn find(conn: &Connection, query: &str, most: usize, out: &Hidden) -> rusqlite::Result<Vec<PersonInfo>> {
     let wanted = folded(query);
     if wanted.chars().count() < 2 {
         return Ok(vec![]);
@@ -153,9 +160,10 @@ pub fn find(conn: &Connection, query: &str, most: usize) -> rusqlite::Result<Vec
                AND l.kind = CASE c.kind WHEN 'movie' THEN 'movie' ELSE 'show' END
              WHERE p.folded LIKE ?1 OR p.folded LIKE ?2 GROUP BY p.id ORDER BY count(DISTINCT c.kind || c.title) DESC, p.name LIMIT ?3",
         )?
-        .query_map(params![start, inside, most as i64], |r| r.get(0))?
+        // Some of those found may be in nothing that can be named: more are asked for, so the list still fills.
+        .query_map(params![start, inside, if out.is_empty() { most } else { most * 5 } as i64], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
-    Ok(ids.into_iter().filter_map(|id| of(conn, id as u64).ok().flatten()).collect())
+    Ok(ids.into_iter().filter_map(|id| of(conn, id as u64, out).ok().flatten()).take(most).collect())
 }
 
 /// Where the faces of those who have none yet can be had, out of the titles they are in.
@@ -192,6 +200,9 @@ pub struct Known {
     /// The library's: a video's id or a series' key.
     #[serde(skip_deserializing)]
     pub owned: Option<String>,
+    /// TMDB's "adult" mark: not listed while NSFW titles are hidden.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub adult: bool,
 }
 
 /// A few words about someone.
@@ -240,6 +251,7 @@ fn known(v: &Value, department: Option<&str>) -> Vec<Known> {
             year: date.and_then(|d| d.get(..4)?.parse().ok()),
             part: text(&c, "character").or_else(|| text(&c, "job")),
             poster_path: text(&c, "poster_path"),
+            adult: c.get("adult").and_then(Value::as_bool).unwrap_or(false),
             kind,
             id,
             title,
@@ -280,10 +292,15 @@ fn kept(conn: &Connection, id: u64, language: &str) -> Option<(About, i64)> {
 }
 
 /// The same, with what of it is in the library marked.
-fn marked(conn: &Connection, mut about: About) -> About {
+/// A title that is not to be named (`out`) is one the library does not have.
+fn marked(conn: &Connection, mut about: About, out: &Hidden) -> About {
     let (films, series) = (owned(conn, "movie"), owned(conn, "show"));
+    if out.no_adult {
+        about.known.retain(|k| !k.adult);
+    }
     for k in &mut about.known {
-        k.owned = if k.kind == "movie" { &films } else { &series }.get(&k.id).and_then(|o| o.first().cloned());
+        let (here, kind) = if k.kind == "movie" { (&films, "film") } else { (&series, "series") };
+        k.owned = here.get(&k.id).and_then(|o| o.iter().find(|key| !out.title(kind, key)).cloned());
     }
     about
 }
@@ -293,7 +310,8 @@ pub async fn person_get(app: AppHandle, id: u64) -> Result<Option<PersonInfo>, S
     library::ensure_ready(&app)?;
     let db = app.state::<Db>();
     let conn = db.conn()?;
-    of(&conn, id).map_err(|e| e.to_string())
+    let out = crate::privacy::left_out(&app, &conn);
+    of(&conn, id, &out).map_err(|e| e.to_string())
 }
 
 /// A few words about someone: what is kept, or asked now. Nothing without a key or a connection.
@@ -303,7 +321,8 @@ pub async fn person_about(app: AppHandle, id: u64) -> Result<Option<About>, Stri
     let here = {
         let db = app.state::<Db>();
         let conn = db.conn()?;
-        kept(&conn, id, &online::language(&conn)).map(|(about, at)| (marked(&conn, about), at))
+        let out = crate::privacy::left_out(&app, &conn);
+        kept(&conn, id, &online::language(&conn)).map(|(about, at)| (marked(&conn, about, &out), at))
     };
     let fresh = here.as_ref().is_some_and(|(_, at)| *at > db::now() - GOOD_DAYS * DAY);
     if fresh {
@@ -321,11 +340,54 @@ pub async fn person_about(app: AppHandle, id: u64) -> Result<Option<About>, Stri
         if let Some(path) = about.photo.clone() {
             art::want(&work, vec![art::Want { kind: "person", id, role: "face", path }]);
         }
-        Some(marked(&conn, about))
+        let out = crate::privacy::left_out(&work, &conn);
+        Some(marked(&conn, about, &out))
     })
     .await
     .map_err(|e| e.to_string())?;
     Ok(asked.or(here.map(|h| h.0)))
+}
+
+/// The page on the web of a title someone is known for, for one the library does not have: IMDb's, by the number
+/// kept of the title or asked from TMDB now (`tmdb`: nothing without a key); TMDB's own page when there is none.
+/// Only a title's kind and number come from the window: no address does.
+pub fn page_of(conn: &Connection, tmdb: Option<&Tmdb>, kind: &str, id: u64) -> Result<String, String> {
+    let which = match kind {
+        "movie" => Kind::Movie,
+        "tv" => Kind::Show,
+        _ => return Err("not a film or a series".into()),
+    };
+    let kept: Option<String> = conn.query_row("SELECT json FROM tmdb_docs WHERE kind = ?1 AND id = ?2 AND sub = ''", params![kind, id as i64], |r| r.get(0)).optional().ok().flatten();
+    let known = kept.and_then(|json| serde_json::from_str::<Title>(&json).ok()).and_then(|t| t.imdb_id);
+    let imdb = known.or_else(|| tmdb.and_then(|t| t.imdb_id(which, id).ok().flatten())).filter(|i| crate::tmdb::is_imdb_id(i));
+    Ok(match imdb {
+        Some(imdb) => format!("https://www.imdb.com/title/{imdb}/"),
+        None => format!("https://www.themoviedb.org/{kind}/{id}"),
+    })
+}
+
+/// The same, asked the way the window asks: with the person's key when there is one.
+pub async fn known_page(app: AppHandle, kind: String, id: u64) -> Result<String, String> {
+    library::ensure_ready(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = app.state::<Db>().another()?;
+        let http = Http::new();
+        let tmdb = online::key("tmdb").map(|key| Tmdb::new(&http, key, online::language(&conn)));
+        page_of(&conn, tmdb.as_ref(), &kind, id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Opens that page in the computer's own browser.
+#[tauri::command]
+pub async fn known_page_open(app: AppHandle, kind: String, id: u64) -> Result<(), String> {
+    // In Big Picture the browser would open under the window (the page says so instead of asking).
+    if crate::tv::is_on(&app) {
+        return Err("Big Picture is on".into());
+    }
+    let url = known_page(app, kind, id).await?;
+    tauri_plugin_opener::open_url(url, None::<&str>).map_err(|e| e.to_string())
 }
 
 /// Streaming's search: the people whose name has what was typed.
@@ -334,7 +396,8 @@ pub async fn people_find(app: AppHandle, query: String) -> Result<Vec<PersonInfo
     library::ensure_ready(&app)?;
     let db = app.state::<Db>();
     let conn = db.conn()?;
-    let people = find(&conn, &query, 12).map_err(|e| e.to_string())?;
+    let out = crate::privacy::left_out(&app, &conn);
+    let people = find(&conn, &query, 12, &out).map_err(|e| e.to_string())?;
     art::want(&app, faces(&conn, &people));
     Ok(people)
 }
@@ -356,10 +419,10 @@ mod tests {
         let doc = |t: Title| conn.execute("INSERT INTO tmdb_docs(kind, id, sub, lang, json, fetched_at) VALUES ('movie', ?1, '', 'en', ?2, 1)", params![t.id as i64, serde_json::to_string(&t).unwrap()]).unwrap();
         doc(Title { id: 10, crew: vec![person(2, "Akira Kurosawa", "Director")], ..Default::default() });
         doc(Title { id: 13, crew: vec![with(2, "/k.jpg")], ..Default::default() });
-        let found = find(&conn, "kurosawa", 5).unwrap();
+        let found = find(&conn, "kurosawa", 5, &Hidden::default()).unwrap();
         let wants = faces(&conn, &found);
         assert_eq!(wants.iter().map(|w| (w.id, w.role, w.path.as_str())).collect::<Vec<_>>(), [(2, "face", "/k.jpg")]);
-        assert!(faces(&conn, &find(&conn, "mifune", 5).unwrap()).is_empty(), "nothing has one");
+        assert!(faces(&conn, &find(&conn, "mifune", 5, &Hidden::default()).unwrap()).is_empty(), "nothing has one");
     }
 
     fn library() -> Connection {
@@ -381,20 +444,27 @@ mod tests {
     #[test]
     fn someone_is_found_by_the_start_of_a_name_with_what_of_theirs_is_here() {
         let conn = library();
-        let names = |q: &str| find(&conn, q, 10).unwrap().into_iter().map(|p| p.name).collect::<Vec<_>>();
+        let names = |q: &str| find(&conn, q, 10, &Hidden::default()).unwrap().into_iter().map(|p| p.name).collect::<Vec<_>>();
         assert_eq!(names("toshiro"), ["Toshirō Mifune"], "accents don't count");
         assert_eq!(names("kuro"), ["Akira Kurosawa"]);
         assert_eq!(names("rosawa"), Vec::<String>::new());
         assert_eq!(names("not here"), Vec::<String>::new(), "only people of titles that are here");
         assert_eq!(names("a"), Vec::<String>::new());
-        let director = of(&conn, 2).unwrap().unwrap();
+        let director = of(&conn, 2, &Hidden::default()).unwrap().unwrap();
         let mut films = director.films.clone();
         films.sort();
         assert_eq!((films, director.parts), (vec!["v1".to_string(), "v2".into()], vec!["Director".to_string(), "Screenplay".into()]));
-        assert_eq!(of(&conn, 99).unwrap(), None);
+        assert_eq!(of(&conn, 99, &Hidden::default()).unwrap(), None);
+        // A hidden film is not theirs here; someone who is in hidden titles alone is nobody, and is not found
+        let one = Hidden { files: [1].into(), ..Default::default() };
+        assert_eq!(of(&conn, 2, &one).unwrap().unwrap().films, ["v2"]);
+        let both = Hidden { files: [1, 2].into(), ..Default::default() };
+        assert_eq!(of(&conn, 2, &both).unwrap(), None);
+        assert_eq!(find(&conn, "kuro", 10, &both).unwrap(), vec![]);
+        assert_eq!(find(&conn, "kuro", 10, &one).unwrap().len(), 1);
         // Asked again, a title's people are what TMDB says now
         keep(&conn, "movie", &Title { id: 11, cast: vec![person(5, "Someone New", "x")], ..Default::default() }).unwrap();
-        assert_eq!(of(&conn, 2).unwrap().unwrap().films, ["v1"]);
+        assert_eq!(of(&conn, 2, &Hidden::default()).unwrap().unwrap().films, ["v1"]);
     }
 
     #[test]
@@ -428,7 +498,28 @@ mod tests {
         assert_eq!((about.biography.as_deref(), about.birthplace.as_deref(), about.department.as_deref()), (Some("A Japanese filmmaker."), Some("Tokyo"), Some("Directing")));
         assert_eq!(about.known.iter().map(|k| (k.title.as_str(), k.year)).collect::<Vec<_>>(), [("Seven Samurai", Some(1954)), ("Yojimbo", Some(1961))], "what they mostly do, the best known first");
         let conn = library();
-        assert_eq!(marked(&conn, about).known.iter().map(|k| k.owned.as_deref()).collect::<Vec<_>>(), [Some("v2"), Some("v1")]);
+        assert_eq!(marked(&conn, about, &Hidden::default()).known.iter().map(|k| k.owned.as_deref()).collect::<Vec<_>>(), [Some("v2"), Some("v1")]);
         assert_eq!(ask(&tmdb, 3).unwrap().known.iter().map(|k| k.title.as_str()).collect::<Vec<_>>(), ["A series"]);
+    }
+
+    #[test]
+    fn a_title_that_is_not_here_has_a_page_on_the_web() {
+        let fake = Fake::start(vec![
+            ("/movie/603/external_ids?api_key=k", 200, br#"{"id":603,"imdb_id":"tt0133093"}"#.to_vec()),
+            ("/tv/70523/external_ids?api_key=k", 200, br#"{"id":70523,"imdb_id":null}"#.to_vec()),
+        ]);
+        let http = Http::new();
+        let tmdb = Tmdb { http: &http, base: fake.url.clone(), images: String::new(), key: "k".into(), language: "en-US".into() };
+        let conn = db::memory();
+        assert_eq!(page_of(&conn, Some(&tmdb), "movie", 603).unwrap(), "https://www.imdb.com/title/tt0133093/");
+        // TMDB knows no number at IMDb, nobody can be asked, or the answer fails: TMDB's own page
+        assert_eq!(page_of(&conn, Some(&tmdb), "tv", 70523).unwrap(), "https://www.themoviedb.org/tv/70523");
+        assert_eq!(page_of(&conn, None, "movie", 603).unwrap(), "https://www.themoviedb.org/movie/603");
+        assert_eq!(page_of(&conn, Some(&tmdb), "movie", 1).unwrap(), "https://www.themoviedb.org/movie/1");
+        // What is kept of a title answers without asking
+        conn.execute(r#"INSERT INTO tmdb_docs(kind, id, sub, lang, json, fetched_at) VALUES ('movie', 949, '', 'en-US', '{"id":949,"imdbId":"tt0113277"}', 1)"#, []).unwrap();
+        assert_eq!(page_of(&conn, None, "movie", 949).unwrap(), "https://www.imdb.com/title/tt0113277/");
+        // Only a film or a series, by number
+        assert!(page_of(&conn, None, "person", 2).is_err() && page_of(&conn, None, "../x", 2).is_err());
     }
 }

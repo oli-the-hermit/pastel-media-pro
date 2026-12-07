@@ -5,6 +5,7 @@ use crate::art::{self, Want};
 use crate::db::Db;
 use crate::edits::{self, Edits};
 use crate::lookup;
+use crate::privacy::Hidden;
 use crate::tmdb::Kind;
 use crate::{library, online_work, people};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -39,18 +40,31 @@ pub fn count(conn: &Connection) -> u64 {
     of(MOVIES) + of(SHOWS)
 }
 
+/// The same count without what is hidden: a number must not say that something is not shown.
+pub fn count_but(conn: &Connection, hidden: &Hidden) -> u64 {
+    if hidden.is_empty() {
+        return count(conn);
+    }
+    let films: Vec<i64> = conn.prepare(&format!("SELECT f.id {MOVIES}")).and_then(|mut st| st.query_map([], |r| r.get(0))?.collect()).unwrap_or_default();
+    let shows: Vec<String> = conn.prepare(&format!("SELECT l.key {SHOWS}")).and_then(|mut st| st.query_map([], |r| r.get(0))?.collect()).unwrap_or_default();
+    (films.iter().filter(|id| !hidden.file(**id)).count() + shows.iter().filter(|key| !hidden.series.contains(*key)).count()) as u64
+}
+
 fn reasons(json: Option<String>) -> Vec<String> {
     json.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default()
 }
 
-/// Those to look at: the unsure matches, then what nothing was found for, each by name.
-pub fn list(conn: &Connection) -> rusqlite::Result<Vec<Look>> {
+/// Those to look at: the unsure matches, then what nothing was found for, each by name. Not the hidden ones.
+pub fn list(conn: &Connection, hidden: &Hidden) -> rusqlite::Result<Vec<Look>> {
     let mut out: Vec<Look> = conn
-        .prepare(&format!("SELECT f.path, l.state, l.reasons, m.title, m.year, v.poster {MOVIES}"))?
+        .prepare(&format!("SELECT f.path, l.state, l.reasons, m.title, m.year, v.poster, f.id {MOVIES}"))?
         .query_map([], |r| {
             let (path, state): (String, String) = (r.get(0)?, r.get(1)?);
             let matched = state == "matched";
-            Ok(Look {
+            if hidden.file(r.get(6)?) {
+                return Ok(None);
+            }
+            Ok(Some(Look {
                 kind: "movie".into(),
                 name: std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
                 key: path,
@@ -58,9 +72,12 @@ pub fn list(conn: &Connection) -> rusqlite::Result<Vec<Look>> {
                 year: if matched { r.get(4)? } else { None },
                 poster: r.get(5)?,
                 reasons: reasons(r.get(2)?),
-            })
+            }))
         })?
-        .collect::<rusqlite::Result<_>>()?;
+        .collect::<rusqlite::Result<Vec<Option<Look>>>>()?
+        .into_iter()
+        .flatten()
+        .collect();
     let shows: Vec<Look> = conn
         .prepare(&format!("SELECT l.key, l.state, l.reasons, s.title, s.year, s.poster {SHOWS}"))?
         .query_map([], |r| {
@@ -77,7 +94,7 @@ pub fn list(conn: &Connection) -> rusqlite::Result<Vec<Look>> {
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
-    out.extend(shows);
+    out.extend(shows.into_iter().filter(|s| !hidden.series.contains(&s.key)));
     out.sort_by(|a, b| (a.found.is_none(), a.name.to_lowercase()).cmp(&(b.found.is_none(), b.name.to_lowercase())));
     Ok(out)
 }
@@ -87,7 +104,8 @@ pub async fn look_list(app: AppHandle) -> Result<Vec<Look>, String> {
     library::ensure_ready(&app)?;
     let db = app.state::<Db>();
     let conn = db.conn()?;
-    list(&conn).map_err(|e| e.to_string())
+    let hidden = crate::privacy::hidden(&app, &conn);
+    list(&conn, &hidden).map_err(|e| e.to_string())
 }
 
 /// A lookup's key: a film's is its file's id.
@@ -380,9 +398,13 @@ mod tests {
     #[test]
     fn the_unsure_come_first_and_what_was_looked_at_is_gone() {
         let conn = library();
-        let names = |conn: &Connection| list(conn).unwrap().into_iter().map(|l| (l.name, l.found, l.reasons.len())).collect::<Vec<_>>();
+        let names = |conn: &Connection| list(conn, &Hidden::default()).unwrap().into_iter().map(|l| (l.name, l.found, l.reasons.len())).collect::<Vec<_>>();
         assert_eq!(names(&conn), [("A.mkv".into(), Some("Alpha".into()), 2), ("B.mkv".into(), None, 0), ("dark".into(), None, 0)]);
         assert_eq!(count(&conn), 3);
+        // A hidden film or series is not in the list, and the count does not give it away
+        let hidden = Hidden { files: conn.prepare("SELECT id FROM files WHERE path LIKE '%A.mkv'").unwrap().query_map([], |r| r.get(0)).unwrap().flatten().collect(), series: ["dark".to_string()].into(), ..Default::default() };
+        assert_eq!(list(&conn, &hidden).unwrap().into_iter().map(|l| l.name).collect::<Vec<_>>(), ["B.mkv"]);
+        assert_eq!((count_but(&conn, &hidden), count_but(&conn, &Hidden::default())), (1, 3));
         conn.execute("UPDATE lookups SET seen_ok = 1 WHERE key IN ('1', 'dark')", []).unwrap();
         assert_eq!(names(&conn).len(), 1);
         // A file the person marked as a clip needs no title

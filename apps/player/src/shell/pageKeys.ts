@@ -3,8 +3,11 @@
  * Never while typing, in a dialog or a menu (Esc closes those), and never when something else already used the key
  * (a selection that Esc leaves). The arrow keys are the design system's (`useSpatialFocus`, on each page in `App`).
  * A remote's Back key goes back one layer wherever the focus is: it closes a menu or a dialog too, as Esc does there.
+ * On a page with nothing to go back to, Back is handed to `onRootBack`: in Big Picture that is the menu to leave it
+ * or to close the app (a controller's B arrives here too, as Esc). Big Picture's bar has a button that does the
+ * same (`pageBack`), for a remote with no such key.
  */
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { isBlockingOverlayOpen, performIntent } from '@pastel-studio/react';
 import { TYPING, type KeyLike } from './shortcuts';
 
@@ -27,11 +30,28 @@ const ACTIVE = '[data-mp-page="active"]';
 const shown = (el: HTMLElement | null | undefined): el is HTMLElement => !!el && !el.closest('[hidden], [inert]');
 
 /**
- * Runs the pages' keys on the window. Back presses the Back button of the page that shows (`data-back`), so the
- * key does exactly what the button does: the page under it shows, with the focus on the tile that was opened.
- * A page with nothing open over it has no such button, and the key is left alone.
+ * One step back on the page that shows; says whether something took it. It presses the page's Back button
+ * (`data-back`), so it does exactly what the button does: the page under it shows, with the focus on the tile
+ * that was opened. A page with nothing open over it has no such button: `onRootBack` may take it.
  */
-export function usePageKeys(): void {
+export function pageBack(onRootBack?: () => boolean): boolean {
+  const page = document.querySelector(ACTIVE);
+  const back = page?.querySelector<HTMLElement>('[data-back]');
+  if (shown(back)) {
+    back.click();
+    return true;
+  }
+  // A playing video goes back by itself (`VideoView`, whose listener comes after the key's): it is its.
+  return !page?.querySelector('.mp-video') && !!onRootBack?.();
+}
+
+/**
+ * Runs the pages' keys on the window. Back is `pageBack`: the Back button of the page that shows, else
+ * `onRootBack`, else the key is left alone.
+ */
+export function usePageKeys(onRootBack?: () => boolean): void {
+  const rootBack = useRef(onRootBack);
+  rootBack.current = onRootBack;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // A remote's Back key is Esc for whatever has the focus: a menu, a dialog, a field, else the page (below).
@@ -43,15 +63,11 @@ export function usePageKeys(): void {
       if (e.defaultPrevented || isBlockingOverlayOpen()) return;
       const action = pageKeyFor(e);
       if (!action) return;
-      const page = document.querySelector(ACTIVE);
       if (action === 'back') {
-        const back = page?.querySelector<HTMLElement>('[data-back]');
-        if (!shown(back)) return;
-        e.preventDefault();
-        back.click();
+        if (pageBack(rootBack.current)) e.preventDefault();
         return;
       }
-      const field = page?.querySelector<HTMLInputElement>('.mp-search input');
+      const field = document.querySelector(ACTIVE)?.querySelector<HTMLInputElement>('.mp-search input');
       if (!shown(field) || field.disabled) return;
       // The key is not typed into the field.
       e.preventDefault();

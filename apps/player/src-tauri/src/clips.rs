@@ -163,7 +163,12 @@ pub fn apply(conn: &Connection, lib: &mut Library) -> rusqlite::Result<()> {
     // Where the films' files are, by folder and by name, and whose each file is: looked up once, however many
     // extras ask. Nothing is an extra in most libraries, and then none of it is made.
     let (mut spots, mut owner): (HashMap<PathBuf, Vec<(usize, String)>>, HashMap<i64, usize>) = Default::default();
+    // The series each episode's file is of: the person can say a file is a series' extra, by any of its episodes.
+    let mut of_series: HashMap<i64, usize> = HashMap::new();
     if wanted.iter().any(Option::is_some) {
+        for (i, s) in lib.series.iter().enumerate() {
+            of_series.extend(s.episodes.iter().flat_map(|e| e.files()).filter_map(|f| file_id(f.id)).map(|id| (id, i)));
+        }
         for (i, m) in lib.movies.iter().enumerate() {
             let film = !is_clip(m);
             for f in m.files() {
@@ -186,16 +191,16 @@ pub fn apply(conn: &Connection, lib: &mut Library) -> rusqlite::Result<()> {
     for i in plain {
         wanted[i] = None;
     }
-    let mut found: Vec<(usize, usize, &'static str)> = vec![];
+    let mut found: Vec<(usize, Host, &'static str)> = vec![];
     for (i, want) in wanted.iter().enumerate() {
         let host = match want {
             None => continue,
-            // The person said which: any video that is no extra itself.
-            Some(Wanted::File(id, _)) => owner.get(id).copied().filter(|h| wanted[*h].is_none()),
+            // The person said which: any video that is no extra itself, or a series (by one of its episodes).
+            Some(Wanted::File(id, _)) => owner.get(id).copied().filter(|h| wanted[*h].is_none()).map(Host::Film).or_else(|| of_series.get(id).copied().map(Host::Series)),
             // The film it is named after ("Heat-trailer" beside "Heat"); one that names no film ("trailer", or
             // anything in an "Extras" folder) is of the only film there. Two films to choose from: nobody's.
             Some(Wanted::Near(dir, name, _)) => match films_at(&wanted, dir, name)[..] {
-                [one] => Some(one),
+                [one] => Some(Host::Film(one)),
                 _ => None,
             },
         };
@@ -203,10 +208,19 @@ pub fn apply(conn: &Connection, lib: &mut Library) -> rusqlite::Result<()> {
             found.push((i, host, kind));
         }
     }
-    // Each film is named before anything moves; then the extras are taken out from the last one back, so the places
-    // before it stay where they are.
+    // Each film (or series) is named before anything moves; then the extras are taken out from the last one back, so
+    // the places before it stay where they are.
     let mut extras: HashMap<String, Vec<LibVideo>> = HashMap::new();
-    let mut found: Vec<(usize, String, &'static str)> = found.into_iter().map(|(i, host, kind)| (i, lib.movies[host].id.clone(), kind)).collect();
+    let mut found: Vec<(usize, String, &'static str)> = found
+        .into_iter()
+        .map(|(i, host, kind)| {
+            let name = match host {
+                Host::Film(at) => lib.movies[at].id.clone(),
+                Host::Series(at) => series_name(&lib.series[at].key),
+            };
+            (i, name, kind)
+        })
+        .collect();
     found.sort_by_key(|f| std::cmp::Reverse(f.0));
     for (i, host, kind) in found {
         let mut extra = lib.movies.remove(i);
@@ -215,10 +229,18 @@ pub fn apply(conn: &Connection, lib: &mut Library) -> rusqlite::Result<()> {
         extras.entry(host).or_default().push(extra);
     }
 
+    let in_order = |mut mine: Vec<LibVideo>| {
+        mine.sort_by_key(|x| (EXTRA_KINDS.iter().position(|k| Some(*k) == x.extra_kind.as_deref()), x.title.to_lowercase()));
+        mine
+    };
+    for s in &mut lib.series {
+        if let Some(mine) = extras.remove(&series_name(&s.key)) {
+            s.extras = in_order(mine);
+        }
+    }
     for m in &mut lib.movies {
-        if let Some(mut mine) = extras.remove(&m.id) {
-            mine.sort_by_key(|x| (EXTRA_KINDS.iter().position(|k| Some(*k) == x.extra_kind.as_deref()), x.title.to_lowercase()));
-            m.extras = mine;
+        if let Some(mine) = extras.remove(&m.id) {
+            m.extras = in_order(mine);
         }
         let clip = is_clip(m);
         m.shelf = Some(if clip { "clip" } else { "film" }.into());
@@ -231,8 +253,19 @@ pub fn apply(conn: &Connection, lib: &mut Library) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// Whose an extra is: a film (its place among the films) or a series (its place among the series).
+enum Host {
+    Film(usize),
+    Series(usize),
+}
+
+/// A series among the films' ids, which all start with "v".
+fn series_name(key: &str) -> String {
+    format!("series:{key}")
+}
+
 enum Wanted {
-    /// The person said which film: one of its files.
+    /// The person said which film or series: one of its files.
     File(i64, &'static str),
     /// A film in this folder, by this name when it has one.
     Near(PathBuf, String, &'static str),
@@ -253,8 +286,8 @@ pub fn set_kind(conn: &Connection, files: &[i64], kind: Option<&str>) -> Result<
     Ok(())
 }
 
-/// The person says a file is an extra of a film (by one of the film's files), or, with no film, that it is not an
-/// extra. `forget` lets the app say again.
+/// The person says a file is an extra of a film (by one of the film's files) or of a series (by one of its
+/// episodes' files), or, with neither, that it is not an extra. `forget` lets the app say again.
 pub fn set_extra(conn: &Connection, file: i64, host: Option<i64>) -> Result<(), String> {
     if host == Some(file) {
         return Err("a film is not its own extra".into());
@@ -278,6 +311,10 @@ pub fn page_of(conn: &Connection, file: i64) -> Result<String, String> {
 #[tauri::command]
 pub async fn clip_page_open(app: AppHandle, path: String) -> Result<(), String> {
     library::ensure_ready(&app)?;
+    // In Big Picture the browser would open under the window (the page hides the button).
+    if crate::tv::is_on(&app) {
+        return Err("Big Picture is on".into());
+    }
     let url = {
         let db = app.state::<Db>();
         let conn = db.conn()?;
@@ -309,7 +346,8 @@ pub async fn clip_kind_set(app: AppHandle, paths: Vec<String>, kind: Option<Stri
     Ok(())
 }
 
-/// Makes a file an extra of the film `of` (any of that film's files), or, with none, says it is not an extra.
+/// Makes a file an extra of the film or series `of` (any of that film's files, any of that series' episodes), or,
+/// with none, says it is not an extra.
 #[tauri::command]
 pub async fn extra_set(app: AppHandle, path: String, of: Option<String>) -> Result<(), String> {
     library::ensure_ready(&app)?;
@@ -555,6 +593,38 @@ mod tests {
         conn.execute("DELETE FROM files WHERE id = 7", []).unwrap();
         assert_eq!(conn.query_row("SELECT count(*) FROM extras WHERE file_id = 11", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
         assert_eq!(shown(&lib(&conn), "v11"), ("film", None));
+    }
+
+    #[test]
+    fn the_person_says_a_file_is_an_extra_of_a_series() {
+        let conn = films();
+        conn.execute_batch(
+            "INSERT INTO files(id, place_id, path, size, mtime, kind, added_at, scanned_at) VALUES
+               (20, 1, 'D:\\F\\Dark\\Dark.S01E01.mkv', 1, 1, 'video', 1, 1), (21, 1, 'D:\\F\\Dark\\Dark.S01E02.mkv', 1, 1, 'video', 1, 1),
+               (22, 1, 'D:\\F\\More\\Dark - making of.mkv', 1, 1, 'video', 1, 1), (23, 1, 'D:\\F\\Dark\\Trailer.mp4', 1, 1, 'video', 1, 1);
+             INSERT INTO videos(file_id, kind, title, season, episode, duration_ms) VALUES
+               (20, 'episode', 'Dark', 1, 1, 50 * 60000), (21, 'episode', 'Dark', 1, 2, 50 * 60000),
+               (22, 'movie', 'Dark - making of', NULL, NULL, 20 * 60000), (23, 'movie', 'Trailer', NULL, NULL, 2 * 60000);",
+        )
+        .unwrap();
+        let dark = |l: &Library| l.series.iter().find(|s| s.title == "Dark").unwrap().extras.iter().map(|x| (x.id.clone(), x.extra_kind.clone().unwrap())).collect::<Vec<_>>();
+        // Nothing is a series' extra by its name alone: the person says it, by any of the series' episodes. (A plain
+        // video inside the series' own folder is taken for an episode; the Type tab makes it a clip first.)
+        assert!(dark(&lib(&conn)).is_empty());
+        set_extra(&conn, 22, Some(21)).unwrap();
+        set_extra(&conn, 23, Some(20)).unwrap();
+        let l = lib(&conn);
+        assert_eq!(dark(&l), pairs(&[("v23", "trailer"), ("v22", "other")]));
+        // They are on no shelf, and are played as clips; the films' own extras are as they were
+        assert!(l.movies.iter().all(|m| m.id != "v22" && m.id != "v23"));
+        let s = l.series.iter().find(|s| s.title == "Dark").unwrap();
+        assert_eq!((s.episodes.len(), s.extras[0].shelf.as_deref()), (2, Some("clip")));
+        assert_eq!(extras(&l, "v1").len(), 4);
+        // "Not an extra", and the series gone: so is what was said
+        set_extra(&conn, 23, None).unwrap();
+        assert_eq!(dark(&lib(&conn)), pairs(&[("v22", "other")]));
+        conn.execute("DELETE FROM files WHERE id IN (20, 21)", []).unwrap();
+        assert!(lib(&conn).movies.iter().any(|m| m.id == "v22"));
     }
 
     #[test]

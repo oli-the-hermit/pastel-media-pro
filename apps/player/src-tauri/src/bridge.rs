@@ -219,6 +219,16 @@ fn dispatch(app: &AppHandle, queue: &Arc<Queue>, cmd: &str, args: &Value) -> Res
         "cache_set_cap" => to_value(crate::cache::cache_set_cap(app.clone(), arg(args, "mb")?)?),
         "cache_clear" => to_value(crate::cache::cache_clear(app.clone())?),
         "online_set_album_covers" => to_value(block(crate::musicbrainz::online_set_album_covers(app.clone(), arg(args, "on")?))?),
+        "music_set" => to_value(block(crate::music_work::music_set(app.clone(), arg(args, "on")?))?),
+        "music_set_place" => to_value(block(crate::music_work::music_set_place(app.clone(), arg(args, "placeId")?, arg(args, "enabled")?))?),
+        "music_lookup_now" => to_value(block(crate::music_work::music_lookup_now(app.clone()))?),
+        "music_album" => to_value(block(crate::music_work::music_album(app.clone(), arg(args, "key")?))?),
+        "music_search" => to_value(block(crate::music_work::music_search(app.clone(), arg(args, "title")?, arg(args, "artist")?))?),
+        "music_set_match" => to_value(block(crate::music_work::music_set_match(app.clone(), arg(args, "key")?, arg(args, "external")?))?),
+        "music_editions" => to_value(block(crate::music_work::music_editions(app.clone(), arg(args, "key")?))?),
+        "music_set_edition" => to_value(block(crate::music_work::music_set_edition(app.clone(), arg(args, "key")?, arg(args, "release")?))?),
+        "music_look_list" => to_value(block(crate::music_work::music_look_list(app.clone()))?),
+        "music_look_ok" => to_value(block(crate::music_work::music_look_ok(app.clone(), arg(args, "key")?))?),
         "online_status" => to_value(block(crate::online_work::online_status(app.clone()))?),
         "online_set_key" => to_value(block(crate::online_work::online_set_key(app.clone(), arg(args, "service")?, arg(args, "key")?))?),
         "online_set_place" => to_value(block(crate::online_work::online_set_place(app.clone(), arg(args, "placeId")?, arg(args, "enabled")?))?),
@@ -243,6 +253,8 @@ fn dispatch(app: &AppHandle, queue: &Arc<Queue>, cmd: &str, args: &Value) -> Res
         "episode_get" => to_value(block(crate::look::episode_get(app.clone(), arg(args, "path")?))?),
         "person_get" =>to_value(block(crate::people::person_get(app.clone(), arg(args, "id")?))?),
         "person_about" => to_value(block(crate::people::person_about(app.clone(), arg(args, "id")?))?),
+        // The address is told and nothing is opened: a check never puts a browser window on the person's desktop.
+        "known_page_open" => to_value(block(crate::people::known_page(app.clone(), arg(args, "kind")?, arg(args, "id")?))?),
         "people_find" => to_value(block(crate::people::people_find(app.clone(), arg(args, "query")?))?),
         "title_refresh" => to_value(block(crate::look::title_refresh(app.clone(), arg(args, "kind")?, arg(args, "key")?))?),
         "online_set_match" => to_value(block(crate::online_work::online_set_match(app.clone(), arg(args, "kind")?, arg(args, "key")?, arg(args, "external")?))?),
@@ -254,6 +266,16 @@ fn dispatch(app: &AppHandle, queue: &Arc<Queue>, cmd: &str, args: &Value) -> Res
             Ok(Value::Null)
         }
         "perf_report" => Ok(crate::perf::perf_report(app.clone())),
+        // No window here: what was asked is kept and told back, so the page's Big Picture can be looked at.
+        "tv_state" => to_value(crate::tv::tv_state(app.state())),
+        "tv_set" => to_value(block(crate::tv::tv_set(app.clone(), arg(args, "on")?, arg(args, "size")?))?),
+        "privacy_get" => to_value(block(crate::privacy::privacy_get(app.clone()))?),
+        "privacy_set" => to_value(block(crate::privacy::privacy_set(app.clone(), arg(args, "shown")?, arg(args, "hideNsfw")?, arg(args, "line")?))?),
+        "privacy_label" => to_value(block(crate::privacy::privacy_label(app.clone(), arg(args, "name")?, arg(args, "hidden")?))?),
+        "privacy_pin" => to_value(block(crate::privacy::privacy_pin(app.clone(), arg(args, "current")?, arg(args, "pin")?))?),
+        "privacy_unlock" => to_value(block(crate::privacy::privacy_unlock(app.clone(), arg(args, "pin")?))?),
+        "privacy_lock" => to_value(block(crate::privacy::privacy_lock(app.clone()))?),
+        "nsfw_mark" => to_value(block(crate::privacy::nsfw_mark(app.clone(), arg(args, "items")?, arg(args, "nsfw")?))?),
         // The window itself isn't part of the bridge; its engine shows nothing and makes no sound.
         _ if cmd.starts_with("plugin:") => Ok(Value::Null),
         _ => Err(format!("{cmd} isn't available in the browser bridge")),

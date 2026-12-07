@@ -61,6 +61,9 @@ pub struct Role {
     pub chosen: Option<String>,
     /// Frames of the video can be offered (not for a logo, nor for a file that can't be found).
     pub frames: bool,
+    /// The picture shown now is a frame the app took by itself, since no picture of the title was found. Choose
+    /// pictures then makes other frames at once, to choose among.
+    pub made: bool,
 }
 
 /// A picture that was made to be picked: a frame, or an image of the person's own.
@@ -155,6 +158,7 @@ pub fn state(conn: &Connection, lib: &Library, what: &What) -> Result<Vec<Role>,
                 r.tmdb = offered(all);
                 r.chosen = usual.clone().filter(|path| r.automatic.as_ref().is_some_and(|hash| fetched_from(conn, hash, path)));
             }
+            r.made = !r.own && r.current.as_ref().is_some_and(|hash| a_frame(conn, hash));
         }
         out.push(r);
     }
@@ -171,6 +175,11 @@ fn lookup_doc(conn: &Connection, kind: &str, key: &str) -> Option<tmdb::Title> {
 /// Whether a picture of the cache is this one of TMDB's (it is kept with the size and path it was fetched by).
 fn fetched_from(conn: &Connection, hash: &str, path: &str) -> bool {
     conn.query_row("SELECT remote FROM images WHERE hash = ?1 AND origin = 'tmdb'", [hash], |r| r.get::<_, Option<String>>(0)).optional().ok().flatten().flatten().is_some_and(|remote| remote.ends_with(path))
+}
+
+/// A picture the frame maker took by itself (`frames.rs`), and not one that was found or picked.
+fn a_frame(conn: &Connection, hash: &str) -> bool {
+    conn.query_row("SELECT 1 FROM images WHERE hash = ?1 AND origin = 'frame'", [hash], |_| Ok(())).is_ok()
 }
 
 fn kept(conn: &Connection, hash: &str) -> bool {
@@ -430,6 +439,8 @@ pub async fn picture_open(app: AppHandle, role: String, title: String, images: S
     }
     let file: Option<PathBuf> = match crate::import::scripted_pick() {
         Some(lines) => lines.first().map(PathBuf::from),
+        // In Big Picture a dialog would lie under the window: nothing is picked.
+        None if crate::tv::is_on(&app) => None,
         None => app.dialog().file().set_title(title).add_filter(images, &["jpg", "jpeg", "png"]).blocking_pick_file().and_then(|f| f.into_path().ok()),
     };
     let Some(file) = file else { return Ok(None) };
@@ -633,6 +644,18 @@ mod tests {
         pick(&conn, &cache, None, &lib, &first, "still", &Source::Made { hash: still.hash.clone() }).unwrap();
         assert_eq!(from_db(&conn).unwrap().0.series[0].episodes[0].still, Some(still.hash));
         assert!(pick(&conn, &cache, None, &lib, &first, "poster", &Source::Automatic).is_err());
+
+        // A backdrop the app took from the video by itself is said to be one: other frames are then offered at once.
+        // A frame the person picked over it is theirs, and no longer that.
+        let home = movie("Home video");
+        let taken = crate::frames::store(&conn, &cache, &picture(64, 36, 120, false).to_rgb8(), "backdrop", 1280).unwrap();
+        conn.execute("UPDATE videos SET backdrop = ?1 WHERE file_id = 2", [&taken]).unwrap();
+        let roles = state(&conn, &from_db(&conn).unwrap().0, &home).unwrap();
+        assert_eq!((roles[0].current.as_ref(), roles[0].made, roles[1].current.as_ref(), roles[1].made), (None, false, Some(&taken), true));
+        let mine = keep(&conn, &cache, "backdrop", picture(64, 36, 200, false), "frame:60", Some(60)).unwrap();
+        pick(&conn, &cache, None, &from_db(&conn).unwrap().0, &home, "backdrop", &Source::Made { hash: mine.hash.clone() }).unwrap();
+        let roles = state(&conn, &from_db(&conn).unwrap().0, &home).unwrap();
+        assert_eq!((roles[1].current.as_ref(), roles[1].automatic.as_ref(), roles[1].own, roles[1].made), (Some(&mine.hash), Some(&taken), true, false));
         std::fs::remove_dir_all(cache).ok();
     }
 

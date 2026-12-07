@@ -1,7 +1,7 @@
 //! The image cache (`<app data>/images`, the `images` table): how much it holds, its size limit, and clearing it.
 //!
 //! Everything in it but a person's own art can be made or fetched again, so: pictures nothing points at any more
-//! (a folder was removed) are swept away; over the limit, episode pictures go first, the least recently made first,
+//! (a folder was removed) are swept away (an album's own cover by `covers.rs`); over the limit, episode pictures go first, the least recently made first,
 //! and come back when their series is opened; Clear cache drops every frame and every fetched picture.
 
 use crate::db::{self, Db};
@@ -42,13 +42,15 @@ fn hashes(conn: &Connection, sql: &str) -> Vec<String> {
     conn.prepare(sql).and_then(|mut st| st.query_map([], |r| r.get::<_, String>(0)).map(|m| m.flatten().collect())).unwrap_or_default()
 }
 
-/// Every image something in the library points at.
+/// Every image something in the library points at. An album's own cover (origin `album`) is pointed at from
+/// outside the database (`covers.rs`, which takes away those of albums that are gone).
 const IN_USE: &str = "SELECT poster FROM videos WHERE poster IS NOT NULL
      UNION SELECT backdrop FROM videos WHERE backdrop IS NOT NULL
      UNION SELECT still FROM videos WHERE still IS NOT NULL
      UNION SELECT poster FROM shows WHERE poster IS NOT NULL
      UNION SELECT backdrop FROM shows WHERE backdrop IS NOT NULL
      UNION SELECT cover FROM album_art WHERE cover IS NOT NULL
+     UNION SELECT hash FROM images WHERE origin = 'album'
      UNION SELECT hash FROM art
      UNION SELECT value FROM file_edits WHERE field IN ('poster', 'backdrop', 'logo', 'still') AND value IS NOT NULL
      UNION SELECT value FROM series_edits WHERE field IN ('poster', 'backdrop', 'logo', 'still') AND value IS NOT NULL";
@@ -94,11 +96,11 @@ pub fn trim(conn: &Connection, cache: &Path, cap_bytes: u64) -> usize {
     dropped.len()
 }
 
-/// Drops every picture that can be made or fetched again (all but a person's own art, and the pictures they picked
-/// themselves: `picks.rs`). The videos are marked as asked: their pictures come back for what is opened, not for the
-/// whole library at once. How many were dropped.
+/// Drops every picture that can be made or fetched again (all but a person's own art, their albums' own covers, and
+/// the pictures they picked themselves: `picks.rs`). The videos are marked as asked: their pictures come back for
+/// what is opened, not for the whole library at once. How many were dropped.
 pub fn clear(conn: &Connection, cache: &Path) -> usize {
-    const AGAIN: &str = "SELECT hash FROM images WHERE origin NOT IN ('own', 'pick')";
+    const AGAIN: &str = "SELECT hash FROM images WHERE origin NOT IN ('own', 'pick', 'album')";
     let gone = hashes(conn, AGAIN);
     let _ = conn.execute_batch(&format!(
         "UPDATE videos SET poster = NULL WHERE poster IN ({AGAIN});
@@ -109,7 +111,7 @@ pub fn clear(conn: &Connection, cache: &Path) -> usize {
          DELETE FROM album_art WHERE cover IN ({AGAIN});
          DELETE FROM art;
          UPDATE videos SET frames_tried = 1;
-         DELETE FROM images WHERE origin NOT IN ('own', 'pick');"
+         DELETE FROM images WHERE origin NOT IN ('own', 'pick', 'album');"
     ));
     // What TMDB gave is fetched again, by the id each title was matched with.
     let _ = crate::lookup::ask_all_again(conn);
@@ -173,6 +175,8 @@ pub fn cache_clear(app: AppHandle) -> Result<CacheInfo, String> {
     };
     crate::online_work::start_over(&app);
     crate::art::forget(&app);
+    // The covers found online went with the rest: every album's cover is asked for again.
+    library::forget_covers(&app);
     changed(&app);
     Ok(now)
 }

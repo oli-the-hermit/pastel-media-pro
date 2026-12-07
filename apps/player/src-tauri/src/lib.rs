@@ -7,6 +7,7 @@ pub mod cache;
 mod categories;
 mod choices;
 pub mod corrections;
+pub mod covers;
 pub mod db;
 pub mod details;
 pub mod edits;
@@ -25,6 +26,10 @@ pub mod musicbrainz;
 pub mod online;
 pub mod online_work;
 mod look;
+mod music_lookup;
+mod music_score;
+mod music_tags;
+mod music_work;
 mod numbering;
 mod open;
 mod clips;
@@ -42,17 +47,32 @@ mod scrub;
 pub mod search;
 mod tech;
 pub mod tmdb;
+pub mod privacy;
+pub mod tv;
 mod versions;
 mod watchlists;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     perf::born();
+    let context = tauri::generate_context!();
+    // A launch that only asks for Big Picture while the app already runs: it asks that app, and stays until it
+    // closes (tv.rs), so what started it for a TV does not take the app for closed.
+    #[cfg(windows)]
+    {
+        let args: Vec<String> = std::env::args().collect();
+        if tv::asked_in(&args) && tv::only_switches(&args) && tv::waiting::join(&context.config().identifier) {
+            return;
+        }
+    }
     let builder = tauri::Builder::default();
     // First, so a second launch hands its files over and exits before anything else starts (spike S4).
     #[cfg(desktop)]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
         open::receive(app, open::paths_from_args(&args, std::path::Path::new(&cwd)));
+        if tv::asked_in(&args) {
+            tv::ask(app);
+        }
     }));
     builder
         .plugin(tauri_plugin_dialog::init())
@@ -81,9 +101,14 @@ pub fn run() {
         .manage(scrub::Scrub::default())
         .manage(art::Arts::default())
         .manage(tech::Tech::default())
+        .manage(music_tags::MusicTags::default())
         .manage(online_work::Lookups::default())
         .manage(musicbrainz::Covers::default())
+        .manage(music_work::Music::default())
+        .manage(covers::Kept::default())
         .manage(perf::Perf::default())
+        .manage(tv::Tv::default())
+        .manage(privacy::Privacy::default())
         .setup(|app| {
             // Where library.db lives; it is opened on the library's first use, not now (D16).
             if let Ok(dir) = app.path().app_data_dir() {
@@ -97,6 +122,9 @@ pub fn run() {
             }
             engine::start(app.handle());
             open::receive_launch(app.handle());
+            tv::receive_launch(app.handle());
+            #[cfg(windows)]
+            tv::waiting::hold(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -190,6 +218,7 @@ pub fn run() {
             people::person_get,
             people::person_about,
             people::people_find,
+            people::known_page_open,
             look::title_refresh,
             online_work::online_status,
             online_work::online_set_key,
@@ -200,12 +229,31 @@ pub fn run() {
             online_work::online_poster,
             online_work::online_set_match,
             musicbrainz::online_set_album_covers,
+            music_work::music_set,
+            music_work::music_set_place,
+            music_work::music_lookup_now,
+            music_work::music_album,
+            music_work::music_search,
+            music_work::music_set_match,
+            music_work::music_editions,
+            music_work::music_set_edition,
+            music_work::music_look_list,
+            music_work::music_look_ok,
             open::open_launched,
             open::open_take,
             open::open_pick,
             open::open_cover,
             perf::perf_painted,
             perf::perf_report,
+            tv::tv_state,
+            tv::tv_set,
+            privacy::privacy_get,
+            privacy::privacy_set,
+            privacy::privacy_label,
+            privacy::privacy_pin,
+            privacy::privacy_unlock,
+            privacy::privacy_lock,
+            privacy::nsfw_mark,
         ])
         .on_window_event(|window, event| {
             if window.label() != "main" {
@@ -221,6 +269,6 @@ pub fn run() {
                 _ => {}
             }
         })
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running the Pastel Media Pro desktop app");
 }

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Button, EmptyState, IconFolderOpen, MusicPlayer, PlayQueue, TextButton, type Track } from '@pastel-studio/react';
 import { isDesktop } from '@pastel-studio/desktop';
+import { useBigPicture } from '../shell/bigPicture';
 import { strings } from '../strings';
 import { toTrack, useCover, useCovers, useOpenedCover, type Library } from './library';
 import { useMissing } from './missing';
@@ -36,6 +37,8 @@ const fileName = (path: string) => path.split(/[\\/]/).pop() || path;
 /** "We can't play this file": the file's name, the engine's reason under Details, and a way to open another. */
 function CantPlay({ failure, onOpenFiles }: { failure: PlayFailure; onOpenFiles: () => void }) {
   const [details, setDetails] = useState(false);
+  // The Open dialog would lie under Big Picture's window: its button is not shown there.
+  const bigPicture = useBigPicture();
   return (
     <EmptyState className="mp-player-empty mp-cant-play" role="alert">
       <h2 className="mp-heading">{strings.playback.cantPlay}</h2>
@@ -50,9 +53,11 @@ function CantPlay({ failure, onOpenFiles }: { failure: PlayFailure; onOpenFiles:
           {failure.path}
         </p>
       ) : undefined}
-      <Button variant="primary" icon={<IconFolderOpen />} onClick={onOpenFiles}>
-        {strings.player.open}
-      </Button>
+      {bigPicture ? undefined : (
+        <Button variant="primary" icon={<IconFolderOpen />} onClick={onOpenFiles}>
+          {strings.player.open}
+        </Button>
+      )}
     </EmptyState>
   );
 }
@@ -73,6 +78,7 @@ interface PlayerPageProps {
 export function PlayerPage({ library, onOpenFiles, onLeaveVideo }: PlayerPageProps) {
   const playback = usePlayback();
   const missing = useMissing();
+  const bigPicture = useBigPicture();
   const track = useNowPlayingTrack(library);
   const [queueOpen, setQueueOpen] = useRemembered<boolean>('pastelmedia_queue_open', true, (v) => typeof v === 'boolean');
   const { queue, index } = playback;
@@ -139,8 +145,8 @@ export function PlayerPage({ library, onOpenFiles, onLeaveVideo }: PlayerPagePro
   if (playback.failure) return <CantPlay failure={playback.failure} onOpenFiles={onOpenFiles} />;
   return (
     <EmptyState className="mp-player-empty">
-      <p>{strings.pages.player.empty}</p>
-      {isDesktop() ? (
+      <p>{bigPicture ? strings.bigPicture.nothingPlaying : strings.pages.player.empty}</p>
+      {bigPicture ? undefined : isDesktop() ? (
         <Button variant="primary" icon={<IconFolderOpen />} onClick={onOpenFiles}>
           {strings.player.open}
         </Button>

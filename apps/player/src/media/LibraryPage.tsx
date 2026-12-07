@@ -330,7 +330,7 @@ export function LibraryPage({ library }: { library: Library }) {
   const [playlist, setPlaylist] = useState<string | null>(null);
   const [clearing, setClearing] = useState(false);
   const shelves = useMemo(() => shelve(library, history), [library, history]);
-  const music = useMemo(() => buildMusic(library), [library]);
+  const music = useMemo(() => buildMusic({ tracks: library.tracks, albums: library.albums }), [library.tracks, library.albums]);
   const stack = useTitles({ library, shelves, history, backLabel: strings.pages.playlists.label });
 
   const continuing = useMemo(() => continueWatching(shelves, history, hiddenOf(saved)), [shelves, history, saved]);

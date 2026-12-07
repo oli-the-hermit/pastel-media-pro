@@ -3,6 +3,7 @@ import { Button, Field, IconTrash, Select } from '@pastel-studio/react';
 import { isDesktop } from '@pastel-studio/desktop';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
+import { coversCleared } from './library';
 
 /** What the desktop app says of its image cache (Rust `CacheInfo`). */
 interface CacheInfo {
@@ -67,6 +68,8 @@ export function StorageSettings() {
           onClick={() =>
             void invoke<CacheInfo>('cache_clear').then((now) => {
               setInfo(now);
+              // A cover found online went with the rest: the albums on screen ask for theirs again.
+              coversCleared();
               notify(strings.storage.cleared, 'success');
             }, failed)
           }

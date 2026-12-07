@@ -16,6 +16,7 @@ import { LookDialog } from './LookDialog';
 import { refreshOnline, useOnline, usePeople } from './online';
 import { useRemembered } from './remember';
 import { SortMenu } from './SortMenu';
+import { TileSizeSlider } from './TileSizeSlider';
 import { FILTER_KEYS, NO_FILTERS, NO_VIEW, anyFilter, filterOptions, narrow, offered, restoreView, type FilterKey, type ShelfView } from './browse';
 import {
   CLIP_KINDS, SERIES_SORTS, STREAMING_SECTIONS, VIDEO_SORTS, WATCH_FILTERS, categoriesIn, clipKindsIn, inCategory, keep, searchEpisodes, searchStreaming, seriesState, shelve, sortSeries,
@@ -414,7 +415,10 @@ export function StreamingPage({ library }: { library: Library | null }) {
                 </TextButton>
               ) : undefined}
             </div>
-            <SortMenu orders={orders} labels={strings.streaming.sorts} value={sort} onChange={(order) => setSorts({ ...sorts, [section]: order })} />
+            <div className="mp-page-tail">
+              <TileSizeSlider />
+              <SortMenu orders={orders} labels={strings.streaming.sorts} value={sort} onChange={(order) => setSorts({ ...sorts, [section]: order })} />
+            </div>
           </div>
         )}
       </div>

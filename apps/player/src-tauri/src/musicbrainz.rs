@@ -9,12 +9,13 @@ use crate::db::{self, Db};
 use crate::library;
 use crate::online::{self, Failure, Http};
 use crate::tmdb::same_name;
-use base64::Engine;
 use rusqlite::{params, Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use crate::online_work::Then;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
@@ -42,12 +43,33 @@ fn phrase(s: &str) -> String {
     s.replace('\\', " ").replace('"', " ")
 }
 
+/// What asks for covers: MusicBrainz for an album's id, the Cover Art Archive for its picture. `pause` runs before
+/// every call: the real one waits its turn (`wait_turn`), so covers and album details together stay under a call a
+/// second.
+pub struct Art<'a> {
+    pub http: &'a Http,
+    pub mb: String,
+    pub caa: String,
+    pub pause: &'a (dyn Fn() + Sync),
+}
+
+impl<'a> Art<'a> {
+    pub fn new(http: &'a Http) -> Art<'a> {
+        Art { http, mb: online::base("MUSICBRAINZ", "https://musicbrainz.org/ws/2"), caa: online::base("COVERART", "https://coverartarchive.org"), pause: &wait_turn }
+    }
+}
+
+/// What the cover of an album that was matched (`music_lookup.rs`) is kept under: MusicBrainz's id of the album.
+pub fn group_key(id: &str) -> String {
+    format!("g:{id}")
+}
+
 /// The release group that is this album, or nothing when MusicBrainz has no plain answer: its title must be the
 /// album's and, for an album with an artist, one of its credited artists must be that artist.
-pub fn search(http: &Http, artist: &str, title: &str) -> Result<Option<Group>, Failure> {
-    let base = online::base("MUSICBRAINZ", "https://musicbrainz.org/ws/2");
+pub fn search(art: &Art, artist: &str, title: &str) -> Result<Option<Group>, Failure> {
     let query = if artist.is_empty() { format!("releasegroup:\"{}\"", phrase(title)) } else { format!("artist:\"{}\" AND releasegroup:\"{}\"", phrase(artist), phrase(title)) };
-    let answer = http.json(&format!("{base}/release-group/"), &[("query", &query), ("fmt", "json"), ("limit", "8")], None)?;
+    (art.pause)();
+    let answer = art.http.json(&format!("{}/release-group/", art.mb), &[("query", &query), ("fmt", "json"), ("limit", "8")], None)?;
     let groups = answer.get("release-groups").and_then(Value::as_array).cloned().unwrap_or_default();
     let credited = |g: &Value| {
         let credits = g.get("artist-credit").and_then(Value::as_array).cloned().unwrap_or_default();
@@ -59,65 +81,297 @@ pub fn search(http: &Http, artist: &str, title: &str) -> Result<Option<Group>, F
 }
 
 /// A release group's front cover, 500 px, from the Cover Art Archive; nothing when it has none (404).
-pub fn front_cover(http: &Http, mbid: &str) -> Result<Option<Vec<u8>>, Failure> {
-    let base = online::base("COVERART", "https://coverartarchive.org");
-    match http.bytes(&format!("{base}/release-group/{mbid}/front-500")) {
+pub fn front_cover(art: &Art, mbid: &str) -> Result<Option<Vec<u8>>, Failure> {
+    (art.pause)();
+    match art.http.bytes(&format!("{}/release-group/{mbid}/front-500", art.caa)) {
         Ok(bytes) => Ok(Some(bytes)),
         Err(Failure::NotFound) => Ok(None),
         Err(e) => Err(e),
     }
 }
 
-/// Keeps a fetched cover in the image cache, marked `caa`; its hash.
+/// Keeps a fetched cover in the image cache, marked `caa`; its hash. Kept as an album's own cover is (`covers.rs`).
 fn keep_cover(conn: &Connection, cache: &Path, bytes: &[u8]) -> Option<String> {
-    let img = image::load_from_memory(bytes).ok()?;
-    let rgb = image::DynamicImage::ImageRgb8(img.thumbnail(500, 500).to_rgb8());
-    let mut jpeg = vec![];
-    rgb.write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 86)).ok()?;
-    let mut h = blake3::Hasher::new();
-    h.update(b"cover");
-    h.update(&jpeg);
-    let hash = h.finalize().to_hex()[..32].to_string();
-    let file = cache.join(format!("{hash}.jpg"));
-    std::fs::write(&file, &jpeg).ok()?;
-    conn.execute(
-        "INSERT INTO images(hash, kind, path, w, h, bytes, last_used_at, origin) VALUES (?1, 'cover', ?2, ?3, ?4, ?5, ?6, 'caa')
-         ON CONFLICT(hash) DO UPDATE SET last_used_at = excluded.last_used_at",
-        params![hash, file.to_string_lossy(), rgb.width(), rgb.height(), jpeg.len() as i64, db::now()],
-    )
-    .ok()?;
-    Some(hash)
+    crate::covers::keep(conn, cache, bytes, "caa")
 }
 
-/// Looks one album up and keeps what was found; whether a cover was found. `pause` waits between the two calls.
-pub fn look_up(conn: &Connection, cache: &Path, http: &Http, artist: &str, title: &str, pause: impl Fn()) -> Result<bool, Failure> {
-    let key = album_key(artist, title);
-    let note = |state: &str, group: Option<&Group>, cover: Option<&str>| {
-        let _ = conn.execute(
-            "INSERT OR REPLACE INTO album_art(key, state, mbid, cover, year, tried_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![key, state, group.map(|g| g.mbid.as_str()), cover, group.and_then(|g| g.year), db::now()],
-        );
+/// Looks one album's cover up and keeps what was found; whether a cover was found. An album that was matched is
+/// asked for by MusicBrainz's id of it (`group`) and kept under that id; any other is searched by its names first.
+pub fn look_up(conn: &Connection, cache: &Path, art: &Art, artist: &str, title: &str, group: Option<&str>) -> Result<bool, Failure> {
+    let note = |key: &str, state: &str, mbid: Option<&str>, cover: Option<&str>, year: Option<u16>| {
+        let _ = conn.execute("INSERT OR REPLACE INTO album_art(key, state, mbid, cover, year, tried_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)", params![key, state, mbid, cover, year, db::now()]);
     };
-    let Some(group) = search(http, artist, title)? else {
-        note("none", None, None);
+    if let Some(id) = group {
+        let cover = front_cover(art, id)?.and_then(|bytes| keep_cover(conn, cache, &bytes));
+        note(&group_key(id), if cover.is_some() { "found" } else { "none" }, Some(id), cover.as_deref(), None);
+        return Ok(cover.is_some());
+    }
+    let key = album_key(artist, title);
+    let Some(group) = search(art, artist, title)? else {
+        note(&key, "none", None, None, None);
         return Ok(false);
     };
-    pause();
-    let cover = front_cover(http, &group.mbid)?.and_then(|bytes| keep_cover(conn, cache, &bytes));
-    note(if cover.is_some() { "found" } else { "none" }, Some(&group), cover.as_deref());
+    let cover = front_cover(art, &group.mbid)?.and_then(|bytes| keep_cover(conn, cache, &bytes));
+    note(&key, if cover.is_some() { "found" } else { "none" }, Some(&group.mbid), cover.as_deref(), group.year);
     Ok(cover.is_some())
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// One clock for everything that asks MusicBrainz: covers and album details together stay under a call a second
+
+static TURN: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Waits until MusicBrainz may be asked again, and takes the turn. Callers wait in line.
+pub fn wait_turn() {
+    let mut last = TURN.lock().unwrap();
+    if let Some(since) = last.map(|at| at.elapsed()) {
+        if since < BETWEEN_CALLS {
+            std::thread::sleep(BETWEEN_CALLS - since);
+        }
+    }
+    *last = Some(Instant::now());
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Albums, their editions and their songs (Plan 9, Round S; MusicBrainz's documentation as read on 2026-12-06).
+// What is kept of an answer is these trimmed forms (`music_docs`), never the answer itself.
+
+/// MusicBrainz's own artist for an album by many: "Various Artists".
+pub const VARIOUS: &str = "89ad4ac3-39f7-470e-963a-56509c546377";
+
+/// An artist as an album or a song names them.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+pub struct Credit {
+    pub id: String,
+    pub name: String,
+}
+
+/// An album as MusicBrainz knows it, whatever its editions (its "release group").
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+pub struct Album {
+    pub id: String,
+    pub title: String,
+    pub artists: Vec<Credit>,
+    /// "Album", "EP", "Single", "Broadcast" or "Other".
+    pub primary: Option<String>,
+    /// "Compilation", "Live", "Soundtrack", "Remix"…
+    #[serde(default)]
+    pub secondary: Vec<String>,
+    /// When it first came out: "1971-06-22", "1971-06" or "1971".
+    pub first: Option<String>,
+    /// MusicBrainz's genres for it, the most voted first (CC BY-NC-SA 3.0; asked only for an album whose files
+    /// name no genre).
+    #[serde(default)]
+    pub genres: Vec<String>,
+    /// How well it answered the search, 0 to 100, as MusicBrainz counts; not kept.
+    #[serde(skip)]
+    pub rank: i32,
+}
+
+impl Album {
+    pub fn year(&self) -> Option<u32> {
+        self.first.as_deref().and_then(|d| d.get(..4)?.parse().ok()).filter(|y| *y > 1800)
+    }
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+pub struct Label {
+    pub name: String,
+    pub catalog: Option<String>,
+}
+
+/// One edition of an album (a "release"): where and when it came out, on which label, and how many songs each of
+/// its discs holds.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+pub struct Edition {
+    pub id: String,
+    pub title: String,
+    pub date: Option<String>,
+    pub country: Option<String>,
+    /// "Official", "Promotion", "Bootleg"…
+    pub status: Option<String>,
+    #[serde(default)]
+    pub labels: Vec<Label>,
+    /// "CD", "Vinyl", "Digital Media"… of its first disc.
+    pub format: Option<String>,
+    /// How many songs each disc holds, in order.
+    #[serde(default)]
+    pub discs: Vec<u32>,
+}
+
+impl Edition {
+    pub fn songs(&self) -> u32 {
+        self.discs.iter().sum()
+    }
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+pub struct Song {
+    pub disc: u32,
+    /// Its place on its disc, counted from 1.
+    pub position: u32,
+    /// Its number as printed ("A1" on a record).
+    pub number: String,
+    pub title: String,
+    /// Milliseconds.
+    pub length: Option<u64>,
+    pub recording: Option<String>,
+    #[serde(default)]
+    pub artists: Vec<Credit>,
+}
+
+/// An edition with its songs, and the album it is an edition of.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+pub struct Release {
+    pub edition: Edition,
+    pub album: Album,
+    pub songs: Vec<Song>,
+}
+
+fn word(v: &Value, key: &str) -> Option<String> {
+    v.get(key)?.as_str().map(str::trim).filter(|s| !s.is_empty()).map(String::from)
+}
+
+fn list<'a>(v: &'a Value, key: &str) -> &'a [Value] {
+    v.get(key).and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default()
+}
+
+fn credits(v: &Value) -> Vec<Credit> {
+    list(v, "artist-credit")
+        .iter()
+        .filter_map(|c| {
+            let artist = c.get("artist");
+            Some(Credit { id: artist.and_then(|a| word(a, "id")).unwrap_or_default(), name: word(c, "name").or_else(|| artist.and_then(|a| word(a, "name")))? })
+        })
+        .collect()
+}
+
+fn album_of(v: &Value) -> Option<Album> {
+    Some(Album {
+        id: word(v, "id")?,
+        title: word(v, "title")?,
+        artists: credits(v),
+        primary: word(v, "primary-type"),
+        secondary: list(v, "secondary-types").iter().filter_map(|s| s.as_str().map(String::from)).collect(),
+        first: word(v, "first-release-date"),
+        genres: vec![],
+        // A number in one place of their documentation and a text in another
+        rank: v.get("score").and_then(|s| s.as_i64().or_else(|| s.as_str()?.parse().ok())).unwrap_or(0) as i32,
+    })
+}
+
+fn edition_of(v: &Value) -> Option<Edition> {
+    let media = list(v, "media");
+    Some(Edition {
+        id: word(v, "id")?,
+        title: word(v, "title").unwrap_or_default(),
+        date: word(v, "date"),
+        country: word(v, "country"),
+        status: word(v, "status"),
+        labels: list(v, "label-info").iter().filter_map(|l| Some(Label { name: word(l.get("label")?, "name")?, catalog: word(l, "catalog-number") })).collect(),
+        format: media.first().and_then(|m| word(m, "format")),
+        discs: media.iter().map(|m| m.get("track-count").and_then(Value::as_u64).unwrap_or_else(|| list(m, "tracks").len() as u64) as u32).collect(),
+    })
+}
+
+/// What asks MusicBrainz for albums. `pause` runs before every call: the real one waits its turn (`wait_turn`).
+pub struct Mb<'a> {
+    pub http: &'a Http,
+    pub base: String,
+    pub pause: &'a (dyn Fn() + Sync),
+}
+
+impl<'a> Mb<'a> {
+    pub fn new(http: &'a Http) -> Mb<'a> {
+        Mb { http, base: online::base("MUSICBRAINZ", "https://musicbrainz.org/ws/2"), pause: &wait_turn }
+    }
+
+    fn ask(&self, path: &str, query: &[(&str, &str)]) -> Result<Value, Failure> {
+        (self.pause)();
+        let mut all = query.to_vec();
+        all.push(("fmt", "json"));
+        self.http.json(&format!("{}/{path}", self.base), &all, None)
+    }
+
+    /// Albums by their title and, when it is given, their artist; MusicBrainz's best answers first.
+    pub fn search(&self, artist: &str, title: &str, limit: u32) -> Result<Vec<Album>, Failure> {
+        let query = if artist.trim().is_empty() { format!("releasegroup:\"{}\"", phrase(title)) } else { format!("artist:\"{}\" AND releasegroup:\"{}\"", phrase(artist), phrase(title)) };
+        let answer = self.ask("release-group/", &[("query", &query), ("limit", &limit.to_string())])?;
+        Ok(list(&answer, "release-groups").iter().filter_map(album_of).collect())
+    }
+
+    /// An album's editions (the first hundred), without their songs.
+    pub fn editions(&self, album: &str) -> Result<Vec<Edition>, Failure> {
+        let answer = self.ask("release", &[("release-group", album), ("inc", "media+labels"), ("limit", "100")])?;
+        Ok(list(&answer, "releases").iter().filter_map(edition_of).collect())
+    }
+
+    /// One edition with its songs, its label and the album it belongs to.
+    pub fn release(&self, id: &str) -> Result<Release, Failure> {
+        let v = self.ask(&format!("release/{id}"), &[("inc", "recordings+artist-credits+labels+release-groups")])?;
+        let unreadable = || Failure::Other("the answer could not be read".into());
+        let edition = edition_of(&v).ok_or_else(unreadable)?;
+        let mut album = v.get("release-group").and_then(album_of).ok_or_else(unreadable)?;
+        if album.artists.is_empty() {
+            album.artists = credits(&v);
+        }
+        let mut songs = vec![];
+        for (i, m) in list(&v, "media").iter().enumerate() {
+            let disc = m.get("position").and_then(Value::as_u64).unwrap_or(i as u64 + 1) as u32;
+            for (j, t) in list(m, "tracks").iter().enumerate() {
+                let recording = t.get("recording");
+                songs.push(Song {
+                    disc,
+                    position: t.get("position").and_then(Value::as_u64).unwrap_or(j as u64 + 1) as u32,
+                    number: word(t, "number").unwrap_or_default(),
+                    title: word(t, "title").or_else(|| recording.and_then(|r| word(r, "title"))).unwrap_or_default(),
+                    length: t.get("length").and_then(Value::as_u64).or_else(|| recording.and_then(|r| r.get("length")).and_then(Value::as_u64)),
+                    recording: recording.and_then(|r| word(r, "id")),
+                    artists: credits(t),
+                });
+            }
+        }
+        Ok(Release { edition, album, songs })
+    }
+
+    /// The genres people gave an album at MusicBrainz, the most voted first, five at most.
+    pub fn genres(&self, album: &str) -> Result<Vec<String>, Failure> {
+        let v = self.ask(&format!("release-group/{album}"), &[("inc", "genres")])?;
+        let mut genres: Vec<(i64, String)> = list(&v, "genres").iter().filter_map(|g| Some((g.get("count").and_then(Value::as_i64).unwrap_or(0), word(g, "name")?))).collect();
+        genres.sort_by(|a, b| b.0.cmp(&a.0));
+        Ok(genres.into_iter().take(5).map(|g| g.1).collect())
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
 // The queue: one album at a time, asked for by the pages that show them
 
+/// An album whose cover is asked for.
+#[derive(Debug, Clone, PartialEq)]
+struct Wanted {
+    /// Its id of this session.
+    album_id: String,
+    artist: String,
+    title: String,
+    /// MusicBrainz's id of the album it was matched with, when it was.
+    group: Option<String>,
+}
+
+impl Wanted {
+    /// What its cover is kept under.
+    fn key(&self) -> String {
+        self.group.as_deref().map(group_key).unwrap_or_else(|| album_key(&self.artist, &self.title))
+    }
+}
+
 #[derive(Default)]
 pub struct Covers {
-    /// (album id of this session, artist, title)
-    queue: Mutex<VecDeque<(String, String, String)>>,
+    queue: Mutex<VecDeque<Wanted>>,
     known: Mutex<HashSet<String>>,
     wake: Condvar,
     started: AtomicBool,
+    /// Counts the times everything was started over: a worker that rests wakes up, and lets go of what it held.
+    round: AtomicU64,
 }
 
 fn images_dir(app: &AppHandle) -> PathBuf {
@@ -126,46 +380,45 @@ fn images_dir(app: &AppHandle) -> PathBuf {
     dir
 }
 
-/// An album with no cover of its own, as a page asks for it: the cover found online before, as a small JPEG data
-/// URL; or nothing, and when the person switched online covers on, the album is queued to be looked up.
+/// An album with no cover of its own, as a page asks for it: the cover found online before, by its hash in the
+/// image cache; or nothing, and when the person switched online covers on, the album is queued to be looked up.
 pub fn cover_for(app: &AppHandle, album_id: &str) -> Option<String> {
     let (artist, title) = library::album_named(app, album_id)?;
     if title.trim().is_empty() {
         return None;
     }
-    let key = album_key(&artist, &title);
-    let (row, on): (Option<(String, Option<String>)>, bool) = {
+    type Row = Option<(String, Option<String>)>;
+    let (group, by_group, by_name, on): (Option<String>, Row, Row, bool) = {
         let db = app.state::<Db>();
         let conn = db.conn().ok()?;
-        (
-            conn.query_row("SELECT state, cover FROM album_art WHERE key = ?1", [&key], |r| Ok((r.get(0)?, r.get(1)?))).optional().ok().flatten(),
-            online::setting(&conn, SETTING).as_deref() == Some("1"),
-        )
+        let row = |key: &str| conn.query_row("SELECT state, cover FROM album_art WHERE key = ?1", [key], |r| Ok((r.get(0)?, r.get(1)?))).optional().ok().flatten();
+        // An album that was matched has its cover under the id of what it was matched with.
+        let group = crate::music_lookup::group_of(&conn, &crate::music_lookup::key(&artist, &title));
+        (group.clone(), group.as_deref().and_then(|g| row(&group_key(g))), row(&album_key(&artist, &title)), online::setting(&conn, SETTING).as_deref() == Some("1"))
     };
-    match row {
-        Some((state, Some(hash))) if state == "found" => {
-            let img = image::open(images_dir(app).join(format!("{hash}.jpg"))).ok()?;
-            let mut jpeg = vec![];
-            image::DynamicImage::ImageRgb8(img.thumbnail(256, 256).to_rgb8()).write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 82)).ok()?;
-            Some(format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(jpeg)))
-        }
-        // Asked before and nothing found: not asked again by itself.
-        Some((state, _)) if state != "failed" => None,
-        _ => {
-            if on {
-                let state = app.state::<Covers>();
-                if state.known.lock().unwrap().insert(key) {
-                    state.queue.lock().unwrap().push_back((album_id.to_string(), artist, title));
-                    if !state.started.swap(true, Ordering::SeqCst) {
-                        let app = app.clone();
-                        std::thread::Builder::new().name("covers".into()).spawn(move || worker(app)).ok();
-                    }
-                    state.wake.notify_one();
-                }
+    let kept = |row: &Row| match row {
+        Some((state, Some(hash))) if state == "found" => images_dir(app).join(format!("{hash}.jpg")).is_file().then(|| hash.clone()),
+        _ => None,
+    };
+    let wanted = Wanted { album_id: album_id.to_string(), artist, title, group };
+    let row = if wanted.group.is_some() { &by_group } else { &by_name };
+    if let Some(hash) = kept(row) {
+        return Some(hash);
+    }
+    // Asked before and nothing found: not asked again by itself. Otherwise it is asked now.
+    if on && row.as_ref().is_none_or(|(state, _)| state == "failed" || state == "found") {
+        let state = app.state::<Covers>();
+        if state.known.lock().unwrap().insert(wanted.key()) {
+            state.queue.lock().unwrap().push_back(wanted);
+            if !state.started.swap(true, Ordering::SeqCst) {
+                let app = app.clone();
+                std::thread::Builder::new().name("covers".into()).spawn(move || worker(app)).ok();
             }
-            None
+            state.wake.notify_one();
         }
     }
+    // Meanwhile, and when its matched album has no cover: the one found by its names before.
+    kept(&by_name)
 }
 
 fn announce(app: &AppHandle) {
@@ -177,14 +430,15 @@ fn worker(app: AppHandle) {
     let state = app.state::<Covers>();
     let cache = images_dir(&app);
     let http = Http::new();
+    let art = Art::new(&http);
     let mut conn: Option<Connection> = None;
-    let (mut found, mut failures, mut announced) = (0usize, 0usize, Instant::now());
+    let (mut found, mut misses, mut announced) = (0usize, 0u32, Instant::now());
     loop {
-        let (album_id, artist, title) = {
+        let (wanted, round) = {
             let mut queue = state.queue.lock().unwrap();
             loop {
                 if let Some(next) = queue.pop_front() {
-                    break next;
+                    break (next, state.round.load(Ordering::SeqCst));
                 }
                 if found > 0 {
                     drop(queue);
@@ -200,34 +454,45 @@ fn worker(app: AppHandle) {
             conn = app.state::<Db>().another().ok();
         }
         let Some(db) = conn.as_ref() else { continue };
-        match look_up(db, &cache, &http, &artist, &title, || std::thread::sleep(BETWEEN_CALLS)) {
-            Ok(true) => {
-                failures = 0;
-                found += 1;
-                // The page asks for this album's cover again and gets the one that was found.
-                library::forget_cover(&app, &album_id);
+        let outcome = look_up(db, &cache, &art, &wanted.artist, &wanted.title, wanted.group.as_deref());
+        if outcome == Ok(true) {
+            found += 1;
+            // The page asks for this album's cover again and gets the one that was found.
+            library::forget_cover(&app, &wanted.album_id);
+        }
+        // The films' waiting (`online_work::then`): no connection or a busy service is waited out and the same album
+        // asked again; a fault leaves this one for another time.
+        let wait = match crate::online_work::then(&outcome, &mut misses) {
+            Then::Go => Duration::ZERO,
+            Then::Stop => {
+                state.queue.lock().unwrap().clear();
+                state.known.lock().unwrap().clear();
+                Duration::ZERO
             }
-            Ok(false) => failures = 0,
-            Err(_) => {
-                let _ = db.execute("INSERT OR REPLACE INTO album_art(key, state, tried_at) VALUES (?1, 'failed', ?2)", params![album_key(&artist, &title), db::now()]);
-                state.known.lock().unwrap().remove(&album_key(&artist, &title));
-                failures += 1;
-                if failures >= 3 {
-                    // No connection: what waits is dropped and asked again when its page is next shown.
-                    let mut queue = state.queue.lock().unwrap();
-                    let mut known = state.known.lock().unwrap();
-                    for (_, a, t) in queue.drain(..) {
-                        known.remove(&album_key(&a, &t));
-                    }
-                    failures = 0;
+            Then::Leave(wait) => {
+                let _ = db.execute("INSERT OR REPLACE INTO album_art(key, state, tried_at) VALUES (?1, 'failed', ?2)", params![wanted.key(), db::now()]);
+                state.known.lock().unwrap().remove(&wanted.key());
+                wait
+            }
+            Then::Again(wait) => {
+                let mut queue = state.queue.lock().unwrap();
+                if state.round.load(Ordering::SeqCst) == round {
+                    queue.push_front(wanted);
                 }
+                wait
             }
+        };
+        if !wait.is_zero() {
+            if found > 0 {
+                announce(&app);
+                (found, announced) = (0, Instant::now());
+            }
+            crate::online_work::rest(&state.queue, &state.wake, &state.round, round, wait);
         }
         if found > 0 && announced.elapsed() > ANNOUNCE_EVERY {
             announce(&app);
             (found, announced) = (0, Instant::now());
         }
-        std::thread::sleep(BETWEEN_CALLS);
     }
 }
 
@@ -242,8 +507,10 @@ pub async fn online_set_album_covers(app: AppHandle, on: bool) -> Result<bool, S
         online::set_setting(&conn, SETTING, if on { "1" } else { "0" }).map_err(|e| e.to_string())?;
     }
     let state = app.state::<Covers>();
+    state.round.fetch_add(1, Ordering::SeqCst);
     state.queue.lock().unwrap().clear();
     state.known.lock().unwrap().clear();
+    state.wake.notify_all();
     // Albums that were asked for a cover and had none are asked again by the pages.
     library::forget_missing_covers(&app);
     announce(&app);
@@ -269,14 +536,18 @@ mod tests {
 
     #[test]
     fn an_album_is_found_by_its_artist_and_title_and_its_cover_kept() {
-        let fake = Fake::start(vec![("/ws/release-group/", 200, GROUPS.as_bytes().to_vec()), ("/caa/release-group/bbb/front-500", 200, jpeg())]);
-        std::env::set_var("PASTEL_MUSICBRAINZ_URL", format!("{}/ws", fake.url));
-        std::env::set_var("PASTEL_COVERART_URL", format!("{}/caa", fake.url));
+        let fake = Fake::start(vec![("/ws/release-group/", 200, GROUPS.as_bytes().to_vec()), ("/caa/release-group/bbb/front-500", 200, jpeg()), ("/caa/release-group/matched/front-500", 200, jpeg())]);
         let http = Http::new();
+        let waits = std::sync::atomic::AtomicUsize::new(0);
+        let pause = || {
+            waits.fetch_add(1, Ordering::SeqCst);
+        };
+        // Where it asks is a value: no test can reach a real service, and none changes another's
+        let art = Art { http: &http, mb: format!("{}/ws", fake.url), caa: format!("{}/caa", fake.url), pause: &pause };
         // The title must be the album's and the artist one of the credited ones
-        assert_eq!(search(&http, "Joni Mitchell", "Blue").unwrap(), Some(Group { mbid: "bbb".into(), year: Some(1971) }));
-        assert_eq!(search(&http, "Nobody", "Blue").unwrap(), None);
-        assert_eq!(search(&http, "Joni Mitchell", "Court and Spark").unwrap(), None);
+        assert_eq!(search(&art, "Joni Mitchell", "Blue").unwrap(), Some(Group { mbid: "bbb".into(), year: Some(1971) }));
+        assert_eq!(search(&art, "Nobody", "Blue").unwrap(), None);
+        assert_eq!(search(&art, "Joni Mitchell", "Court and Spark").unwrap(), None);
         let asked = fake.asked().into_iter().find(|a| a.contains("release-group/?")).unwrap();
         assert!(asked.contains("fmt=json") && asked.contains("releasegroup"), "{asked}");
 
@@ -284,19 +555,25 @@ mod tests {
         db::migrate(&mut conn).unwrap();
         let cache = std::env::temp_dir().join(format!("pmp-covers-{}", std::process::id()));
         std::fs::create_dir_all(&cache).unwrap();
-        assert_eq!(look_up(&conn, &cache, &http, "Joni Mitchell", "Blue", || {}), Ok(true));
+        assert_eq!(look_up(&conn, &cache, &art, "Joni Mitchell", "Blue", None), Ok(true));
         let (state, cover, year): (String, String, u16) = conn.query_row("SELECT state, cover, year FROM album_art WHERE key = ?1", [album_key("joni mitchell", "BLUE")], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
         assert_eq!((state.as_str(), year), ("found", 1971));
         let (w, origin): (u32, String) = conn.query_row("SELECT w, origin FROM images WHERE hash = ?1", [&cover], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
         assert_eq!((w, origin.as_str()), (500, "caa"));
         assert!(cache.join(format!("{cover}.jpg")).is_file());
         // An album MusicBrainz doesn't have is remembered as asked
-        assert_eq!(look_up(&conn, &cache, &http, "Nobody", "Blue", || {}), Ok(false));
+        assert_eq!(look_up(&conn, &cache, &art, "Nobody", "Blue", None), Ok(false));
         let state: String = conn.query_row("SELECT state FROM album_art WHERE key = ?1", [album_key("Nobody", "Blue")], |r| r.get(0)).unwrap();
         assert_eq!(state, "none");
-
-        std::env::remove_var("PASTEL_MUSICBRAINZ_URL");
-        std::env::remove_var("PASTEL_COVERART_URL");
+        // An album that was matched: asked for by the id of what it was matched with, with no search, and kept under it
+        let before = fake.asked().len();
+        assert_eq!(look_up(&conn, &cache, &art, "Whatever the files say", "Blue", Some("matched")), Ok(true));
+        assert_eq!(fake.asked()[before..], ["/caa/release-group/matched/front-500".to_string()]);
+        let (state, mbid): (String, String) = conn.query_row("SELECT state, mbid FROM album_art WHERE key = 'g:matched'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!((state.as_str(), mbid.as_str()), ("found", "matched"));
+        assert_eq!(look_up(&conn, &cache, &art, "", "", Some("no-cover")), Ok(false));
+        // The wait for a turn ran before every call, the picture's too
+        assert_eq!(waits.load(Ordering::SeqCst), fake.asked().len());
         std::fs::remove_dir_all(cache).ok();
     }
 }

@@ -10,6 +10,7 @@ import { DetailsDialog } from './DetailsDialog';
 import { markPlays, type Play } from './history';
 import type { LibSeries, LibVideo } from './library';
 import type { OrgTitle } from './organise';
+import { useNsfwItem } from './nsfwMenu';
 import { useOrganiseDialogs } from './OrganiseDialogs';
 import { copyPaths, playFor } from './parts';
 import { usePlayVideo } from './playback';
@@ -73,6 +74,7 @@ export function QuickMenu({ title, history, onOpen, onHide, openAt }: { title: Q
   const saved = useSaved();
   const lists = useWatchlistItems();
   const organise = useOrganiseDialogs();
+  const nsfw = useNsfwItem();
   const openMenu = useContext(MenuCtx);
   const [details, setDetails] = useState(false);
   const failed = (e: unknown) => notify(strings.playlists.failed(String(e)), 'error');
@@ -108,6 +110,7 @@ export function QuickMenu({ title, history, onOpen, onHide, openAt }: { title: Q
     { key: 'watchlist', label: strings.watchlists.addTo, icon: <IconPlaylistAdd size={16} />, items: lists(series ? itemOfSeries(series) : itemOfFilm(video)) },
     { key: 'labels', label: strings.organise.labelsMenu, icon: <IconTag size={16} />, onSelect: () => organise.labels([own]) },
     { key: 'collections', label: strings.organise.collectionsMenu, icon: <IconLayers size={16} />, onSelect: () => organise.collections([own]) },
+    nsfw(own, name),
     !series && isDesktop() && { key: 'details', label: strings.videos.details, icon: <IconInfo size={16} />, onSelect: () => setDetails(true) },
     !!onHide && { key: 'hide', label: strings.mine.hide, icon: <IconClose size={16} />, onSelect: onHide },
   ]);

@@ -133,6 +133,7 @@ pub fn after_library(app: &AppHandle, lib: &Library) {
             return;
         }
         lookup::ask_lost_again(&conn);
+        lookup::ask_unfound_again(&conn);
         crate::people::fill(&conn);
         pending(&conn, lib)
     };
@@ -188,9 +189,9 @@ pub fn restart(app: &AppHandle) {
     });
 }
 
-/// What the worker does after a lookup.
+/// What a worker does after a lookup (the films', the albums' and the covers' alike).
 #[derive(Debug, PartialEq)]
-enum Then {
+pub(crate) enum Then {
     /// On to the next one.
     Go,
     /// The key was refused: everything stops.
@@ -203,7 +204,7 @@ enum Then {
 
 /// `misses`: how many in a row got no answer. The rests grow, so a computer that is offline for the evening is not
 /// asking all the while, and lookups go on by themselves when the connection is back.
-fn then(outcome: &Result<Kept, Failure>, misses: &mut u32) -> Then {
+pub(crate) fn then<T>(outcome: &Result<T, Failure>, misses: &mut u32) -> Then {
     let rest = |misses: u32| Duration::from_secs([0, 5, 15, 60, 300][misses.min(4) as usize]);
     match outcome {
         // An answer, even "no such title"
@@ -236,7 +237,7 @@ fn then(outcome: &Result<Kept, Failure>, misses: &mut u32) -> Then {
 }
 
 /// What Settings says after so many misses.
-fn trouble_of(outcome: &Result<Kept, Failure>, misses: u32) -> Option<&'static str> {
+pub(crate) fn trouble_of<T>(outcome: &Result<T, Failure>, misses: u32) -> Option<&'static str> {
     match outcome {
         Err(Failure::Unauthorized) => Some("key"),
         Err(Failure::Offline) if misses >= 2 => Some("offline"),
@@ -245,13 +246,13 @@ fn trouble_of(outcome: &Result<Kept, Failure>, misses: u32) -> Option<&'static s
     }
 }
 
-/// Waits, unless everything is started over meanwhile.
-fn rest(state: &Lookups, round: u64, how_long: Duration) {
+/// Waits, unless everything is started over meanwhile (`round` is counted on, and `wake` told).
+pub(crate) fn rest<J>(queue: &Mutex<VecDeque<J>>, wake: &Condvar, round: &AtomicU64, at: u64, how_long: Duration) {
     let until = Instant::now() + how_long;
-    let mut queue = state.queue.lock().unwrap();
-    while state.round.load(Ordering::SeqCst) == round {
+    let mut queue = queue.lock().unwrap();
+    while round.load(Ordering::SeqCst) == at {
         let Some(left) = until.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()) else { return };
-        queue = state.wake.wait_timeout(queue, left).unwrap().0;
+        queue = wake.wait_timeout(queue, left).unwrap().0;
     }
 }
 
@@ -346,7 +347,7 @@ fn worker(app: AppHandle) {
                 announce(&app);
                 (found, announced) = (0, Instant::now());
             }
-            rest(&state, round, wait);
+            rest(&state.queue, &state.wake, &state.round, round, wait);
         }
         if found > 0 && announced.elapsed() > ANNOUNCE_EVERY {
             announce(&app);
@@ -384,12 +385,25 @@ pub struct Status {
     pub trouble: Option<String>,
     /// Covers of albums that have none are looked for at MusicBrainz (no key needed).
     pub album_covers: bool,
+    /// Albums looked up at MusicBrainz (`music_work.rs`).
+    pub music: crate::music_work::Status,
 }
 
-fn status(app: &AppHandle) -> Result<Status, String> {
+pub(crate) fn status(app: &AppHandle) -> Result<Status, String> {
     let db = app.state::<Db>();
     let conn = db.conn()?;
-    let count = |state: &str| conn.query_row("SELECT count(*) FROM lookups WHERE state IN (SELECT value FROM json_each(?1))", [state], |r| r.get::<_, i64>(0)).unwrap_or(0) as u64;
+    // Without what is hidden: a number must not say that something is not shown.
+    let hidden = crate::privacy::hidden(app, &conn);
+    let count = |state: &str| {
+        if hidden.is_empty() {
+            return conn.query_row("SELECT count(*) FROM lookups WHERE state IN (SELECT value FROM json_each(?1))", [state], |r| r.get::<_, i64>(0)).unwrap_or(0) as u64;
+        }
+        let rows: Vec<(String, String)> = conn
+            .prepare("SELECT kind, key FROM lookups WHERE state IN (SELECT value FROM json_each(?1))")
+            .and_then(|mut st| st.query_map([state], |r| Ok((r.get(0)?, r.get(1)?)))?.collect())
+            .unwrap_or_default();
+        rows.iter().filter(|(kind, key)| if kind == "movie" { !key.parse().is_ok_and(|id| hidden.file(id)) } else { !hidden.series.contains(key) }).count() as u64
+    };
     let places = conn
         .prepare("SELECT id, path, tmdb_enabled FROM places ORDER BY id")
         .and_then(|mut st| {
@@ -406,10 +420,11 @@ fn status(app: &AppHandle) -> Result<Status, String> {
         places,
         matched: count(r#"["matched","chosen"]"#),
         unmatched: count(r#"["none"]"#),
-        look: crate::look::count(&conn),
+        look: crate::look::count_but(&conn, &hidden),
         waiting,
         trouble,
         album_covers: online::setting(&conn, crate::musicbrainz::SETTING).as_deref() == Some("1"),
+        music: crate::music_work::status(app, &conn),
     })
 }
 
@@ -661,6 +676,13 @@ mod tests {
 
     #[test]
     fn lookups_wait_and_go_on_by_themselves() {
+        // The films' answers: what waits is the same for any answer
+        fn then(outcome: &Result<Kept, Failure>, misses: &mut u32) -> Then {
+            super::then(outcome, misses)
+        }
+        fn trouble_of(outcome: &Result<Kept, Failure>, misses: u32) -> Option<&'static str> {
+            super::trouble_of(outcome, misses)
+        }
         let mut misses = 0;
         // No connection: the same title again, after longer and longer rests
         let rests: Vec<Then> = (0..5).map(|_| then(&Err(Failure::Offline), &mut misses)).collect();
@@ -688,7 +710,7 @@ mod tests {
         let state = std::sync::Arc::new(Lookups::default());
         let resting = state.clone();
         let started = Instant::now();
-        let thread = std::thread::spawn(move || rest(&resting, 0, Duration::from_secs(30)));
+        let thread = std::thread::spawn(move || rest(&resting.queue, &resting.wake, &resting.round, 0, Duration::from_secs(30)));
         std::thread::sleep(Duration::from_millis(50));
         {
             let _queue = state.queue.lock().unwrap();
@@ -697,6 +719,6 @@ mod tests {
         state.wake.notify_all();
         thread.join().unwrap();
         assert!(started.elapsed() < Duration::from_secs(10));
-        rest(&state, 1, Duration::from_millis(20));
+        rest(&state.queue, &state.wake, &state.round, 1, Duration::from_millis(20));
     }
 }

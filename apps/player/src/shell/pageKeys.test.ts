@@ -1,6 +1,6 @@
 import { renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { pageKeyFor, usePageKeys } from './pageKeys';
+import { pageBack, pageKeyFor, usePageKeys } from './pageKeys';
 import type { KeyLike } from './shortcuts';
 
 afterEach(() => {
@@ -95,6 +95,35 @@ describe('usePageKeys', () => {
     expect(press('Backspace')).toBe(true);
   });
 
+  it('hands Back on a page with nothing to go back to over, and uses the key only when it is taken', () => {
+    const rootBack = vi.fn(() => true);
+    const view = renderHook(({ taken }) => usePageKeys(taken), { initialProps: { taken: rootBack } });
+    pages('<button id="other">Play</button>');
+    expect(press('Escape')).toBe(false);
+    expect(press('Backspace', document.getElementById('other')!)).toBe(false);
+    // A remote's Back, and a controller's B, arrive as Esc.
+    expect(press('BrowserBack')).toBe(false);
+    expect(rootBack).toHaveBeenCalledTimes(3);
+    // Not taken (the normal window): the key is left alone, as before.
+    const left = vi.fn(() => false);
+    view.rerender({ taken: left });
+    expect(press('Escape')).toBe(true);
+    expect(left).toHaveBeenCalledTimes(1);
+    // With a Back button on the page, that is pressed and nothing is handed over.
+    pages('<button data-back>All films</button>');
+    expect(press('Escape')).toBe(false);
+    expect(left).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves Back to a playing video, which goes back by itself', () => {
+    const rootBack = vi.fn(() => true);
+    renderHook(() => usePageKeys(rootBack));
+    pages('<div class="mp-video"><button>Pause</button></div>');
+    expect(press('Escape')).toBe(true);
+    expect(press('BrowserBack')).toBe(false);
+    expect(rootBack).not.toHaveBeenCalled();
+  });
+
   it('does not go back when something else used the key, or from a Back button that is not shown', () => {
     renderHook(() => usePageKeys());
     pages('<div hidden><button data-back>Back</button></div><button id="other">Play</button>');
@@ -110,6 +139,26 @@ describe('usePageKeys', () => {
     expect(back).not.toHaveBeenCalled();
     press('Escape');
     expect(back).toHaveBeenCalledTimes(1);
+  });
+
+  it('goes back for a button as for the key', () => {
+    pages('<button data-back>Back</button>');
+    const back = vi.fn();
+    document.querySelector('[data-back]')!.addEventListener('click', back);
+    const root = vi.fn(() => true);
+    expect(pageBack(root)).toBe(true);
+    expect(back).toHaveBeenCalledTimes(1);
+    expect(root).not.toHaveBeenCalled();
+    // Nothing open over the page: the way out of Big Picture, when there is one.
+    pages('<button>Play</button>');
+    expect(pageBack(root)).toBe(true);
+    expect(root).toHaveBeenCalledTimes(1);
+    expect(pageBack(() => false)).toBe(false);
+    expect(pageBack()).toBe(false);
+    // A video goes back by itself.
+    pages('<div class="mp-video"></div>');
+    expect(pageBack(root)).toBe(false);
+    expect(root).toHaveBeenCalledTimes(1);
   });
 
   it('puts the focus in the page’s search field with a slash, and types nothing into it', () => {

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, IconPrevious, IconSkip, IconViewList, isBlockingOverlayOpen, PlayerControl, SheetFrame, VideoPlayer } from '@pastel-studio/react';
 import { isDesktop } from '@pastel-studio/desktop';
+import { isBigPicture, leaveBigPicture, useBigPicture } from '../shell/bigPicture';
 import { pageKeyFor } from '../shell/pageKeys';
 import { strings } from '../strings';
 import { engine } from './engine';
@@ -83,9 +84,14 @@ function useWatchingIdle(playing: boolean, held: boolean): boolean {
 /**
  * Full screen, kept by the page's root. The player's own would put a black sheet between the page and the picture,
  * which the engine draws behind the window; the root has none. The stylesheet then spreads the player over the page.
+ *
+ * In Big Picture the window is over the whole screen already, so a video always lies over all of it, with no full
+ * screen of the page's own (leaving that one would take the window out of full screen too). The player's button
+ * then says "exit full screen", and does: it leaves Big Picture.
  */
 function useFullScreen(): { active: boolean; onToggle: () => void; leftAt: { current: number } } {
   const [active, setActive] = useState(false);
+  const bigPicture = useBigPicture();
   // When full screen was last left: the Esc that left it is not also a Back.
   const leftAt = useRef(-Infinity);
   useEffect(() => {
@@ -94,7 +100,7 @@ function useFullScreen(): { active: boolean; onToggle: () => void; leftAt: { cur
       const on = document.fullscreenElement === root;
       if (!on) leftAt.current = performance.now();
       setActive(on);
-      root.classList.toggle('mp-full-screen', on);
+      root.classList.toggle('mp-full-screen', on || isBigPicture());
     };
     document.addEventListener('fullscreenchange', sync);
     return () => {
@@ -103,11 +109,20 @@ function useFullScreen(): { active: boolean; onToggle: () => void; leftAt: { cur
       if (document.fullscreenElement === root) void document.exitFullscreen().catch(() => {});
     };
   }, []);
+  useEffect(() => {
+    if (!bigPicture) return;
+    const root = document.documentElement;
+    root.classList.add('mp-full-screen');
+    return () => {
+      if (document.fullscreenElement !== root) root.classList.remove('mp-full-screen');
+    };
+  }, [bigPicture]);
   const onToggle = useCallback(() => {
-    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+    if (isBigPicture()) void leaveBigPicture();
+    else if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
     else void document.documentElement.requestFullscreen?.().catch(() => {});
   }, []);
-  return { active, onToggle, leftAt };
+  return { active: active || bigPicture, onToggle, leftAt };
 }
 
 /** A key that left full screen may still arrive after it: for this long it does nothing more. */
@@ -132,7 +147,9 @@ export function VideoView({ library = null, onBack }: VideoViewProps) {
   const playback = usePlayback();
   const hole = useRef<HTMLDivElement>(null);
   const player = useRef<HTMLDivElement>(null);
+  const episodesButton = useRef<HTMLButtonElement>(null);
   const [episodes, setEpisodes] = useState(false);
+  const bigPicture = useBigPicture();
   const video = playback.video;
   const ready = playback.pictureReady;
   const { setVideoBox } = playback;
@@ -176,6 +193,13 @@ export function VideoView({ library = null, onBack }: VideoViewProps) {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [episodes, leave, leftAt]);
+
+  // The list of episodes was put away with the focus in it: the button that opened it has it again.
+  const hadEpisodes = useRef(false);
+  useEffect(() => {
+    if (hadEpisodes.current && !episodes && document.activeElement === document.body) episodesButton.current?.focus({ preventScroll: true });
+    hadEpisodes.current = episodes;
+  }, [episodes]);
 
   // The player's own keys (J, L, F, C, 0 to 9) work from the start, without a click on it first.
   useEffect(() => {
@@ -250,7 +274,10 @@ export function VideoView({ library = null, onBack }: VideoViewProps) {
         controls="overlay"
         fill
         autoHide={false}
-        className={idle ? 'mp-video-player is-idle' : 'mp-video-player'}
+        idle={idle}
+        // In Big Picture the arrows are a remote's: up to Back, down to the controls. Elsewhere only a controller's.
+        dpad={bigPicture || undefined}
+        className="mp-video-player"
         ref={player}
         title={series ? video.episodeTitle || strings.videos.episodeNumber(video.episode, video.lastEpisode) : videoName(video)}
         overline={[series?.title, number].filter(Boolean).join(' · ') || (video.part ? strings.videos.partOf(video.part.index + 1, video.part.of) : undefined)}
@@ -263,7 +290,7 @@ export function VideoView({ library = null, onBack }: VideoViewProps) {
         hasNext={!!nextVideo}
         tools={
           series ? (
-            <PlayerControl variant="ghost" size="sm" surface="overlay" label={strings.watch.episodes} pressed={episodes} onClick={() => setEpisodes(!episodes)}>
+            <PlayerControl ref={episodesButton} variant="ghost" size="sm" surface="overlay" label={strings.watch.episodes} pressed={episodes} onClick={() => setEpisodes(!episodes)}>
               <IconViewList size={18} />
             </PlayerControl>
           ) : video.part && previousVideo?.part ? (

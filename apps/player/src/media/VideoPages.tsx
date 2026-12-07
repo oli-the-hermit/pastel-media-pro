@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import {
   Button, EpisodeCard, IconBookmark, IconButton, IconCheck, IconCopy, IconExternal, IconFileVideo, IconInfo, IconMonitor, IconPlay, IconPlaylistAdd, IconSearch, IconSettings,
   IconEdit, IconFileImage, IconLayers, IconRefresh, IconTag, IconTrash, IconViewList, IconViewTiles, IconWarning, iconButtonClass, ListRow, MediaBadge, MediaRow, Menu, PersonCard, Select, TextButton, TitleGrid, TitleHeader, TitleTile, formatBytes, formatDuration, formatTime, formatTimeLeft,
@@ -7,6 +7,7 @@ import {
 import { isDesktop } from '@pastel-studio/desktop';
 import { strings } from '../strings';
 import { useDark } from '../theme';
+import { byRemote, useBigPicture } from '../shell/bigPicture';
 import { useNotify } from '../shell/notify';
 import { useFocuses } from './focus';
 import { markPlays, progressOf, resumePoint, useHistory, type Play } from './history';
@@ -15,9 +16,9 @@ import { QuickMenu, QuickPlay, type OpenAt, type QuickTitle } from './TileQuick'
 import { DetailsDialog } from './DetailsDialog';
 import { EditDialog, type EditTarget } from './EditDialog';
 import { usePoster, usePosters, wantFrames, type LibSeries, type LibVersion, type LibVideo } from './library';
-import { MarkDialog } from './MarkDialog';
 import { MatchDialog, type MatchTarget } from './MatchDialog';
 import type { OrgTitle } from './organise';
+import { useNsfwItem } from './nsfwMenu';
 import { OrganisedChips, useOrganiseDialogs } from './OrganiseDialogs';
 import type { Selecting } from './Selecting';
 import { PicturesDialog } from './PicturesDialog';
@@ -27,6 +28,7 @@ import { openClipPage, setExtra } from './corrections';
 import { usePlayback } from './playback';
 import { languagesOf, quality, versionText } from './quality';
 import { useRemembered } from './remember';
+import { useLatest } from './steady';
 import { filmSaved, isSaved, saveFilm, seriesKey, setSaved, useSaved } from './saved';
 import { RemoveTitle } from './removing';
 import { DoubtNote, VersionsDialog } from './VersionsDialog';
@@ -92,6 +94,8 @@ export function TitlePage({ kind, title, named, facts, badges, languages, keep, 
   backLabel: string;
   children?: ReactNode;
 }) {
+  // What was in use when the page opened: a remote or a controller, or a keyboard and a mouse.
+  const [remote] = useState(byRemote);
   // The large backdrop stands for TMDB's usual one only: a person's own stays as it is.
   const large = info?.backdrop && info.backdropOf === backdrop ? info.backdrop : backdrop;
   const [image, behindLarge, behindUsual, drawn] = usePosters([poster, large, backdrop, info?.logo]);
@@ -113,10 +117,12 @@ export function TitlePage({ kind, title, named, facts, badges, languages, keep, 
       ? [{ key: 'refresh', label: strings.edit.refresh, icon: <IconRefresh size={16} />, onSelect: () => void refreshTitle(match.kind, match.key).then(() => notify(strings.edit.refreshing, 'info'), (e) => notify(strings.match.failed(String(e)), 'error')) }]
       : [];
   const organise = useOrganiseDialogs();
+  const nsfw = useNsfwItem();
   const own: MenuItem[] = organised
     ? [
         { key: 'labels', label: strings.organise.labelsMenu, icon: <IconTag size={16} />, onSelect: () => organise.labels([organised]) },
         { key: 'collections', label: strings.organise.collectionsMenu, icon: <IconLayers size={16} />, onSelect: () => organise.collections([organised]) },
+        ...[nsfw(organised, title)].filter((item): item is MenuItem => !!item),
       ]
     : [];
   // After Choose pictures, before what changes what the title is.
@@ -169,10 +175,12 @@ export function TitlePage({ kind, title, named, facts, badges, languages, keep, 
         ) : undefined}
       </>
     ) : undefined;
+  // With a remote or a controller the page opens with the focus on Play: the way back is one press up.
+  const toPlay = remote && !!play;
   return (
     <div className="mp-page">
       <div>
-        <TextButton onClick={onBack} autoFocus data-back>
+        <TextButton onClick={onBack} autoFocus={!toPlay} data-back>
           {backLabel}
         </TextButton>
       </div>
@@ -199,7 +207,7 @@ export function TitlePage({ kind, title, named, facts, badges, languages, keep, 
         actions={
           play ? (
             <>
-              <Button variant="primary" size="lg" icon={play.icon ?? <IconPlay />} onClick={play.onClick}>
+              <Button variant="primary" size="lg" icon={play.icon ?? <IconPlay />} onClick={play.onClick} autoFocus={toPlay}>
                 {play.label}
               </Button>
               {also}
@@ -507,6 +515,59 @@ export function SeriesTile({ series, history, id, quick, selected, ...rest }: Ti
   );
 }
 
+/** The files whose watch records a title's tile shows: its own, and those of its versions and parts. */
+const watchPaths = (v: LibVideo): string[] => [v.path, ...filesOf(v).map((f) => f.path)];
+/** What was watched of these files is the same in both. */
+const sameWatch = (paths: string[], a: History, b: History) => a === b || paths.every((p) => a.get(p) === b.get(p));
+
+/**
+ * A grid's tile of a film or a clip, drawn again only for what it shows: its own title (the library keeps a title
+ * that did not change as the object it was, `keepSame`), what was watched of its own files, and how the grid shows
+ * it. A frame made for another video, or another title played, leaves it alone: a grid of 1,500 redraws one tile.
+ */
+const GridVideo = memo(
+  function GridVideo({ video, history, shape, current, picking, selected, onPress }: {
+    video: LibVideo;
+    history: History;
+    shape: 'poster' | 'wide';
+    current: boolean;
+    picking: boolean;
+    selected: boolean | undefined;
+    /** Never changes (`useLatest`). */
+    onPress: (video: LibVideo, range: boolean) => void;
+  }) {
+    return (
+      <VideoTile
+        video={video}
+        history={history}
+        shape={shape}
+        subtitle={shape === 'wide' ? clipLine(video) : undefined}
+        current={current}
+        quick={!picking}
+        selected={selected}
+        onClick={(e) => onPress(video, e.shiftKey)}
+      />
+    );
+  },
+  (a, b) =>
+    a.video === b.video && a.shape === b.shape && a.current === b.current && a.picking === b.picking && a.selected === b.selected && a.onPress === b.onPress && sameWatch(watchPaths(b.video), a.history, b.history),
+);
+
+/** A grid's tile of a series, drawn again only for what it shows (see `GridVideo`): what was watched of any of its episodes. */
+const GridSeries = memo(
+  function GridSeries({ series, history, picking, selected, onPress }: {
+    series: LibSeries;
+    history: History;
+    picking: boolean;
+    selected: boolean | undefined;
+    onPress: (series: LibSeries, range: boolean) => void;
+  }) {
+    return <SeriesTile series={series} history={history} quick={!picking} selected={selected} onClick={(e) => onPress(series, e.shiftKey)} />;
+  },
+  (a, b) =>
+    a.series === b.series && a.picking === b.picking && a.selected === b.selected && a.onPress === b.onPress && (a.history === b.history || b.series.episodes.every((e) => sameWatch(watchPaths(e), a.history, b.history))),
+);
+
 /**
  * Films or clips as a grid of posters; one opens on its title page. While several are being chosen (`selecting`), a
  * click ticks a tile instead, with Shift for a range, and the tiles have no actions of their own.
@@ -522,20 +583,11 @@ export function VideoGrid({ videos, history, label, onOpen, selecting, shape = '
 }) {
   const playing = usePlayback().video?.id;
   const picking = selecting?.on ? selecting : undefined;
+  const press = useLatest((v: LibVideo, range: boolean) => (picking ? picking.toggle({ video: v }, range) : onOpen(v)));
   return (
     <TitleGrid shape={shape} aria-label={label}>
       {videos.map((v) => (
-        <VideoTile
-          key={v.id}
-          video={v}
-          history={history}
-          shape={shape}
-          subtitle={shape === 'wide' ? clipLine(v) : undefined}
-          current={playing === v.id}
-          quick={!picking}
-          selected={picking?.has({ video: v })}
-          onClick={(e) => (picking ? picking.toggle({ video: v }, e.shiftKey) : onOpen(v))}
-        />
+        <GridVideo key={v.id} video={v} history={history} shape={shape} current={playing === v.id} picking={!!picking} selected={picking?.has({ video: v })} onPress={press} />
       ))}
     </TitleGrid>
   );
@@ -544,17 +596,11 @@ export function VideoGrid({ videos, history, label, onOpen, selecting, shape = '
 /** Series as a grid of posters; one opens on its title page, or is ticked while several are being chosen. */
 export function SeriesGrid({ series, history, label, onOpen, selecting }: { series: LibSeries[]; history: History; label: string; onOpen: (series: LibSeries) => void; selecting?: Selecting }) {
   const picking = selecting?.on ? selecting : undefined;
+  const press = useLatest((s: LibSeries, range: boolean) => (picking ? picking.toggle({ series: s }, range) : onOpen(s)));
   return (
     <TitleGrid shape="poster" aria-label={label}>
       {series.map((s) => (
-        <SeriesTile
-          key={s.id}
-          series={s}
-          history={history}
-          quick={!picking}
-          selected={picking?.has({ series: s })}
-          onClick={(e) => (picking ? picking.toggle({ series: s }, e.shiftKey) : onOpen(s))}
-        />
+        <GridSeries key={s.id} series={s} history={history} picking={!!picking} selected={picking?.has({ series: s })} onPress={press} />
       ))}
     </TitleGrid>
   );
@@ -583,9 +629,10 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, onSaga,
   const playback = usePlayback();
   const history = useHistory();
   const missing = useMissing();
+  // The browser would open under Big Picture's window: "Open its page" is not shown there.
+  const bigPicture = useBigPicture();
   const [asked, setAsked] = useState<string | null>(null);
   const [details, setDetails] = useState(false);
-  const [marking, setMarking] = useState(false);
   const [editing, setEditing] = useState<EditTarget | null>(null);
   const [picturing, setPicturing] = useState<EditTarget | null>(null);
   const [filing, setFiling] = useState(false);
@@ -647,7 +694,7 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, onSaga,
               {strings.videos.startOver}
             </Button>
           ) : undefined}
-          {video.url && isDesktop() ? (
+          {video.url && isDesktop() && !bigPicture ? (
             <Button size="lg" icon={<IconExternal />} onClick={() => void openClipPage(video.path).catch((e) => notify(strings.clips.pageFailed(String(e)), 'error'))}>
               {strings.clips.openPage}
             </Button>
@@ -675,9 +722,9 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, onSaga,
       onDetails={() => setDetails(true)}
       gear={[
         ...(isClip(video) ? [] : [{ key: 'files', label: strings.versions.menu, icon: <IconCopy size={16} />, onSelect: () => setFiling(true) }]),
-        { key: 'edit', label: strings.edit.details, icon: <IconEdit size={16} />, onSelect: () => setEditing({ kind: 'movie', key: title.path, name: videoName(title) }) },
+        // Its second tab, Type, says what the file is (a film, an episode, a clip, an extra) and where it belongs.
+        { key: 'edit', label: strings.edit.details, icon: <IconEdit size={16} />, onSelect: () => setEditing({ kind: 'movie', key: title.path, name: videoName(title), file: { video } }) },
         { key: 'pictures', label: strings.pictures.menu, icon: <IconFileImage size={16} />, onSelect: () => setPicturing({ kind: 'movie', key: title.path, name: videoName(title) }) },
-        { key: 'mark', label: strings.edit.what, icon: <IconFileVideo size={16} />, onSelect: () => setMarking(true) },
       ]}
       organised={{ video: title }}
       notice={isDesktop() ? <DoubtNote film={title} /> : undefined}
@@ -688,8 +735,7 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, onSaga,
       backLabel={backLabel}
     >
       <DetailsDialog video={details ? video : null} onClose={() => setDetails(false)} />
-      <MarkDialog video={marking ? video : null} onClose={() => setMarking(false)} onDone={onMarked} />
-      <EditDialog target={editing} onClose={() => setEditing(null)} />
+      <EditDialog target={editing} onClose={() => setEditing(null)} onMarked={onMarked} />
       <PicturesDialog target={picturing} onClose={() => setPicturing(null)} />
       <VersionsDialog film={filing ? title : null} onClose={() => setFiling(false)} />
       <RemoveTitle title={removing ? { name: videoName(title), paths: all } : null} onClose={() => setRemoving(false)} />
@@ -780,7 +826,8 @@ export function SeriesTitle({ series, season: asked, backLabel, onBack, onPerson
   const [picturing, setPicturing] = useState<EditTarget | null>(null);
   const [removing, setRemoving] = useState(false);
   /** An episode whose file's details are shown, that is being marked as something else, or whose files are listed. */
-  const [asking, setAsking] = useState<{ about: 'details' | 'mark' | 'files'; episode: LibVideo } | null>(null);
+  const [asking, setAsking] = useState<{ about: 'details' | 'files'; episode: LibVideo } | null>(null);
+  const nsfw = useNsfwItem();
   const info = useTitleInfo('show', series.key, series);
   const saved = useSaved();
   const trying = useTrying();
@@ -922,9 +969,9 @@ export function SeriesTitle({ series, season: asked, backLabel, onBack, onPerson
                       { key: 'watched', label: watched ? strings.mine.markUnwatched : strings.mine.markWatched, icon: <IconCheck size={16} />, onSelect: () => trying(markPlays(copyPaths(e), !watched)) },
                       { key: 'files', label: strings.versions.menu, icon: <IconCopy size={16} />, onSelect: () => setAsking({ about: 'files', episode: e }) },
                       { key: 'details', label: strings.videos.details, icon: <IconInfo size={16} />, onSelect: () => setAsking({ about: 'details', episode: e }) },
-                      { key: 'edit', label: strings.edit.details, icon: <IconEdit size={16} />, onSelect: () => setEditing({ kind: 'episode', key: e.path, name: strings.videos.episodeRow(e.episode, e.episodeTitle, e.lastEpisode) }) },
+                      { key: 'edit', label: strings.edit.details, icon: <IconEdit size={16} />, onSelect: () => setEditing({ kind: 'episode', key: e.path, name: strings.videos.episodeRow(e.episode, e.episodeTitle, e.lastEpisode), file: { video: e, series } }) },
                       { key: 'pictures', label: strings.pictures.menuOne, icon: <IconFileImage size={16} />, onSelect: () => setPicturing({ kind: 'episode', key: e.path, name: strings.videos.episodeRow(e.episode, e.episodeTitle, e.lastEpisode) }) },
-                      { key: 'mark', label: strings.edit.what, icon: <IconSettings size={16} />, onSelect: () => setAsking({ about: 'mark', episode: e }) },
+                      ...[nsfw({ episode: e }, strings.videos.episodeRow(e.episode, e.episodeTitle, e.lastEpisode))].filter((item): item is MenuItem => !!item),
                     ]}
                   />
                 ) : undefined}
@@ -934,11 +981,17 @@ export function SeriesTitle({ series, season: asked, backLabel, onBack, onPerson
         </div>
         )}
       </section>
+      {series.extras?.length ? (
+        <MediaRow title={strings.clips.extras} headingLevel={3}>
+          {series.extras.map((extra) => (
+            <ExtraTile key={extra.id} extra={extra} history={history} />
+          ))}
+        </MediaRow>
+      ) : undefined}
       {info ? <Cast info={info} onOpen={onPerson} /> : undefined}
       <EditDialog target={editing} onClose={() => setEditing(null)} />
       <PicturesDialog target={picturing} onClose={() => setPicturing(null)} />
       <DetailsDialog video={asking?.about === 'details' ? asking.episode : null} onClose={() => setAsking(null)} />
-      <MarkDialog video={asking?.about === 'mark' ? asking.episode : null} series={series} onClose={() => setAsking(null)} />
       <VersionsDialog film={asking?.about === 'files' ? asking.episode : null} series={series} onClose={() => setAsking(null)} />
     </TitlePage>
   );

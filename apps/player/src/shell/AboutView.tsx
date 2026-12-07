@@ -58,6 +58,9 @@ export function AboutView() {
         <img className="mp-about-tmdb" src="tmdb.svg" alt={strings.about.tmdbLogo} width="123" height="16" />
         <p>{strings.about.tmdb}</p>
       </Field>
+      <Field label={strings.about.musicLabel} group>
+        <p>{strings.about.music}</p>
+      </Field>
       <Field label={strings.about.thirdPartyLabel} group>
         <p>{strings.about.libmpv}</p>
         <div className="mp-about-actions">

@@ -5,6 +5,7 @@
  */
 import { useSyncExternalStore } from 'react';
 import { isDesktop } from '@pastel-studio/desktop';
+import { blockedInBigPicture } from '../../shell/bigPicture';
 import { strings } from '../../strings';
 import { libraryChanged } from '../library';
 import type { Filters, MediaKind } from './filters';
@@ -56,24 +57,31 @@ export interface DiscoverStart {
   inside: string | null;
 }
 
-/** Windows' folder dialog: the folder, or `null` when cancelled. */
-export function pickFolder(): Promise<string | null> {
+/**
+ * Windows' folder dialog: the folder, or `null` when cancelled. Like every dialog here, it is not opened in Big
+ * Picture, where it would lie under the window: the person is told, and nothing is picked.
+ */
+export async function pickFolder(): Promise<string | null> {
+  if (blockedInBigPicture()) return null;
   return invoke<string | null>('import_pick_folder', { title: strings.library.addTitle });
 }
 
 /** Windows' file dialog: the media files picked (none when cancelled). */
-export function pickFiles(): Promise<string[]> {
+export async function pickFiles(): Promise<string[]> {
+  if (blockedInBigPicture()) return [];
   return invoke<string[]>('import_pick_files', { title: strings.library.addFilesTitle, audio: strings.player.audioFiles, video: strings.player.videoFiles });
 }
 
 /** Windows' file dialog for one file, under a title of its own: the file picked, or `null` when cancelled. */
 export async function pickFile(title: string): Promise<string | null> {
+  if (blockedInBigPicture()) return null;
   const picked = await invoke<string[]>('import_pick_files', { title, audio: strings.player.audioFiles, video: strings.player.videoFiles });
   return picked[0] ?? null;
 }
 
 /** Windows' folder dialog under a title of its own. */
-export function pickFolderFor(title: string): Promise<string | null> {
+export async function pickFolderFor(title: string): Promise<string | null> {
+  if (blockedInBigPicture()) return null;
   return invoke<string | null>('import_pick_folder', { title });
 }
 

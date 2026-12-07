@@ -228,6 +228,12 @@ body {
   overflow-wrap: anywhere;
 }
 
+/* Under an album's card: what is known of it that the card has no place for. */
+.mp-album-more {
+  margin: 0;
+  padding: 0 var(--ps-space-8);
+}
+
 .mp-episodes-section {
   display: flex;
   flex-direction: column;
@@ -340,6 +346,29 @@ body {
   overflow-wrap: anywhere;
 }
 
+/* What lies over the window for a moment (toasts, the import queue): a box with no box of its own, so that
+   Big Picture can keep the arrows of a remote from stopping on them. */
+.mp-passing {
+  display: contents;
+}
+
+/* Big Picture's two dialogs (the menu that leaves it, the offer when a controller wakes): what they say, then their
+   choices one under the other, so a D-pad goes down through them. */
+.mp-tv-menu {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-12);
+}
+
+.mp-tv-menu p {
+  margin: 0;
+}
+
+.mp-tv-menu-hint {
+  color: var(--ps-text-2);
+  font-size: var(--ps-font-size-sm);
+}
+
 /* Settings → Library: a folder that can't be found stays listed, with a note. */
 .mp-folder-text {
   display: flex;
@@ -391,6 +420,12 @@ body {
   width: calc(var(--ps-space-48) * 2);
 }
 
+/* An album is searched for by its name and its artist: the artist takes a third. */
+.mp-match-search > .mp-match-artist {
+  flex: 0 1 33%;
+  min-width: 0;
+}
+
 .mp-match-list {
   display: flex;
   flex-direction: column;
@@ -421,6 +456,27 @@ body {
   display: flex;
   justify-content: space-between;
   gap: var(--ps-space-8);
+}
+
+/* Settings → Privacy: a plain sentence, and a part with its own heading (the labels, the PIN). */
+.mp-privacy-note {
+  margin: 0;
+  color: var(--ps-text-2);
+  font-size: var(--ps-font-size-sm);
+}
+
+.mp-privacy-part,
+.mp-settings-part {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-12);
+}
+
+.mp-privacy-part h3,
+.mp-settings-part h3 {
+  margin: 0;
+  font-size: var(--ps-font-size-md);
+  font-weight: var(--ps-font-weight-semibold);
 }
 
 /* A settings tab made of two parts (Library: the folders, then the pictures kept). */
@@ -607,6 +663,11 @@ body {
   opacity: 0.6;
 }
 
+/* One whose page on the web opens ("See on IMDb"): it can be pressed. */
+.mp-known-away.mp-known-web {
+  cursor: pointer;
+}
+
 /* An unsure match, said on its own page. */
 .mp-look-note {
   display: flex;
@@ -648,6 +709,11 @@ body {
   overflow: hidden;
   border-radius: var(--ps-radius-sm);
   background: var(--ps-surface-3);
+}
+
+/* An album's cover, where a film has a poster. */
+.mp-look-poster--cover {
+  aspect-ratio: 1;
 }
 
 .mp-look-poster > img {
@@ -1004,6 +1070,23 @@ body {
   margin-inline-start: auto;
 }
 /* The sort: the order in use as plain text with a chevron, no field around it. */
+/* The end of the second line: the size of the tiles (Pastel Studio Pro's slider, as wide as there), then the sort. */
+.mp-page-tail {
+  display: flex;
+  align-items: center;
+  gap: var(--ps-space-16);
+  margin-inline-start: auto;
+}
+.mp-size-slider {
+  display: flex;
+  align-items: center;
+  gap: var(--ps-space-8);
+  width: 180px;
+  color: var(--ps-text-2);
+}
+.mp-size-slider > :last-child {
+  flex: 1;
+}
 .mp-sort {
   display: inline-flex;
   align-items: center;

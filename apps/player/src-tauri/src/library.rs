@@ -26,7 +26,9 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Manager};
 use walkdir::WalkDir;
 
-const FOLDER_COVERS: &[&str] = &["cover.jpg", "folder.jpg", "front.jpg", "album.jpg", "cover.png", "folder.png"];
+pub(crate) const FOLDER_COVERS: &[&str] = &["cover.jpg", "folder.jpg", "front.jpg", "album.jpg", "cover.png", "folder.png"];
+/// How many of an album's songs are opened to look for its cover.
+pub(crate) const COVER_FILES: usize = 3;
 
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -53,6 +55,9 @@ pub struct LibTrack {
 #[serde(rename_all = "camelCase")]
 pub struct LibAlbum {
     pub id: String,
+    /// What it is asked about by, and what is kept about it under (`music_lookup::key`): unlike `id`, the same at
+    /// every start.
+    pub key: String,
     pub title: String,
     pub artist: String,
     pub year: Option<u32>,
@@ -162,6 +167,16 @@ pub struct LibVideo {
     /// Its name and year from before the person's own, when they gave it one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub said: Option<Said>,
+    /// TMDB's "adult" mark (a film's; an episode has none of its own).
+    #[serde(skip)]
+    pub adult: bool,
+    /// Not for every eye: the person said so, or its "adult" mark or age rating does (`privacy`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub nsfw: bool,
+    /// Hidden right now: by one of its labels, or as NSFW while those are hidden. Never sent: a hidden title is
+    /// taken out before the library leaves (`privacy::strip`).
+    #[serde(skip)]
+    pub private: bool,
 }
 
 /// One file of a film that has several.
@@ -286,7 +301,17 @@ pub struct LibSeries {
     /// Its name and year from before the person's own, when they gave it one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub said: Option<Said>,
+    /// As a film's: TMDB's "adult" mark, not for every eye, hidden right now.
+    #[serde(skip)]
+    pub adult: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub nsfw: bool,
+    #[serde(skip)]
+    pub private: bool,
     pub episodes: Vec<LibVideo>,
+    /// The series' extras (a trailer, a making-of): files the person said are its, shown on its page (`clips.rs`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub extras: Vec<LibVideo>,
     /// A frame was asked for its backdrop already and gave none; not for the pages.
     #[serde(skip)]
     pub frame_tried: bool,
@@ -317,7 +342,7 @@ pub struct LibraryState {
     /// Grows at every change: a library built before a change is not kept.
     generation: AtomicU64,
     library: Mutex<Option<Library>>,
-    /// Album id → the files to look in for its cover, and the thumbnail once made.
+    /// Album id → the files to look in for its cover, and the cover's hash in the image cache once it is known.
     cover_sources: Mutex<HashMap<String, Vec<PathBuf>>>,
     covers: Mutex<HashMap<String, Option<String>>>,
 }
@@ -427,12 +452,18 @@ pub fn episode_file(e: &LibVideo) -> Option<crate::numbering::File> {
     Some(crate::numbering::File { id: e.id.strip_prefix('v')?.parse().ok()?, season: e.season, number: e.episode?, last: e.last_episode, title: e.file_title.clone() })
 }
 
+/// Every album's cover is asked for again the next time a page wants it (the cache was cleared: their files are gone).
+pub fn forget_covers(app: &AppHandle) {
+    app.state::<LibraryState>().covers.lock().unwrap().clear();
+}
+
 /// Forgets the library built in memory but keeps the songs' covers: for a change that touches no file (a picture
 /// was made, a title was matched).
 pub fn forget_library(app: &AppHandle) {
     let state = app.state::<LibraryState>();
     state.generation.fetch_add(1, Ordering::SeqCst);
     *state.library.lock().unwrap() = None;
+    crate::privacy::forget(app);
 }
 
 /// Forgets the library built in memory: the next `library_get` reads the database again.
@@ -440,6 +471,7 @@ pub fn invalidate(app: &AppHandle) {
     let state = app.state::<LibraryState>();
     state.generation.fetch_add(1, Ordering::SeqCst);
     *state.library.lock().unwrap() = None;
+    crate::privacy::forget(app);
     state.cover_sources.lock().unwrap().clear();
     state.covers.lock().unwrap().clear();
 }
@@ -541,16 +573,63 @@ fn track_from_name(path: &Path) -> Option<(LibTrack, String)> {
     Some((track, String::new()))
 }
 
+/// What a song's tags say beyond its names (migration 022): its genre, whether its album is marked a compilation,
+/// its label, and the ids MusicBrainz Picard writes, by which an album is known without a search.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TrackTags {
+    pub genre: Option<String>,
+    pub compilation: bool,
+    pub label: Option<String>,
+    /// One edition of the album ("MusicBrainz Album Id").
+    pub mb_release: Option<String>,
+    /// The album itself ("MusicBrainz Release Group Id").
+    pub mb_group: Option<String>,
+    /// The album artist's id, else the song's artist's.
+    pub mb_artist: Option<String>,
+    pub mb_recording: Option<String>,
+    pub mb_track: Option<String>,
+}
+
+/// Whether a text is one of MusicBrainz's ids: 36 characters, hex digits in five groups.
+pub fn is_mbid(s: &str) -> bool {
+    s.len() == 36 && s.bytes().enumerate().all(|(i, b)| if matches!(i, 8 | 13 | 18 | 23) { b == b'-' } else { b.is_ascii_hexdigit() })
+}
+
+fn tag_text(tf: &TaggedFile, get: impl Fn(&Tag) -> Option<&str>) -> Option<String> {
+    Some(text(tf, |t| get(t).map(String::from))).filter(|s| !s.is_empty())
+}
+
+fn track_tags(tf: &TaggedFile) -> TrackTags {
+    // A song by two artists carries two ids: the first is kept. Anything that is not an id is no id.
+    let id = |s: Option<String>| s.and_then(|s| s.split(['/', ';', ',', ' ', '\0']).map(|p| p.trim().to_lowercase()).find(|p| is_mbid(p)));
+    TrackTags {
+        genre: tag_text(tf, |t| t.get_string(ItemKey::Genre)),
+        compilation: tag_text(tf, |t| t.get_string(ItemKey::FlagCompilation)).is_some_and(|v| v != "0"),
+        // An MP3's tag has the label as its publisher (TPUB); the others name it LABEL.
+        label: tag_text(tf, |t| t.get_string(ItemKey::Label)).or_else(|| tag_text(tf, |t| t.get_string(ItemKey::Publisher))),
+        mb_release: id(tag_text(tf, |t| t.get_string(ItemKey::MusicBrainzReleaseId))),
+        mb_group: id(tag_text(tf, |t| t.get_string(ItemKey::MusicBrainzReleaseGroupId))),
+        mb_artist: id(tag_text(tf, |t| t.get_string(ItemKey::MusicBrainzReleaseArtistId))).or_else(|| id(tag_text(tf, |t| t.get_string(ItemKey::MusicBrainzArtistId)))),
+        mb_recording: id(tag_text(tf, |t| t.get_string(ItemKey::MusicBrainzRecordingId))),
+        mb_track: id(tag_text(tf, |t| t.get_string(ItemKey::MusicBrainzTrackId))),
+    }
+}
+
 /// One song's tags and length (cover art skipped), and its album artist. A song whose tags can't be read is named by
 /// its file (`track_from_name`); `None` only for a file that can't be opened or is empty.
 pub(crate) fn read_track(path: &Path) -> Option<(LibTrack, String)> {
+    read_track_full(path).map(|(track, album_artist, _)| (track, album_artist))
+}
+
+/// `read_track`, with what the tags say besides (`TrackTags`); nothing of that for a song named by its file.
+pub(crate) fn read_track_full(path: &Path) -> Option<(LibTrack, String, TrackTags)> {
     let opts = ParseOptions::new().read_cover_art(false);
     let (tf, unplayable) = match Probe::open(path).ok()?.options(opts).read() {
         Ok(tf) => (tf, false),
         // Tags but no readable audio (a downloader left only the tag): keep it, flagged (S6).
         Err(_) => match Probe::open(path).ok()?.options(ParseOptions::new().read_cover_art(false).read_properties(false).parsing_mode(ParsingMode::Relaxed)).read() {
             Ok(tf) => (tf, true),
-            Err(_) => return track_from_name(path),
+            Err(_) => return track_from_name(path).map(|(track, album_artist)| (track, album_artist, TrackTags::default())),
         },
     };
     let stem = path.file_stem()?.to_string_lossy().to_string();
@@ -571,7 +650,7 @@ pub(crate) fn read_track(path: &Path) -> Option<(LibTrack, String)> {
         added_at: 0,
         missing: false,
     };
-    Some((track, if album_artist.is_empty() { artist } else { album_artist }))
+    Some((track, if album_artist.is_empty() { artist } else { album_artist }, track_tags(&tf)))
 }
 
 /// A video as the pages group it: movie or episode, and for an episode the show's folder (above a season folder)
@@ -625,7 +704,7 @@ pub fn assemble(roots: Vec<String>, audio: Vec<(LibTrack, String)>, mut videos: 
         let first = &tracks[0];
         let several = tracks.iter().any(|t| !t.artist.eq_ignore_ascii_case(&first.artist));
         let artist = if compilation && several { String::new() } else { tracks.iter().map(|t| t.artist.clone()).find(|a| !a.is_empty()).unwrap_or_default() };
-        let mut album = LibAlbum { id: id.clone(), title: first.album.clone(), artist, year: tracks.iter().find_map(|t| t.year), track_ids: vec![] };
+        let mut album = LibAlbum { id: id.clone(), key: crate::music_lookup::key(&artist, &first.album), title: first.album.clone(), artist, year: tracks.iter().find_map(|t| t.year), track_ids: vec![] };
         sources.insert(id.clone(), tracks.iter().map(|t| PathBuf::from(&t.path)).collect::<Vec<_>>());
         for (j, mut t) in tracks.into_iter().enumerate() {
             if t.id.is_empty() {
@@ -1022,6 +1101,9 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
                     saga: None,
                     original_title: None,
                     said: None,
+                    adult: false,
+                    nsfw: false,
+                    private: false,
                 },
                 kind,
                 // A person's own name for the show is over its folder's.
@@ -1044,7 +1126,16 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
     crate::clips::apply(conn, &mut lib)?;
     // What the person wrote or picked themselves is over all of it.
     crate::edits::apply(conn, &mut lib)?;
-    // An album with no year in its tags takes the one found online with its cover.
+    // What is not for every eye, and what is hidden for now: after the edits, an age rating may be the person's own.
+    crate::privacy::describe(conn, &mut lib)?;
+    // An album with no year in its tags takes the year the album it was matched with first came out, else the one
+    // found online with its cover. A year the files name is never replaced.
+    if lib.albums.iter().any(|a| a.year.is_none()) {
+        let first: HashMap<String, u32> = crate::music_lookup::first_years(conn)?.into_iter().collect();
+        for a in lib.albums.iter_mut().filter(|a| a.year.is_none()) {
+            a.year = first.get(&a.key).copied();
+        }
+    }
     if lib.albums.iter().any(|a| a.year.is_none()) {
         let years: HashMap<String, u32> = conn
             .prepare("SELECT key, year FROM album_art WHERE year IS NOT NULL")?
@@ -1407,7 +1498,7 @@ pub async fn library_get(app: AppHandle) -> Result<Library, String> {
     }
     if let Some(l) = state.library.lock().unwrap().clone() {
         crate::perf::library_asked(&app, true);
-        return Ok(l);
+        return Ok(crate::privacy::strip(&app, l));
     }
     crate::perf::library_asked(&app, false);
     let began = std::time::Instant::now();
@@ -1420,17 +1511,26 @@ pub async fn library_get(app: AppHandle) -> Result<Library, String> {
     })
     .await
     .map_err(|e| e.to_string())??;
-    crate::perf::library_read(&app, began, lib.tracks.len(), lib.movies.len(), lib.series.len());
     // The library changed while this was read: the page asks again for the new one, so this one is not kept.
     if state.generation.load(Ordering::SeqCst) == generation {
+        // Covers kept for albums that are gone leave the cache, behind everything else.
+        let (app3, albums) = (app.clone(), sources.clone());
+        tauri::async_runtime::spawn_blocking(move || crate::covers::after_library(&app3, &albums));
         *state.cover_sources.lock().unwrap() = sources;
         *state.library.lock().unwrap() = Some(lib.clone());
+        crate::privacy::keep(&app, &lib);
         // What it still lacks a picture for is made behind everything else, from the videos themselves; titles not
         // asked about yet are looked up, when the person switched that on.
         crate::frames::after_library(&app, &lib);
         crate::online_work::after_library(&app, &lib);
+        crate::music_work::after_library(&app, &lib);
         crate::tech::after_library(&app);
+        crate::music_tags::after_library(&app);
     }
+    // The page gets it without what is hidden; the work above was given all of it. The speed report counts what
+    // the page was given, so its numbers tell nothing either.
+    let lib = crate::privacy::strip(&app, lib);
+    crate::perf::library_read(&app, began, lib.tracks.len(), lib.movies.len(), lib.series.len());
     Ok(lib)
 }
 
@@ -1439,8 +1539,9 @@ pub fn video_id(conn: &Connection, path: &str) -> Result<i64, String> {
     conn.query_row("SELECT f.id FROM files f JOIN videos v ON v.file_id = f.id WHERE f.path = ?1", [path], |r| r.get(0)).map_err(|_| "this file is not in the library".to_string())
 }
 
-fn cover_bytes(files: &[PathBuf]) -> Option<Vec<u8>> {
-    for f in files.iter().take(3) {
+/// An album's cover as it is in its files: the first embedded picture of its first songs, or a cover image in their folder.
+pub(crate) fn cover_bytes(files: &[PathBuf]) -> Option<Vec<u8>> {
+    for f in files.iter().take(COVER_FILES) {
         let tf = Probe::open(f).ok().and_then(|p| p.options(ParseOptions::new().read_properties(false)).read().ok());
         if let Some(tf) = tf {
             let pics: Vec<_> = tf.tags().iter().flat_map(|t| t.pictures()).collect();
@@ -1455,7 +1556,9 @@ fn cover_bytes(files: &[PathBuf]) -> Option<Vec<u8>> {
     std::fs::read(found.path()).ok()
 }
 
-/// An album's cover as a 256 px JPEG: its first embedded picture, or a cover image in its folder.
+/// An album's cover as a 256 px JPEG: its first embedded picture, or a cover image in its folder. For what is not
+/// in the library (a song opened from Windows, the web version's test library); the library's covers are kept
+/// (`covers.rs`).
 pub fn cover_thumbnail(files: &[PathBuf]) -> Option<Vec<u8>> {
     let img = image::load_from_memory(&cover_bytes(files)?).ok()?;
     let thumb = image::DynamicImage::ImageRgb8(img.thumbnail(256, 256).to_rgb8());
@@ -1464,27 +1567,27 @@ pub fn cover_thumbnail(files: &[PathBuf]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// An album's cover as a small JPEG data URL (256 px), or nothing. Made once per album: from its files or folder,
-/// or else the one found online before (`musicbrainz.rs`; an album with neither may be looked up there, when the
-/// person switched that on).
+/// An album's cover, or nothing: the hash of a picture in the image cache, which the window asks for at the
+/// pictures' address like a poster (`art.rs`). It is the album's own (from its files or folder; made once and
+/// kept, `covers.rs`), or else the one found online before (`musicbrainz.rs`; an album with neither may be looked up
+/// there, when the person switched that on). Asked once per album and session.
 #[tauri::command]
 pub async fn library_cover(app: AppHandle, state: tauri::State<'_, LibraryState>, album_id: String) -> Result<Option<String>, String> {
     if let Some(c) = state.covers.lock().unwrap().get(&album_id) {
         return Ok(c.clone());
     }
     let files = state.cover_sources.lock().unwrap().get(&album_id).cloned().unwrap_or_default();
-    let url = match cover_url(files).await? {
-        Some(own) => Some(own),
-        None => {
-            let (app, id) = (app.clone(), album_id.clone());
-            tauri::async_runtime::spawn_blocking(move || crate::musicbrainz::cover_for(&app, &id)).await.map_err(|e| e.to_string())?
-        }
-    };
-    state.covers.lock().unwrap().insert(album_id, url.clone());
-    Ok(url)
+    let (app2, id) = (app.clone(), album_id.clone());
+    let hash = tauri::async_runtime::spawn_blocking(move || crate::covers::own(&app2, &files).or_else(|| crate::musicbrainz::cover_for(&app2, &id))).await.map_err(|e| e.to_string())?;
+    // "None" is kept only while the library is in memory: an album asked about in the moment between a change and
+    // the next reading of the library is not known by its names yet, and must be asked again, not left without a cover.
+    if hash.is_some() || state.library.lock().unwrap().is_some() {
+        state.covers.lock().unwrap().insert(album_id, hash.clone());
+    }
+    Ok(hash)
 }
 
-/// A cover as a small JPEG data URL, made off the window's thread.
+/// A cover as a small JPEG data URL, made off the window's thread: for a song that is not in the library.
 pub async fn cover_url(files: Vec<PathBuf>) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         cover_thumbnail(&files).map(|jpg| format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(jpg)))

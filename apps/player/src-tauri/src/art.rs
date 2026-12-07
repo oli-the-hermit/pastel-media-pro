@@ -3,7 +3,8 @@
 //!
 //! The window asks for a picture by its hash at an address of the app's own (`pmp-art`): nothing but a hash is
 //! accepted, so no path of the computer can be named. A hash is its content: the window may keep it for good. Large
-//! pictures have a small copy beside them ("<hash>-s.jpg") for tiles.
+//! pictures have a small copy beside them ("<hash>-s.jpg") for tiles, and a medium one ("<hash>-m.jpg"), made the
+//! first time it is asked for, for tiles on a TV or a dense screen, where the small one would be drawn larger than it is.
 
 use crate::db::{self, Db};
 use crate::online::{self, Failure, Http};
@@ -12,7 +13,7 @@ use image::DynamicImage;
 use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -56,9 +57,44 @@ pub fn write(cache: &Path, hash: &str, kind: &str, bytes: &[u8], img: &DynamicIm
     Some(total)
 }
 
+/// How wide a medium copy is, by the picture's shape: a poster, or a backdrop or an episode's picture. Twice the
+/// small copy.
+fn medium_width(width: u32, height: u32) -> u32 {
+    if height > width {
+        684
+    } else {
+        960
+    }
+}
+
+/// A picture's medium copy, made the first time it is asked for and written beside the picture. Nothing when the
+/// whole picture is the one to show: it is hardly larger than the copy would be, or it is not a JPEG.
+fn medium(cache: &Path, hash: &str) -> Option<Vec<u8>> {
+    static PARTS: AtomicU64 = AtomicU64::new(0);
+    let file = cache.join(format!("{hash}-m.jpg"));
+    if let Ok(bytes) = std::fs::read(&file) {
+        return Some(bytes);
+    }
+    let full = cache.join(format!("{hash}.jpg"));
+    // Its size is read from its first bytes: most pictures are not large enough, and are not opened for that.
+    let (w, h) = image::ImageReader::open(&full).ok()?.with_guessed_format().ok()?.into_dimensions().ok()?;
+    let width = medium_width(w, h);
+    if w <= width + width / 4 {
+        return None;
+    }
+    let img = image::load_from_memory(&std::fs::read(&full).ok()?).ok()?;
+    let copy = jpeg(&img.resize(width, u32::MAX, image::imageops::FilterType::Triangle), 82)?;
+    // Whole or not at all (two tiles may ask at the same moment): written under another name, then given its own.
+    let part = cache.join(format!("{hash}-m.{}.part", PARTS.fetch_add(1, Ordering::Relaxed)));
+    if std::fs::write(&part, &copy).is_ok() && std::fs::rename(&part, &file).is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    Some(copy)
+}
+
 /// Removes a picture's files.
 pub fn remove(cache: &Path, hash: &str) {
-    for name in [format!("{hash}.jpg"), format!("{hash}-s.jpg"), format!("{hash}.png")] {
+    for name in [format!("{hash}.jpg"), format!("{hash}-s.jpg"), format!("{hash}-m.jpg"), format!("{hash}.png")] {
         let _ = std::fs::remove_file(cache.join(name));
     }
 }
@@ -67,20 +103,24 @@ pub fn is_hash(text: &str) -> bool {
     text.len() == 32 && text.chars().all(|c| c.is_ascii_hexdigit())
 }
 
-/// A picture's bytes and type, by what the window asks ("<hash>" or "<hash>-s"); nothing for anything else.
+/// A picture's bytes and type, by what the window asks ("<hash>", "<hash>-s" or "<hash>-m"); nothing for anything
+/// else. A picture with no copy of the size asked is answered whole.
 pub fn read(cache: &Path, asked: &str) -> Option<(Vec<u8>, &'static str)> {
-    let (hash, small) = match asked.strip_suffix("-s") {
-        Some(hash) => (hash, true),
-        None => (asked, false),
+    let (hash, step) = match (asked.strip_suffix("-s"), asked.strip_suffix("-m")) {
+        (Some(hash), _) => (hash, 's'),
+        (_, Some(hash)) => (hash, 'm'),
+        _ => (asked, ' '),
     };
     if !is_hash(hash) {
         return None;
     }
     let file = |name: String| std::fs::read(cache.join(name)).ok();
-    small
-        .then(|| file(format!("{hash}-s.jpg")))
-        .flatten()
-        .or_else(|| file(format!("{hash}.jpg")))
+    let copy = match step {
+        's' => file(format!("{hash}-s.jpg")),
+        'm' => medium(cache, hash),
+        _ => None,
+    };
+    copy.or_else(|| file(format!("{hash}.jpg")))
         .map(|b| (b, "image/jpeg"))
         .or_else(|| file(format!("{hash}.png")).map(|b| (b, "image/png")))
 }
@@ -100,7 +140,19 @@ pub fn answer(app: &AppHandle, path: &str) -> Option<(Vec<u8>, &'static str)> {
     if let Some(sheet) = asked.strip_prefix("scrub/") {
         return crate::scrub::read(app, sheet);
     }
-    read(&images_dir(app), asked)
+    let cache = images_dir(app);
+    let fresh = asked.strip_suffix("-m").filter(|hash| is_hash(hash)).map(|hash| (hash.to_string(), cache.join(format!("{hash}-m.jpg")))).filter(|(_, file)| !file.exists());
+    let found = read(&cache, asked);
+    // A medium copy made just now counts in what the cache holds. Noted behind the answer, which does not wait for it.
+    if let Some((hash, size)) = fresh.and_then(|(hash, file)| Some((hash, std::fs::metadata(file).ok()?.len()))) {
+        let app = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            if let Ok(conn) = app.state::<Db>().conn() {
+                let _ = conn.execute("UPDATE images SET bytes = bytes + ?1 WHERE hash = ?2", params![size as i64, hash]);
+            }
+        });
+    }
+    found
 }
 
 pub fn images_dir(app: &AppHandle) -> PathBuf {
@@ -345,6 +397,36 @@ mod tests {
         remove(&dir, hash);
         assert!(read(&dir, hash).is_none() && !dir.join(format!("{hash}-s.jpg")).exists());
         assert!(image::load_from_memory(&ping().unwrap()).is_ok_and(|p| (p.width(), p.height()) == (1, 1)), "the ping is a picture");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_tile_on_a_tv_gets_a_medium_copy_made_when_it_is_first_asked_for() {
+        let dir = cache("medium");
+        let wide_of = |hash: &str, step: &str| image::load_from_memory(&read(&dir, &format!("{hash}{step}")).unwrap().0).unwrap().width();
+        let keep = |hash: &str, kind: &str, img: &DynamicImage| write(&dir, hash, kind, &jpeg(img, 86).unwrap(), img, "jpg").unwrap();
+        // A person's own large poster, and a backdrop as TMDB gives it
+        let (poster, backdrop) = ("11111111111111111111111111111111", "22222222222222222222222222222222");
+        keep(poster, "poster", &picture(1400, 2100));
+        keep(backdrop, "backdrop", &picture(1280, 720));
+        assert!(!dir.join(format!("{poster}-m.jpg")).exists(), "not made before it is asked for");
+        assert_eq!([wide_of(poster, "-s"), wide_of(poster, "-m"), wide_of(poster, "")], [342, 684, 1400]);
+        assert_eq!([wide_of(backdrop, "-s"), wide_of(backdrop, "-m"), wide_of(backdrop, "")], [480, 960, 1280]);
+        // Made once: the second time it is the file that was written
+        let made = std::fs::read(dir.join(format!("{poster}-m.jpg"))).unwrap();
+        assert_eq!(read(&dir, &format!("{poster}-m")).unwrap().0, made);
+        assert!(std::fs::read_dir(&dir).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().ends_with(".part")));
+        // One that is hardly larger is shown whole (TMDB's poster, 780 wide), and so is a see-through logo
+        let (usual, logo) = ("33333333333333333333333333333333", "44444444444444444444444444444444");
+        keep(usual, "poster", &picture(780, 1170));
+        assert_eq!(wide_of(usual, "-m"), 780);
+        assert!(!dir.join(format!("{usual}-m.jpg")).exists());
+        write(&dir, logo, "logo", b"png", &picture(2000, 500), "png").unwrap();
+        assert_eq!(read(&dir, &format!("{logo}-m")), Some((b"png".to_vec(), "image/png")));
+        assert!(read(&dir, "-m").is_none() && read(&dir, "../secret-m").is_none());
+        // Its copies go with it
+        remove(&dir, poster);
+        assert!(!dir.join(format!("{poster}-m.jpg")).exists() && read(&dir, &format!("{poster}-m")).is_none());
         std::fs::remove_dir_all(dir).ok();
     }
 

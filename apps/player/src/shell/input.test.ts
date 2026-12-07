@@ -1,8 +1,12 @@
 import { renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { PAD_SEEK_S, runIntent, suspendPad, usePadInput, type PadActions } from './input';
+import { PAD_SEEK_S, padRoot, runIntent, suspendPad, usePadInput, type PadActions } from './input';
+
+const bigPicture = vi.hoisted(() => ({ on: false }));
+vi.mock('./bigPicture', () => ({ isBigPicture: () => bigPicture.on }));
 
 afterEach(() => {
+  bigPicture.on = false;
   document.body.innerHTML = '';
   document.documentElement.removeAttribute('data-ps-input');
   vi.unstubAllGlobals();
@@ -23,6 +27,55 @@ const actions = (over: Partial<PadActions> = {}): PadActions => ({
 const page = (html: string) => {
   document.body.innerHTML = `<section data-mp-page="active">${html}</section>`;
 };
+
+/** jsdom lays nothing out: says where an element is, so that the arrows can stop on it. */
+const place = (el: Element, top: number) => {
+  el.getBoundingClientRect = () => ({ left: 0, right: 400, top, bottom: top + 40, width: 400, height: 40, x: 0, y: top, toJSON: () => ({}) });
+  return el as HTMLElement;
+};
+
+describe('padRoot', () => {
+  const shell = (pageHtml: string) => {
+    document.body.innerHTML = `<div data-mp-shell><nav><button id="back">Back</button></nav><main><section data-mp-page="active">${pageHtml}</section></main></div>`;
+    place(document.getElementById('back')!, 0);
+    return { shell: document.querySelector('[data-mp-shell]'), page: document.querySelector('[data-mp-page]') };
+  };
+
+  it('is the page that shows in the normal window', () => {
+    const { page } = shell('<button id="tile">Heat</button>');
+    expect(padRoot()).toBe(page);
+  });
+
+  it('is the whole window in Big Picture, and the page for a first press with the focus nowhere', () => {
+    bigPicture.on = true;
+    const parts = shell('<button id="tile">Heat</button>');
+    const tile = place(document.getElementById('tile')!, 100);
+    // Nothing has the focus: the first press goes to the page, not to the bar over it.
+    expect(padRoot()).toBe(parts.page);
+    tile.focus();
+    expect(padRoot()).toBe(parts.shell);
+    document.getElementById('back')!.focus();
+    expect(padRoot()).toBe(parts.shell);
+  });
+
+  it('is the whole window for a page with nothing to stop on, and the page alone for a video', () => {
+    bigPicture.on = true;
+    const empty = shell('<p>Nothing is playing.</p>');
+    expect(padRoot()).toBe(empty.shell);
+    const watching = shell('<div class="mp-video"><button id="play">Play</button></div>');
+    place(document.getElementById('play')!, 100).focus();
+    expect(padRoot()).toBe(watching.page);
+  });
+
+  it('walks from a page up to the bar with a D-pad in Big Picture', () => {
+    bigPicture.on = true;
+    shell('<button id="tile">Heat</button>');
+    place(document.getElementById('tile')!, 100).focus();
+    // No page of React's here to move the focus for the key: the intent does it, in the whole window.
+    expect(runIntent('up', actions())).toBe(true);
+    expect(document.activeElement).toBe(document.getElementById('back'));
+  });
+});
 
 describe('runIntent', () => {
   it('presses what has the focus with A, and plays or pauses with the focus nowhere', () => {
@@ -159,5 +212,35 @@ describe('usePadInput', () => {
     expect(frames).toHaveLength(0);
     // With no app listening there is nothing to suspend.
     expect(suspendPad()).toBeTypeOf('function');
+  });
+
+  it('asks first whether the press is taken (the offer of Big Picture), and then does nothing else', () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => frames.push(run));
+    vi.stubGlobal('cancelAnimationFrame', () => {
+      frames.length = 0;
+    });
+    const buttons = Array.from({ length: 17 }, () => ({ pressed: false, value: 0 }));
+    const pad = { index: 0, connected: true, mapping: 'standard', buttons, axes: [0, 0, 0, 0] };
+    vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { getGamepads: () => [pad] }));
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    const press = (button: number, at: number) => {
+      buttons[button] = { pressed: true, value: 1 };
+      frames.shift()!(at);
+      buttons[button] = { pressed: false, value: 0 };
+      frames.shift()!(at + 16);
+    };
+    // Taken the first time only.
+    const woke = vi.fn().mockReturnValueOnce(true).mockReturnValue(false);
+    const app = actions({ woke });
+    const view = renderHook(() => usePadInput(app));
+    frames.shift()!(0);
+    press(7, 16);
+    expect(woke).toHaveBeenCalledTimes(1);
+    expect(app.skip).not.toHaveBeenCalled();
+    press(7, 48);
+    expect(woke).toHaveBeenCalledTimes(2);
+    expect(app.skip).toHaveBeenCalledWith(PAD_SEEK_S);
+    view.unmount();
   });
 });
