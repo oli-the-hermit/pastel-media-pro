@@ -50,7 +50,7 @@ pub struct Score {
 }
 
 /// How much two names have in common, 0 to 1: their shared words, twice, over all their words.
-fn overlap(a: &str, b: &str) -> f64 {
+pub(crate) fn overlap(a: &str, b: &str) -> f64 {
     let (a, mut b) = (parse::words(a), parse::words(b));
     let all = a.len() + b.len();
     if all == 0 {

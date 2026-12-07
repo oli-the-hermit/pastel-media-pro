@@ -26,6 +26,7 @@ pub mod musicbrainz;
 pub mod online;
 pub mod online_work;
 mod look;
+mod music_score;
 mod music_tags;
 mod numbering;
 mod open;
