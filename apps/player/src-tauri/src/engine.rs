@@ -183,10 +183,12 @@ pub(crate) mod mpv {
         /// Reads mpv's events on a thread of its own (the only reader, as mpv requires) and reports each file that
         /// ended in an error, with mpv's reason ("unrecognized file format", "loading failed"…). The handle outlives
         /// the thread: the engine is never destroyed while the app runs.
-        pub fn watch_errors(&self, on_error: impl Fn(String) + Send + 'static) {
+        /// `on_event` hears every event's number (the steps of a file's start, for `perf.rs`).
+        pub fn watch_errors(&self, on_error: impl Fn(String) + Send + 'static, on_event: impl Fn(c_int) + Send + 'static) {
             let (h, wait, describe) = (self.h as usize, self.wait_event, self.error_string);
             std::thread::spawn(move || loop {
                 let e = unsafe { &*wait(h as *mut c_void, -1.0) };
+                on_event(e.event_id);
                 match e.event_id {
                     EVENT_SHUTDOWN => break,
                     EVENT_END_FILE if !e.data.is_null() => {
@@ -575,12 +577,34 @@ fn ensure(app: &AppHandle, engine: &Engine) -> Result<(), String> {
     let hwnd = win.hwnd().map_err(|e| e.to_string())?.0 as isize;
     let mpv = mpv::Mpv::new(&dll, mpv::Output::Window(hwnd))?;
     let (last, failed) = (engine.last_path.clone(), engine.load_error.clone());
-    mpv.watch_errors(move |reason| {
-        let mut slot = failed.lock().unwrap();
-        *slot = Some(next_load_error(slot.as_ref(), last.lock().unwrap().clone(), reason));
-    });
+    let marks = app.clone();
+    mpv.watch_errors(
+        move |reason| {
+            let mut slot = failed.lock().unwrap();
+            *slot = Some(next_load_error(slot.as_ref(), last.lock().unwrap().clone(), reason));
+        },
+        move |id| crate::perf::event(&marks, id),
+    );
     *slot = Some(mpv);
     Ok(())
+}
+
+/// What the picture of the open file is: its codec, its size, and what decodes it ("no": the processor). For the
+/// speed report; nothing when no engine runs.
+pub(crate) fn picture_facts(app: &AppHandle) -> Option<(String, u32, u32, String)> {
+    #[cfg(windows)]
+    {
+        let engine = app.state::<Engine>();
+        let guard = engine.mpv.lock().unwrap();
+        let m = guard.as_ref()?;
+        let g = |k: &str| m.get(k).unwrap_or_default();
+        Some((g("video-format"), g("width").parse().unwrap_or(0), g("height").parse().unwrap_or(0), g("hwdec-current")))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+        None
+    }
 }
 
 /// For the debug bridge, which has no window: an engine that shows and plays nothing, so the player can be tried.
@@ -590,7 +614,12 @@ pub fn start_unseen(app: &AppHandle) {
     {
         let engine = app.state::<Engine>();
         match reading_engine(app) {
-            Ok(m) => *engine.mpv.lock().unwrap() = Some(m),
+            Ok(m) => {
+                // Its events are read too, so a start's steps can be measured from a browser.
+                let marks = app.clone();
+                m.watch_errors(|_| {}, move |id| crate::perf::event(&marks, id));
+                *engine.mpv.lock().unwrap() = Some(m);
+            }
             Err(e) => *engine.error.lock().unwrap() = Some(e),
         }
     }
@@ -640,6 +669,7 @@ pub async fn engine_load(
     paused: Option<bool>,
     languages: Option<Languages>,
 ) -> Result<(), String> {
+    let begun = std::time::Instant::now();
     // A file that moved or sits on a drive that isn't connected: the page offers to find it ("file-missing" is the
     // word it knows this by).
     if !std::path::Path::new(&path).is_file() {
@@ -659,6 +689,9 @@ pub async fn engine_load(
         }
         *engine.last_path.lock().unwrap() = path.clone();
         let languages = languages.unwrap_or_default();
+        // The start is marked before mpv is asked, so none of its events is missed (`perf.rs`).
+        let perf = app.state::<crate::perf::Perf>();
+        perf.marks.lock().unwrap().begin(begun, &path, start.is_some_and(|s| s > 0.0));
         let rc = engine.mpv.lock().unwrap().as_ref().map_or(-1, |m| {
             // A track picked for the file before this one says nothing about this one.
             m.set("aid", "auto");
@@ -670,8 +703,10 @@ pub async fn engine_load(
             m.load(&path, start, paused.unwrap_or(false))
         });
         if rc < 0 {
+            perf.marks.lock().unwrap().cancel();
             return Err(format!("loadfile failed ({rc})"));
         }
+        perf.marks.lock().unwrap().asked();
         let parent = app.get_webview_window("main").and_then(|w| w.hwnd().ok()).map_or(0, |h| h.0 as isize);
         std::thread::spawn(move || {
             for _ in 0..50 {
@@ -685,7 +720,7 @@ pub async fn engine_load(
     }
     #[cfg(not(windows))]
     {
-        let _ = (app, engine, opened, start, paused, languages);
+        let _ = (app, engine, opened, start, paused, languages, begun);
         Err("playback is Windows-only for now".into())
     }
 }

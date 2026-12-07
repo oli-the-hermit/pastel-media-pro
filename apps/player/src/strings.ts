@@ -173,6 +173,48 @@ export const strings = {
     showLgpl: 'LGPL 2.1 text',
     textMissing: 'This text could not be loaded. It is also in the app’s source repository, under apps/player/public/licenses.',
   },
+  /**
+   * Speed and input (perf.ts, About): the two tools for tuning the app, and the lines of the report they make. The
+   * report is read by whoever tunes the app, so its lines are terse; it holds numbers only.
+   */
+  speed: {
+    label: 'Speed and input',
+    hint: 'For tuning the app: how long things took since it started, and which keys and controllers reach it. Numbers only, no file names or titles.',
+    copy: 'Copy speed report',
+    copied: 'Speed report copied',
+    copyFailed: 'The report could not be copied: select it below instead',
+    test: 'Test keys and controller',
+    testHint: 'Press keys, and buttons on a controller or a remote. What arrives is listed here and added to the speed report.',
+    focus: (has: boolean) => (has ? 'This window has the keyboard.' : 'This window does not have the keyboard: click it first.'),
+    keysSeen: 'Keys',
+    noKeys: 'None yet',
+    padsSeen: 'Controllers',
+    noPad: 'None yet: press a button on it',
+    padNow: (id: string, mapping: string, pressed: string, axes: string) => `${id} (${mapping}); pressed: ${pressed || 'none'}; axes: ${axes}`,
+    title: (version: string, at: string) => `Pastel Media Pro speed report (${version}, ${at} UTC)`,
+    computer: (cores: number, gb: number, size: string, zoom: number) => `Computer: ${cores} cores, ${gb} GB; window ${size} at ${zoom}x`,
+    launch: (paint: string, fromStart: string) => `Start: first paint ${paint} ms; ${fromStart} ms from the program's start`,
+    library: (videos: number, songs: number, asks: number, kept: number, ms: string, rustMs: string, mb: string) =>
+      `Library: ${videos} films and series, ${songs} songs; asked ${asks} ${asks === 1 ? 'time' : 'times'} (${kept} answered from memory); last read ${ms} ms in the window, ${rustMs} ms from the database; ${mb} MB as text`,
+    libraryAll: (list: string) => `  every read, ms: ${list}`,
+    starts: (count: number) => `Starts (the newest ${count}):`,
+    startWhat: (kind: string, codec: string, width: number, height: number, drive: string, resumed: boolean, hwdec: string) =>
+      `${kind} ${codec || '?'} ${width}x${height}, ${drive}, ${resumed ? 'resumed' : 'from its start'}, decoded by ${hwdec || '?'}`,
+    startUnknown: 'not known to the engine',
+    startWindow: (reads: string, answer: string, seen: string) => `window: play to ask ${reads}, ask to answer ${answer}, play to picture seen ${seen}`,
+    startEngine: (checked: string, asked: string, started: string, loaded: string, picture: string, shown: string) =>
+      `engine: checks ${checked}, asked ${asked}, file begun ${started}, headers read ${loaded}, picture set up ${picture}, first frame ${shown}`,
+    pictures: (count: number, median: string, most: string, slowest: string, busiest: number) =>
+      `Pictures in the window: ${count}; half under ${median} ms, 95% under ${most} ms, slowest ${slowest} ms; most in one second ${busiest}`,
+    picturesServed: (count: number, small: number, sheets: number, missing: number, mb: string, each: string, slowest: string) =>
+      `Pictures served: ${count} (${small} small, ${sheets} timeline sheets, ${missing} not there), ${mb} MB; ${each} ms each, slowest ${slowest} ms`,
+    scrolling: (seconds: string, frames: number, late: string, veryLate: string, worst: string, stops: number, longTasks: number) =>
+      `Scrolling: ${seconds} s, ${frames} frames; ${late}% over 25 ms, ${veryLate}% over 50 ms, worst ${worst} ms; stops of a second or more ${stops}; long tasks ${longTasks}`,
+    keys: (list: string) => `Keys seen: ${list || 'none'}`,
+    noPads: 'Controllers seen: none',
+    pads: (list: string) => `Controllers seen: ${list}`,
+    pad: (id: string, mapping: string, buttons: number, axes: number, pressed: string) => `${id} (${mapping}, ${buttons} buttons, ${axes} axes; pressed ${pressed || 'none'})`,
+  },
   settings: {
     ariaLabel: 'Settings',
     tabs: {

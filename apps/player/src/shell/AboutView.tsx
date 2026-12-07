@@ -1,7 +1,10 @@
 import { useState } from 'react';
 import { Button, Field } from '@pastel-studio/react';
 import { version } from '../../package.json';
+import { speedReport } from '../perf';
 import { strings } from '../strings';
+import { InputTest } from './InputTest';
+import { useNotify } from './notify';
 
 /** The texts shipped in public/licenses (written by scripts/release/notices.ts). */
 const TEXTS = {
@@ -26,6 +29,19 @@ export function AboutView() {
         () => setShown({ key, text: strings.about.textMissing }),
       );
   };
+  // The speed report is copied and shown, so it can still be selected where copying is not allowed.
+  const notify = useNotify();
+  const [report, setReport] = useState<string | null>(null);
+  const [testing, setTesting] = useState(false);
+  const copyReport = () =>
+    void speedReport().then((text) => {
+      setReport(text);
+      const copied = navigator.clipboard?.writeText(text) ?? Promise.reject(new Error('no clipboard'));
+      copied.then(
+        () => notify(strings.speed.copied, 'info'),
+        () => notify(strings.speed.copyFailed, 'info'),
+      );
+    });
   return (
     <div className="mp-settings mp-about">
       <div className="mp-about-head">
@@ -55,6 +71,22 @@ export function AboutView() {
         {shown ? (
           <pre className="mp-about-text" tabIndex={0} aria-label={shown.key === 'notices' ? strings.about.showNotices : strings.about.showLgpl}>
             {shown.text}
+          </pre>
+        ) : undefined}
+      </Field>
+      <Field label={strings.speed.label} hint={strings.speed.hint} group>
+        <div className="mp-about-actions">
+          <Button variant="tonal" onClick={copyReport}>
+            {strings.speed.copy}
+          </Button>
+          <Button variant="tonal" aria-expanded={testing} onClick={() => setTesting((on) => !on)}>
+            {strings.speed.test}
+          </Button>
+        </div>
+        {testing ? <InputTest /> : undefined}
+        {report !== null ? (
+          <pre className="mp-about-text" tabIndex={0} aria-label={strings.speed.copy}>
+            {report}
           </pre>
         ) : undefined}
       </Field>

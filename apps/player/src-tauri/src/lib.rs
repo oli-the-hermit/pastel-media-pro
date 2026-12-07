@@ -31,6 +31,7 @@ mod clips;
 mod organise;
 pub mod parse;
 mod people;
+pub mod perf;
 pub mod picks;
 pub mod probe;
 pub mod relink;
@@ -46,6 +47,7 @@ mod watchlists;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    perf::born();
     let builder = tauri::Builder::default();
     // First, so a second launch hands its files over and exits before anything else starts (spike S4).
     #[cfg(desktop)]
@@ -58,9 +60,12 @@ pub fn run() {
         .register_asynchronous_uri_scheme_protocol(art::SCHEME, |ctx, request, responder| {
             let app = ctx.app_handle().clone();
             let path = request.uri().path().to_string();
+            let began = std::time::Instant::now();
             tauri::async_runtime::spawn_blocking(move || {
                 let response = tauri::http::Response::builder();
-                responder.respond(match art::answer(&app, &path) {
+                let answer = art::answer(&app, &path);
+                perf::picture(&app, &path, began, answer.as_ref().map(|(bytes, _)| bytes.len()));
+                responder.respond(match answer {
                     Some((bytes, mime)) => response.header("Content-Type", mime).header("Cache-Control", "public, max-age=31536000, immutable").body(bytes),
                     None => response.status(404).body(vec![]),
                 }
@@ -78,6 +83,7 @@ pub fn run() {
         .manage(tech::Tech::default())
         .manage(online_work::Lookups::default())
         .manage(musicbrainz::Covers::default())
+        .manage(perf::Perf::default())
         .setup(|app| {
             // Where library.db lives; it is opened on the library's first use, not now (D16).
             if let Ok(dir) = app.path().app_data_dir() {
@@ -198,6 +204,8 @@ pub fn run() {
             open::open_take,
             open::open_pick,
             open::open_cover,
+            perf::perf_painted,
+            perf::perf_report,
         ])
         .on_window_event(|window, event| {
             if window.label() != "main" {

@@ -5,6 +5,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { INITIAL_MEDIA_STATE, type MediaController, type MediaState } from '@pastel-studio/react';
 import { isDesktop } from '@pastel-studio/desktop';
+import { perf } from '../perf';
 import { strings } from '../strings';
 import type { Choice, FileChapter, StartLanguages, Track } from './watching';
 
@@ -48,8 +49,16 @@ export interface EngineStatus {
 
 export const engine = {
   /** Plays a file, from `start` seconds in when given (for that file only), with the languages that come first in it. */
-  load: (path: string, start?: number, languages?: StartLanguages) =>
-    invoke<void>('engine_load', { path, start: start && start > 0 ? start : null, languages: languages ?? null }),
+  load: (path: string, start?: number, languages?: StartLanguages) => {
+    const answered = perf.loadAsked();
+    return invoke<void>('engine_load', { path, start: start && start > 0 ? start : null, languages: languages ?? null }).then(
+      () => answered(true),
+      (e: unknown) => {
+        answered(false);
+        throw e;
+      },
+    );
+  },
   /** What can be chosen in the file that is open. */
   tracks: () => invoke<{ path: string; tracks: Track[]; chapters: FileChapter[] }>('engine_tracks'),
   /** Adds a subtitle file the person picks; false when they picked none. */
