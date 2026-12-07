@@ -31,7 +31,13 @@ interface Other {
 
 const sameName = (a: string, b: string) => a.trim().toLocaleLowerCase() === b.trim().toLocaleLowerCase();
 
-function MarkForm({ video, series, chosen: picked, episode: asEpisode, onClose, onDone }: {
+/** A series among the films an extra can belong to (those are named by a file's path). */
+const SERIES = 'series:';
+
+/**
+ * The form itself: on its own in "Change type" (`MarkDialog`), and as the Type tab of Edit details (`EditDialog`).
+ */
+export function MarkForm({ video, series, chosen: picked, episode: asEpisode, onClose, onDone }: {
   video: LibVideo;
   series?: LibSeries;
   episode?: boolean;
@@ -86,11 +92,21 @@ function MarkForm({ video, series, chosen: picked, episode: asEpisode, onClose, 
     setInto(there ? { key: there.key ?? null, name: there.title } : { key: null, name });
   };
 
-  // The films an extra can belong to: every film of the library but this file.
+  // What an extra can belong to: every film of the library but this file, and every series (by one of its episodes
+  // that is not this file).
   const films = useMemo(
-    () => (library?.movies ?? []).filter((m) => !isClip(m) && m.path !== video.path).map((m) => ({ value: m.path, label: videoName(m), meta: m.year ? String(m.year) : undefined })),
+    () =>
+      [
+        ...(library?.movies ?? []).filter((m) => !isClip(m) && m.path !== video.path).map((m) => ({ value: m.path, label: videoName(m), meta: m.year ? String(m.year) : strings.versions.film })),
+        ...(library?.series ?? [])
+          .filter((s) => s.key && s.episodes.some((e) => e.path !== video.path))
+          .map((s) => ({ value: `${SERIES}${s.key}`, label: s.title || strings.videos.unknownSeries, meta: strings.versions.series })),
+      ].sort((a, b) => a.label.localeCompare(b.label)),
     [library, video.path],
   );
+  /** The file that names what was picked: a film's own, or an episode of the series. */
+  const hostPath = (picked: string): string | null =>
+    picked.startsWith(SERIES) ? (all.find((s) => s.key === picked.slice(SERIES.length))?.episodes.find((e) => e.path !== video.path)?.path ?? null) : picked;
 
   const failed = (e: unknown) => notify(strings.match.failed(String(e)), 'error');
   const submit = (e: FormEvent) => {
@@ -101,7 +117,9 @@ function MarkForm({ video, series, chosen: picked, episode: asEpisode, onClose, 
       if (kind === 'extra') {
         // An episode leaves its series first: an extra is a film's, and is played as a clip.
         if (series) await markVideos([{ path: video.path, season: null, episode: null }], { kind: 'clip', title: null, year: null, series: null });
-        await setExtra(video.path, host);
+        const of = host ? hostPath(host) : null;
+        if (!of) throw new Error(strings.mark.hostGone);
+        await setExtra(video.path, of);
         return null;
       }
       if (kind !== 'episode' || !into) {

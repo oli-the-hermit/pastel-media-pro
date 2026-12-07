@@ -309,6 +309,9 @@ pub struct LibSeries {
     #[serde(skip)]
     pub private: bool,
     pub episodes: Vec<LibVideo>,
+    /// The series' extras (a trailer, a making-of): files the person said are its, shown on its page (`clips.rs`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub extras: Vec<LibVideo>,
     /// A frame was asked for its backdrop already and gave none; not for the pages.
     #[serde(skip)]
     pub frame_tried: bool,

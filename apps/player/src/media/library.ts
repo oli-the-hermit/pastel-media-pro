@@ -199,6 +199,8 @@ export interface LibSeries {
   /** Its name and year from before the person's own: what it is still looked for by. */
   said?: Said | null;
   episodes: LibVideo[];
+  /** The series' extras (a trailer, a making-of): files the person said are its, shown on its page. */
+  extras?: LibVideo[];
 }
 
 export interface Library {

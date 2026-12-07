@@ -150,6 +150,9 @@ pub fn describe(conn: &Connection, lib: &mut Library) -> rusqlite::Result<()> {
             e.nsfw = rules.said("episode", ids).unwrap_or(s.nsfw);
             e.private = s.private || (rules.hide_nsfw && e.nsfw);
         }
+        for x in &mut s.extras {
+            (x.nsfw, x.private) = (s.nsfw, s.private);
+        }
     }
     Ok(())
 }
@@ -164,6 +167,9 @@ pub fn hidden_in(lib: &Library) -> Hidden {
     }
     for s in &lib.series {
         s.episodes.iter().filter(|e| s.private || e.private).for_each(&mut add);
+        if s.private {
+            s.extras.iter().for_each(&mut add);
+        }
     }
     hidden.series = lib.series.iter().filter(|s| s.private || (!s.episodes.is_empty() && s.episodes.iter().all(|e| e.private))).map(|s| s.key.clone()).collect();
     hidden

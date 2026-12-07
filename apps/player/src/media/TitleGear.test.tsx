@@ -63,10 +63,10 @@ const items = () => screen.getAllByRole('menuitem').map((i) => i.textContent);
 const asked = (cmd: string) => invoke.mock.calls.filter(([c]) => c === cmd).at(-1)?.[1];
 
 describe('The gear on a title page', () => {
-  it('is a menu on a film: Edit details, What is this?, and Refresh for one TMDB knows', async () => {
+  it('is a menu on a film: Edit details (which holds the file’s type too), and Refresh for one TMDB knows', async () => {
     const user = await open('movies', /Heat/);
     await user.click(await screen.findByRole('button', { name: strings.edit.menu }));
-    expect(items()).toEqual([strings.versions.menu, strings.edit.details, strings.pictures.menu, strings.organise.labelsMenu, strings.organise.collectionsMenu, strings.privacy.markNsfw, strings.edit.what, strings.edit.refresh, strings.removed.menu]);
+    expect(items()).toEqual([strings.versions.menu, strings.edit.details, strings.pictures.menu, strings.organise.labelsMenu, strings.organise.collectionsMenu, strings.privacy.markNsfw, strings.edit.refresh, strings.removed.menu]);
     await user.click(screen.getByRole('menuitem', { name: strings.edit.refresh }));
     expect(asked('title_refresh')).toEqual({ kind: 'movie', key: 'D:\\Videos\\v1.mkv' });
   });
@@ -74,7 +74,7 @@ describe('The gear on a title page', () => {
   it('opens Edit details for the film, and has no Refresh for a title TMDB doesn’t know', async () => {
     const user = await open('movies', /Home video/);
     await user.click(await screen.findByRole('button', { name: strings.edit.menu }));
-    expect(items()).toEqual([strings.versions.menu, strings.edit.details, strings.pictures.menu, strings.organise.labelsMenu, strings.organise.collectionsMenu, strings.privacy.markNsfw, strings.edit.what, strings.removed.menu]);
+    expect(items()).toEqual([strings.versions.menu, strings.edit.details, strings.pictures.menu, strings.organise.labelsMenu, strings.organise.collectionsMenu, strings.privacy.markNsfw, strings.removed.menu]);
     await user.click(screen.getByRole('menuitem', { name: strings.edit.details }));
     expect(await screen.findByRole('dialog', { name: strings.edit.title })).toBeTruthy();
     expect(asked('edit_get')).toEqual({ what: { kind: 'movie', key: 'D:\\Videos\\v2.mkv' } });
@@ -120,7 +120,7 @@ describe('The gear on a title page', () => {
     expect(items()).toEqual([strings.edit.details, strings.pictures.menu, strings.organise.labelsMenu, strings.organise.collectionsMenu, strings.privacy.markNsfw, strings.removed.menu]);
     await user.keyboard('{Escape}');
     await user.click(screen.getByRole('button', { name: strings.videos.episodeMenu(strings.videos.episodeRow(1, 'Secrets')) }));
-    expect(items()).toEqual([strings.mine.markWatched, strings.versions.menu, strings.videos.details, strings.edit.details, strings.pictures.menuOne, strings.edit.what, strings.privacy.markNsfw]);
+    expect(items()).toEqual([strings.mine.markWatched, strings.versions.menu, strings.videos.details, strings.edit.details, strings.pictures.menuOne, strings.privacy.markNsfw]);
     await user.click(screen.getByRole('menuitem', { name: strings.edit.details }));
     expect(await screen.findByRole('dialog', { name: strings.edit.title })).toBeTruthy();
     expect(asked('edit_get')).toEqual({ what: { kind: 'episode', key: 'D:\\Videos\\v3.mkv' } });

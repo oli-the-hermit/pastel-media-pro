@@ -16,7 +16,6 @@ import { QuickMenu, QuickPlay, type OpenAt, type QuickTitle } from './TileQuick'
 import { DetailsDialog } from './DetailsDialog';
 import { EditDialog, type EditTarget } from './EditDialog';
 import { usePoster, usePosters, wantFrames, type LibSeries, type LibVersion, type LibVideo } from './library';
-import { MarkDialog } from './MarkDialog';
 import { MatchDialog, type MatchTarget } from './MatchDialog';
 import type { OrgTitle } from './organise';
 import { useNsfwItem } from './nsfwMenu';
@@ -634,7 +633,6 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, onSaga,
   const bigPicture = useBigPicture();
   const [asked, setAsked] = useState<string | null>(null);
   const [details, setDetails] = useState(false);
-  const [marking, setMarking] = useState(false);
   const [editing, setEditing] = useState<EditTarget | null>(null);
   const [picturing, setPicturing] = useState<EditTarget | null>(null);
   const [filing, setFiling] = useState(false);
@@ -724,9 +722,9 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, onSaga,
       onDetails={() => setDetails(true)}
       gear={[
         ...(isClip(video) ? [] : [{ key: 'files', label: strings.versions.menu, icon: <IconCopy size={16} />, onSelect: () => setFiling(true) }]),
-        { key: 'edit', label: strings.edit.details, icon: <IconEdit size={16} />, onSelect: () => setEditing({ kind: 'movie', key: title.path, name: videoName(title) }) },
+        // Its second tab, Type, says what the file is (a film, an episode, a clip, an extra) and where it belongs.
+        { key: 'edit', label: strings.edit.details, icon: <IconEdit size={16} />, onSelect: () => setEditing({ kind: 'movie', key: title.path, name: videoName(title), file: { video } }) },
         { key: 'pictures', label: strings.pictures.menu, icon: <IconFileImage size={16} />, onSelect: () => setPicturing({ kind: 'movie', key: title.path, name: videoName(title) }) },
-        { key: 'mark', label: strings.edit.what, icon: <IconFileVideo size={16} />, onSelect: () => setMarking(true) },
       ]}
       organised={{ video: title }}
       notice={isDesktop() ? <DoubtNote film={title} /> : undefined}
@@ -737,8 +735,7 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, onSaga,
       backLabel={backLabel}
     >
       <DetailsDialog video={details ? video : null} onClose={() => setDetails(false)} />
-      <MarkDialog video={marking ? video : null} onClose={() => setMarking(false)} onDone={onMarked} />
-      <EditDialog target={editing} onClose={() => setEditing(null)} />
+      <EditDialog target={editing} onClose={() => setEditing(null)} onMarked={onMarked} />
       <PicturesDialog target={picturing} onClose={() => setPicturing(null)} />
       <VersionsDialog film={filing ? title : null} onClose={() => setFiling(false)} />
       <RemoveTitle title={removing ? { name: videoName(title), paths: all } : null} onClose={() => setRemoving(false)} />
@@ -829,7 +826,7 @@ export function SeriesTitle({ series, season: asked, backLabel, onBack, onPerson
   const [picturing, setPicturing] = useState<EditTarget | null>(null);
   const [removing, setRemoving] = useState(false);
   /** An episode whose file's details are shown, that is being marked as something else, or whose files are listed. */
-  const [asking, setAsking] = useState<{ about: 'details' | 'mark' | 'files'; episode: LibVideo } | null>(null);
+  const [asking, setAsking] = useState<{ about: 'details' | 'files'; episode: LibVideo } | null>(null);
   const nsfw = useNsfwItem();
   const info = useTitleInfo('show', series.key, series);
   const saved = useSaved();
@@ -972,9 +969,8 @@ export function SeriesTitle({ series, season: asked, backLabel, onBack, onPerson
                       { key: 'watched', label: watched ? strings.mine.markUnwatched : strings.mine.markWatched, icon: <IconCheck size={16} />, onSelect: () => trying(markPlays(copyPaths(e), !watched)) },
                       { key: 'files', label: strings.versions.menu, icon: <IconCopy size={16} />, onSelect: () => setAsking({ about: 'files', episode: e }) },
                       { key: 'details', label: strings.videos.details, icon: <IconInfo size={16} />, onSelect: () => setAsking({ about: 'details', episode: e }) },
-                      { key: 'edit', label: strings.edit.details, icon: <IconEdit size={16} />, onSelect: () => setEditing({ kind: 'episode', key: e.path, name: strings.videos.episodeRow(e.episode, e.episodeTitle, e.lastEpisode) }) },
+                      { key: 'edit', label: strings.edit.details, icon: <IconEdit size={16} />, onSelect: () => setEditing({ kind: 'episode', key: e.path, name: strings.videos.episodeRow(e.episode, e.episodeTitle, e.lastEpisode), file: { video: e, series } }) },
                       { key: 'pictures', label: strings.pictures.menuOne, icon: <IconFileImage size={16} />, onSelect: () => setPicturing({ kind: 'episode', key: e.path, name: strings.videos.episodeRow(e.episode, e.episodeTitle, e.lastEpisode) }) },
-                      { key: 'mark', label: strings.edit.what, icon: <IconSettings size={16} />, onSelect: () => setAsking({ about: 'mark', episode: e }) },
                       ...[nsfw({ episode: e }, strings.videos.episodeRow(e.episode, e.episodeTitle, e.lastEpisode))].filter((item): item is MenuItem => !!item),
                     ]}
                   />
@@ -985,11 +981,17 @@ export function SeriesTitle({ series, season: asked, backLabel, onBack, onPerson
         </div>
         )}
       </section>
+      {series.extras?.length ? (
+        <MediaRow title={strings.clips.extras} headingLevel={3}>
+          {series.extras.map((extra) => (
+            <ExtraTile key={extra.id} extra={extra} history={history} />
+          ))}
+        </MediaRow>
+      ) : undefined}
       {info ? <Cast info={info} onOpen={onPerson} /> : undefined}
       <EditDialog target={editing} onClose={() => setEditing(null)} />
       <PicturesDialog target={picturing} onClose={() => setPicturing(null)} />
       <DetailsDialog video={asking?.about === 'details' ? asking.episode : null} onClose={() => setAsking(null)} />
-      <MarkDialog video={asking?.about === 'mark' ? asking.episode : null} series={series} onClose={() => setAsking(null)} />
       <VersionsDialog film={asking?.about === 'files' ? asking.episode : null} series={series} onClose={() => setAsking(null)} />
     </TitlePage>
   );

@@ -591,8 +591,8 @@ export const strings = {
     extra: { trailer: 'Trailer', featurette: 'Featurette', behind: 'Behind the scenes', deleted: 'Deleted scene', interview: 'Interview', sample: 'Sample', other: 'Extra' },
     notExtra: 'Not an extra',
     notExtraDone: (name: string) => `“${name}” is on the Clips shelf now.`,
-    film: 'The film it belongs to',
-    findFilm: 'Find the film',
+    film: 'The film or series it belongs to',
+    findFilm: 'Find the film or series',
     extraMenu: (name: string) => `More for ${name}`,
   },
   /** A title's files. */
@@ -641,7 +641,7 @@ export const strings = {
     episode: 'Make it an episode…',
     own: 'A title of its own',
     /** For a copy of an episode. */
-    what: 'What is this file?…',
+    what: 'Change this file’s type…',
     apart: 'List it on its own',
     apartDone: (file: string) => `${file} is listed on its own now.`,
     others: (n: number) => (n === 1 ? 'Another copy of this episode is listed on its own.' : `${n} other copies of this episode are listed on their own.`),
@@ -1076,7 +1076,8 @@ export const strings = {
     /** The gear's own name, and what it holds. */
     menu: 'Edit',
     details: 'Edit details…',
-    what: 'What is this?…',
+    /** Edit details' two tabs, where the title is one file: what is shown of it, and what the file is. */
+    tabs: { details: 'Details', type: 'Type' },
     refresh: 'Refresh from TMDB',
     refreshing: 'Asking TMDB again.',
     title: 'Edit details',
@@ -1139,12 +1140,13 @@ export const strings = {
     save: 'Save',
     saved: 'Saved.',
   },
-  /** What a file is: a film, an episode or a clip. */
+  /** What a file is: a film, an episode, a clip or an extra. Edit details' Type tab, and "Change type" on its own. */
   mark: {
-    title: 'What is this?',
+    title: 'Change type',
     kind: 'What this file is',
     kinds: { movie: 'Film', episode: 'Episode', clip: 'Clip', extra: 'Extra' },
-    extraHint: 'A trailer, a making-of or a deleted scene: it shows on that film’s page, not on the Clips shelf.',
+    extraHint: 'A trailer, a making-of or a deleted scene: it shows on that film’s or series’ page, not on the Clips shelf.',
+    hostGone: 'That film or series is no longer in your library.',
     series: 'Series',
     seriesSearch: 'Find a series, or name a new one',
     newSeries: 'New',
