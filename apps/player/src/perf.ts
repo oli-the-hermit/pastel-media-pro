@@ -54,6 +54,9 @@ export interface EngineReport {
   reads: { ms: number; songs: number; films: number; series: number }[];
   libraryAsks: number;
   libraryKept: number;
+  /** Files touched before they were played, so that their disk is awake (wake.rs), and the slowest of them. */
+  wakes: number;
+  wakeSlowestMs: number;
 }
 
 export interface Pad {
@@ -294,6 +297,8 @@ export function reportText(engine: EngineReport | null, at = new Date()): string
     const steps = e ? t.startEngine(round(e.checked), round(e.asked), round(e.started), round(e.loaded), round(e.picture), round(e.shown)) : '';
     lines.push(`  ${i + 1}. ${[what, window_, steps].filter(Boolean).join('; ')}`);
   }
+
+  if (engine) lines.push(t.wakes(engine.wakes ?? 0, round(engine.wakeSlowestMs)));
 
   lines.push(t.pictures(state.pictureCount, round(share(state.pictures, 0.5)), round(share(state.pictures, 0.95)), round(share(state.pictures, 1)), state.busiest));
   if (engine) {

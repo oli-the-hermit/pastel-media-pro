@@ -8,13 +8,14 @@ import { useMediaElement, type MediaController } from '@pastel-studio/react';
 import { isDesktop } from '@pastel-studio/desktop';
 import { perf } from '../perf';
 import { getSettings } from '../settings';
-import { choiceOf, engine, hasPicture, useEngine, type Engine, type EngineStatus } from './engine';
+import { engine, hasPicture, useEngine, type Engine, type EngineStatus, type StartLookup, type Started } from './engine';
 import { playOf, recordPlay, resumePoint, type Play } from './history';
 import { asPart, currentPart, nextPart, partsOf, playFor } from './parts';
 import type { LibSeries, LibTrack, LibVideo } from './library';
 import type { Opened } from './opened';
 import { readLastSession, saveLastPosition, saveLastQueue } from './session';
 import { episodesOf } from './streaming';
+import { wakeFiles, WAKE_NEXT_AT } from './wake';
 import { neighbour, startLanguages, type Choice, type StartLanguages } from './watching';
 
 /** A file that could not be played: the player says so, with the engine's reason under Details. */
@@ -72,6 +73,11 @@ export interface Playback {
    * otherwise the songs among them as the queue.
    */
   playOpened: (items: Opened[]) => void;
+  /**
+   * The rest of a selection whose first file plays already (opened.ts): its videos go after the videos that were
+   * opened, its songs to the end of the queue. With nothing of that selection playing, they play as `playOpened`.
+   */
+  joinOpened: (items: Opened[]) => void;
   /** The next song, or the next video of where this one was started from. */
   next: () => void;
   previous: () => void;
@@ -102,9 +108,15 @@ interface Backend {
   /** The file the controller's time and length belong to; empty with nothing loaded. */
   path: string;
   endedPath: string;
-  load: (path: string, start?: number, languages?: StartLanguages) => Promise<void>;
+  /** With `lookup` (the desktop engine only), where the file starts and its languages are found by the engine, which answers them. */
+  load: (path: string, start?: number, languages?: StartLanguages, lookup?: StartLookup) => Promise<Started | void>;
   stop: () => void;
 }
+
+/** Where a file starts is not known yet (the engine is looking it up): nothing is written over where it was left. */
+const START_UNKNOWN = Number.POSITIVE_INFINITY;
+/** A file picked up where it was left starts at the key frame before that point: up to this many seconds earlier (`engine.rs`, and a little more). */
+const START_SLACK = 12;
 
 function useMpvBackend(): Backend & { media: Engine } {
   const media = useEngine();
@@ -205,7 +217,7 @@ export function PlaybackProvider({ children, greet = true }: { children: React.R
   const startAt = useRef(0);
   if (nowPath && backend.path === nowPath) {
     at.current = { path: nowPath, position: media.currentTime, duration: media.duration };
-    if (startAt.current > 0 && media.currentTime >= startAt.current - 5) startAt.current = 0;
+    if (startAt.current > 0 && media.currentTime >= startAt.current - START_SLACK) startAt.current = 0;
   }
   const counted = useRef('');
   // The video whose credits were left for the next one: it is finished, wherever it was left.
@@ -226,17 +238,27 @@ export function PlaybackProvider({ children, greet = true }: { children: React.R
     if (index >= 0 && queue.length > 0 && !fromSystem.current) saveLastQueue(queue, index);
   }, [queue, index]);
 
+  const loads = useRef(0);
   const load = useCallback(
-    (path: string, start?: number, languages?: StartLanguages) => {
+    (path: string, start?: number, languages?: StartLanguages, lookup?: StartLookup) => {
       window.clearTimeout(stopTimer.current);
       if (leftAtCredits.current === path) leftAtCredits.current = '';
       setFailure(null);
       setGreetAt(null);
       // Playing the same file again is one more play.
       if (counted.current === path) counted.current = '';
-      startAt.current = start && start > 0 ? start : 0;
-      // The desktop app's word for a file that isn't there (engine.rs): a drive not connected, a file moved since.
-      void loadFile(path, start, languages).catch((e) => (String(e).includes('file-missing') ? setMissing(path) : setError(String(e))));
+      startAt.current = lookup?.resume ? START_UNKNOWN : start && start > 0 ? start : 0;
+      const mine = ++loads.current;
+      void loadFile(path, start, languages, lookup).then(
+        (started) => {
+          // Another file was asked for since: what this one answers is no longer about what plays.
+          if (!lookup || !started || mine !== loads.current) return;
+          startAt.current = started.start;
+          setChoice(started.choice);
+        },
+        // The desktop app's word for a file that isn't there (engine.rs): a drive not connected, a file moved since.
+        (e) => (String(e).includes('file-missing') ? setMissing(path) : setError(String(e))),
+      );
     },
     [loadFile],
   );
@@ -363,18 +385,19 @@ export function PlaybackProvider({ children, greet = true }: { children: React.R
       setPictureFor(null);
       askedAt.current = Date.now();
       const mine = ++asked.current;
-      const play = opts?.fromStart ? undefined : playOf(v.path).catch(() => undefined);
       if (!native) {
-        if (!play) load(v.path);
-        else void play.then((p) => mine === asked.current && load(v.path, resumePoint(p)));
+        if (opts?.fromStart) load(v.path);
+        else void playOf(v.path).then((p) => p, () => undefined).then((p) => mine === asked.current && load(v.path, resumePoint(p)));
         return;
       }
-      // The audio and subtitles chosen for a film in parts are the film's: kept with its first part.
-      void Promise.all([play, choiceOf(v.parts?.[0]?.path ?? v.path, opts?.source?.series?.key)]).then(([p, chosen]) => {
-        if (mine !== asked.current) return;
-        setChoice(chosen);
-        const { audioLanguage, subtitleLanguage } = getSettings();
-        load(v.path, resumePoint(p), startLanguages(chosen, audioLanguage, subtitleLanguage));
+      // Asked for at once (Round P): where it was left and what was chosen for it are read by the engine, on its way
+      // to the file. The audio and subtitles chosen for a film in parts are the film's: kept with its first part.
+      const { audioLanguage, subtitleLanguage } = getSettings();
+      load(v.path, undefined, undefined, {
+        resume: !opts?.fromStart,
+        choicePath: v.parts?.[0]?.path ?? v.path,
+        series: opts?.source?.series?.key,
+        languages: startLanguages(null, audioLanguage, subtitleLanguage),
       });
     },
     [load, native],
@@ -399,6 +422,14 @@ export function PlaybackProvider({ children, greet = true }: { children: React.R
     [video, nextVideo, previousVideo, source, playVideo, step],
   );
 
+  // Near the end of a video, the file that comes after it is touched: its disk is awake, and its first piece in
+  // memory, when it starts (Round P). The app passes over a file it touched lately.
+  const nextPath = nextVideo && !nextVideo.missing ? nextVideo.path : '';
+  const nearEnd = !!video && backend.path === video.path && media.duration > 0 && media.duration - media.currentTime < WAKE_NEXT_AT;
+  useEffect(() => {
+    if (nearEnd && nextPath) wakeFiles([nextPath]);
+  }, [nearEnd, nextPath]);
+
   const playOpened = useCallback(
     (items: Opened[]) => {
       const first = items[0];
@@ -410,6 +441,20 @@ export function PlaybackProvider({ children, greet = true }: { children: React.R
       }
     },
     [playVideo, playTracks],
+  );
+
+  const joinOpened = useCallback(
+    (items: Opened[]) => {
+      const opened = video && !source?.series ? source?.list : undefined;
+      if (opened) {
+        const more = items.filter((i): i is Opened & { kind: 'video' } => i.kind === 'video' && !opened.some((v) => v.path === i.path));
+        if (more.length > 0) setSource({ list: [...opened, ...more] });
+      } else if (!video && fromSystem.current && index >= 0) {
+        addToQueue(items.filter((i): i is Opened & { kind: 'audio' } => i.kind === 'audio'));
+        fromSystem.current = true;
+      } else playOpened(items);
+    },
+    [video, source, index, addToQueue, playOpened],
   );
 
   // The video leaves the page first, which turns it solid; the engine lets go of its picture a moment later,
@@ -430,14 +475,15 @@ export function PlaybackProvider({ children, greet = true }: { children: React.R
 
   // The picture is up: the engine says so (the desktop app), or the element knows its size (the browser).
   const status = native ? mpv.media.status : null;
+  const firstFrameOf = native ? mpv.media.shown : '';
   const webSized = !native && web.media.width > 0 && web.media.duration > 0;
   useEffect(() => {
     if (!video || pictureFor === video.path) return;
-    if (status ? hasPicture(status, video.path, Date.now() - askedAt.current) : webSized) {
+    if (status ? hasPicture(status, video.path, Date.now() - askedAt.current, firstFrameOf) : webSized) {
       perf.pictureSeen();
       setPictureFor(video.path);
     }
-  }, [video, pictureFor, status, webSized]);
+  }, [video, pictureFor, status, firstFrameOf, webSized]);
 
   // A file the engine could not open (mpv's end-file error): a song is skipped for the next one; otherwise the
   // player says so. Each failure once: failures from before this page loaded are not shown.
@@ -545,6 +591,7 @@ export function PlaybackProvider({ children, greet = true }: { children: React.R
       playTracks,
       playVideo,
       playOpened,
+      joinOpened,
       next: () => move(1),
       previous: () => move(-1),
       moveInQueue,
@@ -560,7 +607,7 @@ export function PlaybackProvider({ children, greet = true }: { children: React.R
     }),
     [
       shownMedia, status, queue, index, video, source, nextVideo, previousVideo, choice, pictureFor, error, skipped, failure, missing, playTracks, playVideo,
-      playOpened, move, stop,
+      playOpened, joinOpened, move, stop,
       moveInQueue, removeFromQueue, clearUpNext, playNext, addToQueue,
     ],
   );

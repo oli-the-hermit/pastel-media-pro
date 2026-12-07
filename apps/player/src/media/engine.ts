@@ -47,12 +47,54 @@ export interface EngineStatus {
   loadError?: { seq: number; path: string; reason: string } | null;
 }
 
+/**
+ * What the engine looks up by itself when a video is asked for, so the page asks at once (Plan 8, Round P): where
+ * the file was left (`resume`) and what was chosen for it before, kept with `choicePath` or with its series.
+ * `languages` is what Settings say, for what was never chosen.
+ */
+export interface StartLookup {
+  resume: boolean;
+  choicePath: string;
+  series?: string;
+  languages: StartLanguages;
+}
+
+/** What the engine answers: where the file starts, in seconds (0: its beginning), and what was chosen for it before. */
+export interface Started {
+  start: number;
+  choice: Choice | null;
+}
+
+/** The file whose first frame the engine said is showing; nothing from the moment another file is asked for. */
+let shown = '';
+const shownWatchers = new Set<() => void>();
+const setShown = (path: string) => {
+  shown = path;
+  shownWatchers.forEach((w) => w());
+};
+let hearing = false;
+/** The engine says when a file's first frame shows (`engine://picture`, with the file's path): heard once, for the window's life. */
+function hearPictures() {
+  if (hearing || !isDesktop()) return;
+  hearing = true;
+  void import('@tauri-apps/api/event')
+    .then(({ listen }) => listen<string>('engine://picture', (e) => setShown(e.payload)))
+    .catch(() => (hearing = false));
+}
+
 export const engine = {
-  /** Plays a file, from `start` seconds in when given (for that file only), with the languages that come first in it. */
-  load: (path: string, start?: number, languages?: StartLanguages) => {
+  /**
+   * Plays a file, with the languages that come first in it: from `start` seconds in when given (for that file only),
+   * or, with `lookup`, from where the engine finds it was left.
+   */
+  load: (path: string, start?: number, languages?: StartLanguages, lookup?: StartLookup) => {
     const answered = perf.loadAsked();
-    return invoke<void>('engine_load', { path, start: start && start > 0 ? start : null, languages: languages ?? null }).then(
-      () => answered(true),
+    setShown('');
+    return invoke<Started>('engine_load', { path, start: start && start > 0 ? start : null, languages: languages ?? null, lookup: lookup ?? null }).then(
+      (started) => {
+        answered(true);
+        return started;
+      },
       (e: unknown) => {
         answered(false);
         throw e;
@@ -82,9 +124,13 @@ export function keepChoice(path: string, series: string | undefined, choice: Par
 
 export interface Engine extends MediaController {
   status: EngineStatus;
+  /** The file whose first frame the engine said is showing; '' while one that was asked for has not shown it. */
+  shown: string;
 }
 
 const POLL_MS = 250;
+/** While a file that was asked for has not shown its first frame, the engine is looked at this often instead. */
+const HURRY_MS = 50;
 
 function toState(s: EngineStatus): MediaState {
   const loaded = !!s.path && s.idle !== 'yes';
@@ -104,35 +150,53 @@ function toState(s: EngineStatus): MediaState {
 }
 
 /**
- * Whether the engine is showing this file's picture: its window is up and a frame is in it. `sinceMs` is how long
- * ago the file was asked for: a file whose frames mpv can't count, or whose path it reports differently, still
+ * Whether the engine is showing this file's picture: it said so (`shown`, the file it named), or its window is up
+ * and a frame is in it. `sinceMs` is how long ago the file was asked for: a file whose frames mpv can't count, or whose path it reports differently, still
  * counts once its window has been up a while, so a video is never left behind the loading layer.
  */
-export function hasPicture(s: EngineStatus, path: string, sinceMs: number): boolean {
+export function hasPicture(s: EngineStatus, path: string, sinceMs: number, shown = ''): boolean {
+  // The engine said so itself: no need to wait for the next look at it.
+  if (shown === path) return true;
   if (s.voReady !== 'yes') return sinceMs > 6000 && !!s.path;
   if (s.path === path && (Number(s.frame) >= 1 || Number(s.pos) > 0.15)) return true;
   return sinceMs > 2500;
 }
 
-/** The engine's state, polled four times a second (the S7 pattern). */
+/**
+ * The engine's state, polled four times a second (the S7 pattern). A file's first frame is not waited for that
+ * long: the engine says when it shows, and it is looked at more often from the moment a file is asked for until then.
+ */
 export function useEngine(): Engine {
   const [status, setStatus] = useState<EngineStatus>({ ready: false });
+  const [shownPath, setShownPath] = useState(shown);
   useEffect(() => {
     if (!isDesktop()) return;
     let alive = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // Not for ever: a file that never shows a picture (a song, one that can't be opened) is looked at as usual again.
+    let hurryUntil = 0;
     const tick = async () => {
+      clearTimeout(timer);
       try {
         const s = await engine.status();
         if (alive) setStatus(s);
       } catch {
         /* the window is closing */
       }
+      if (alive) timer = setTimeout(tick, Date.now() < hurryUntil ? HURRY_MS : POLL_MS);
     };
-    const id = setInterval(tick, POLL_MS);
+    const changed = () => {
+      setShownPath(shown);
+      hurryUntil = shown ? 0 : Date.now() + 3000;
+      void tick();
+    };
+    shownWatchers.add(changed);
+    hearPictures();
     void tick();
     return () => {
       alive = false;
-      clearInterval(id);
+      clearTimeout(timer);
+      shownWatchers.delete(changed);
     };
   }, []);
   return useMemo(() => {
@@ -140,6 +204,7 @@ export function useEngine(): Engine {
     return {
       ...toState(status),
       status,
+      shown: shownPath,
       play: () => run(engine.set('pause', 'no')),
       pause: () => run(engine.set('pause', 'yes')),
       toggle: () => run(engine.command('cycle', 'pause')),
@@ -149,5 +214,5 @@ export function useEngine(): Engine {
       toggleMute: () => run(engine.command('cycle', 'mute')),
       setRate: (r: number) => run(engine.set('speed', String(r))),
     };
-  }, [status]);
+  }, [status, shownPath]);
 }

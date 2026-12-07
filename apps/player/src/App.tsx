@@ -113,7 +113,7 @@ function Main({ launchedWithFiles }: { launchedWithFiles: boolean }) {
   const watching = playback.video != null && page === 'player';
   const windowArrows = useSpatialFocus({ disabled: !tv || watching });
 
-  const { error, clearError, skipped, clearSkipped, playOpened } = playback;
+  const { error, clearError, skipped, clearSkipped, playOpened, joinOpened } = playback;
   useEffect(() => {
     if (!skipped) return;
     showToast(strings.playback.skipped(skipped.split(/[\\/]/).pop() ?? skipped), 'error');
@@ -129,11 +129,12 @@ function Main({ launchedWithFiles }: { launchedWithFiles: boolean }) {
   // Files from the system play at once, on the player (D16).
   useOpenedFiles(
     useCallback(
-      (items) => {
-        playOpened(items);
+      (items, joins) => {
+        if (joins) joinOpened(items);
+        else playOpened(items);
         go('player');
       },
-      [playOpened, go],
+      [playOpened, joinOpened, go],
     ),
   );
   const openFiles = useCallback(() => {

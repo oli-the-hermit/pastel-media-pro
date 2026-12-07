@@ -4,9 +4,10 @@
 //! - dropped on the window;
 //! - picked in the Open dialog.
 //!
-//! Explorer starts one process per file for a multi-selection, about 12 ms apart (spike S4), so arrivals are
-//! collected until none has come for `QUIET`, then handed to the page as one batch. Only these files and the
-//! library's may reach the engine: the page can't name any other path (`is_allowed`).
+//! Explorer starts one process per file for a multi-selection, about 12 ms apart (spike S4): a burst. Its first
+//! arrival is handed to the page at once and plays (Plan 8, Round P: nothing waits before a file loads); what
+//! arrives after it is collected until none has come for `QUIET`, then handed over to join what plays. Only these
+//! files and the library's may reach the engine: the page can't name any other path (`is_allowed`).
 
 use crate::formats::{self, MediaKind};
 use crate::library::{self, LibTrack, LibVideo};
@@ -19,7 +20,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 
-/// How long after the last arrival a batch is handed over.
+/// How long after the last arrival a burst is over, and what came after its first files is handed over.
 const QUIET: Duration = Duration::from_millis(250);
 /// The event that tells the page a batch is waiting (`open_take` hands it over).
 pub const EVENT: &str = "open-files";
@@ -40,12 +41,26 @@ pub struct OpenState {
     next_id: AtomicU64,
 }
 
+/// What `open_take` hands the page: the files, and whether they came after files of the same burst that the page
+/// already took (they join what plays, rather than play in its place).
+#[derive(Serialize, Default, Debug)]
+pub struct Taken {
+    pub items: Vec<Opened>,
+    pub joins: bool,
+}
+
 #[derive(Default)]
 struct Inner {
     /// Arrived, not yet described.
     incoming: Vec<PathBuf>,
-    /// Described, waiting for the page.
+    /// Described, waiting for the page; `joins`: all of them came after a burst's first files, which the page took.
     pending: Vec<Opened>,
+    joins: bool,
+    /// A burst is arriving: its first files were taken out to be handed over at once.
+    burst: bool,
+    /// The burst's first files are still being described; and whether any of them reached the page's batch.
+    describing: bool,
+    handed: bool,
     /// Every file handed to the app this session (canonical paths).
     allowed: HashSet<PathBuf>,
     /// The app was started with files: the page opens on the player.
@@ -64,6 +79,46 @@ pub fn paths_from_args(args: &[String], cwd: &Path) -> Vec<PathBuf> {
         })
         .filter(|p| p.is_file() && formats::kind_of(p).is_some())
         .collect()
+}
+
+impl Inner {
+    /// Files arrived. Those that open a burst are answered, to be handed over at once; the others wait for its end.
+    fn arrive(&mut self, paths: Vec<PathBuf>) -> Vec<PathBuf> {
+        self.incoming.extend(paths);
+        if self.burst || self.incoming.is_empty() {
+            return vec![];
+        }
+        self.burst = true;
+        self.describing = true;
+        self.handed = false;
+        std::mem::take(&mut self.incoming)
+    }
+
+    /// Described files wait for the page. `first`: they open a burst; otherwise they came after its first files.
+    /// Answers whether there is anything to tell the page about.
+    fn wait(&mut self, items: Vec<Opened>, first: bool) -> bool {
+        if first {
+            self.describing = false;
+            self.handed = !items.is_empty();
+        }
+        if items.is_empty() {
+            return false;
+        }
+        // They join what plays only when the page has the burst's first files already.
+        self.joins = !first && self.handed && (self.pending.is_empty() || self.joins);
+        self.pending.extend(items);
+        true
+    }
+
+    /// The burst is over: what arrived after its first files.
+    fn settle(&mut self) -> Vec<PathBuf> {
+        self.burst = false;
+        std::mem::take(&mut self.incoming)
+    }
+
+    fn take(&mut self) -> Taken {
+        Taken { items: std::mem::take(&mut self.pending), joins: std::mem::take(&mut self.joins) }
+    }
 }
 
 fn canonical(path: &Path) -> Option<PathBuf> {
@@ -141,29 +196,38 @@ fn raise(app: &AppHandle) {
     }
 }
 
-/// Files arrived from the system. They're handed to the page once no more have come for `QUIET`.
+/// Files arrived from the system. The first of a burst are handed to the page at once; what follows them, once
+/// no more have come for `QUIET`.
 pub fn receive(app: &AppHandle, paths: Vec<PathBuf>) {
     if paths.is_empty() {
         return;
     }
     let state = app.state::<OpenState>();
-    state.inner.lock().unwrap().incoming.extend(paths);
+    let first = state.inner.lock().unwrap().arrive(paths);
     let generation = state.generation.fetch_add(1, Ordering::SeqCst) + 1;
     let app = app.clone();
     std::thread::spawn(move || {
-        std::thread::sleep(QUIET);
         let state = app.state::<OpenState>();
+        let tell = |items: Vec<Opened>, first: bool| {
+            if state.inner.lock().unwrap().wait(items, first) {
+                let _ = app.emit_to("main", EVENT, ());
+                raise(&app);
+            }
+        };
+        if !first.is_empty() {
+            tell(admit(&state, &first), true);
+        }
+        std::thread::sleep(QUIET);
         if state.generation.load(Ordering::SeqCst) != generation {
             return;
         }
-        let batch = std::mem::take(&mut state.inner.lock().unwrap().incoming);
-        let items = admit(&state, &batch);
-        if items.is_empty() {
-            return;
+        // What follows never overtakes the burst's first files (a disk that sleeps makes describing them slow).
+        let patience = std::time::Instant::now();
+        while state.inner.lock().unwrap().describing && patience.elapsed() < Duration::from_secs(30) {
+            std::thread::sleep(Duration::from_millis(10));
         }
-        state.inner.lock().unwrap().pending.extend(items);
-        let _ = app.emit_to("main", EVENT, ());
-        raise(&app);
+        let rest = state.inner.lock().unwrap().settle();
+        tell(admit(&state, &rest), false);
     });
 }
 
@@ -184,10 +248,10 @@ pub fn open_launched(state: tauri::State<'_, OpenState>) -> bool {
     state.inner.lock().unwrap().launched_with_files
 }
 
-/// The batch of opened files waiting for the page, emptied by the call.
+/// The opened files waiting for the page, emptied by the call.
 #[tauri::command]
-pub fn open_take(state: tauri::State<'_, OpenState>) -> Vec<Opened> {
-    std::mem::take(&mut state.inner.lock().unwrap().pending)
+pub fn open_take(state: tauri::State<'_, OpenState>) -> Taken {
+    state.inner.lock().unwrap().take()
 }
 
 /// An opened song's cover (its embedded picture, or a cover image beside it) as a small JPEG data URL, or nothing.
@@ -246,6 +310,67 @@ mod tests {
             .collect();
         let got = paths_from_args(&args, &d);
         assert_eq!(got, vec![d.join("a song.mp3"), d.join("Movie (2019).mkv")]);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn the_first_files_of_a_burst_go_at_once_and_what_follows_joins_them() {
+        let d = temp_dir("burst");
+        let file = |name: &str| {
+            let p = d.join(name);
+            std::fs::write(&p, b"x").unwrap();
+            p
+        };
+        let (one, two, three) = (file("One (2001).mkv"), file("Two (2002).mkv"), file("Three (2003).mkv"));
+        let state = OpenState::default();
+        let mut inner = Inner::default();
+        // Explorer's first process: its file is handed over at once
+        let first = inner.arrive(vec![one.clone()]);
+        assert_eq!(first, vec![one.clone()]);
+        assert!(inner.wait(admit(&state, &first), true));
+        let taken = inner.take();
+        assert_eq!((taken.items.len(), taken.joins), (1, false));
+        // The others, a few milliseconds apart: they wait for the burst's end, then join
+        assert!(inner.arrive(vec![two.clone()]).is_empty());
+        assert!(inner.arrive(vec![three.clone()]).is_empty());
+        let rest = inner.settle();
+        assert_eq!(rest, vec![two.clone(), three.clone()]);
+        assert!(inner.wait(admit(&state, &rest), false));
+        let taken = inner.take();
+        assert_eq!((taken.items.len(), taken.joins), (2, true));
+        assert!(inner.take().items.is_empty(), "taken once");
+        // The next burst starts over: several files in one arrival (a drop, a command line) all go at once
+        let first = inner.arrive(vec![two.clone(), three.clone()]);
+        assert_eq!(first.len(), 2);
+        assert!(inner.wait(admit(&state, &first), true));
+        assert!(!inner.take().joins);
+        assert!(inner.settle().is_empty());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn what_follows_plays_by_itself_when_the_page_has_nothing_of_the_burst() {
+        let d = temp_dir("burst-alone");
+        let film = d.join("One (2001).mkv");
+        std::fs::write(&film, b"x").unwrap();
+        let state = OpenState::default();
+        // The first file is gone by the time it is described: what follows is not said to join anything
+        let mut inner = Inner::default();
+        let first = inner.arrive(vec![d.join("gone.mkv")]);
+        assert!(!inner.wait(admit(&state, &first), true));
+        inner.arrive(vec![film.clone()]);
+        let rest = inner.settle();
+        assert!(inner.wait(admit(&state, &rest), false));
+        assert!(!inner.take().joins);
+        // The page was not ready for the first files: they and what follows are taken together, as one batch
+        let mut inner = Inner::default();
+        let first = inner.arrive(vec![film.clone()]);
+        assert!(inner.wait(admit(&state, &first), true));
+        inner.arrive(vec![film.clone()]);
+        let rest = inner.settle();
+        assert!(inner.wait(admit(&state, &rest), false));
+        let taken = inner.take();
+        assert_eq!((taken.items.len(), taken.joins), (2, false));
         std::fs::remove_dir_all(&d).unwrap();
     }
 

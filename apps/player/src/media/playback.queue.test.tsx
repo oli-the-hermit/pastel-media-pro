@@ -141,4 +141,20 @@ describe('Videos one after the other', () => {
     act(() => p.current.playVideo(episode(1)));
     expect(p.current.nextVideo).toBeNull();
   });
+
+  it('opened one at a time: the first plays at once, and the rest of the selection joins it', () => {
+    const p = playing();
+    act(() => p.current.playOpened([{ kind: 'video', ...episode(2) }]));
+    expect([p.current.video?.id, p.current.nextVideo]).toEqual(['e2', null]);
+    act(() => p.current.joinOpened([{ kind: 'video', ...episode(3) }, { kind: 'audio', ...song(1) }, { kind: 'video', ...episode(2) }]));
+    expect([p.current.video?.id, p.current.nextVideo?.id]).toEqual(['e2', 'e3']);
+    // Songs: the first is the queue, the others go to its end; a film among them is left out
+    act(() => p.current.playOpened([{ kind: 'audio', ...song(7) }]));
+    act(() => p.current.joinOpened([{ kind: 'audio', ...song(8) }, { kind: 'video', ...episode(1) }, { kind: 'audio', ...song(9) }]));
+    expect([ids(p.current.queue), p.current.current?.id, p.current.video]).toEqual(['t7 t8 t9', 't7', null]);
+    // Nothing of the selection plays (it was stopped since): what follows plays by itself
+    act(() => p.current.stop());
+    act(() => p.current.joinOpened([{ kind: 'audio', ...song(3) }]));
+    expect(p.current.current?.id).toBe('t3');
+  });
 });
