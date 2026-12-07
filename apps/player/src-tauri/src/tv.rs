@@ -93,6 +93,25 @@ fn screen_of(win: &WebviewWindow) -> Option<Screen> {
     Some((m.position().x, m.position().y, m.size().width, m.size().height))
 }
 
+/// Windows: the window is put above every other one and made the one in use, on the window's own thread, so after
+/// the changes asked of it before this. `set_always_on_top` alone is not enough: the window library does nothing
+/// when it believes the window is on top already, and it never makes the window the active one, which is when the
+/// taskbar looks again at whether the window in front covers the whole screen.
+#[cfg(windows)]
+fn claim_top(win: &WebviewWindow) {
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SetForegroundWindow, SetWindowPos, HWND_TOPMOST, SWP_NOMOVE, SWP_NOSIZE};
+    let Ok(hwnd) = win.hwnd() else { return };
+    let hwnd = hwnd.0 as isize;
+    let _ = win.run_on_main_thread(move || unsafe {
+        SetWindowPos(hwnd as HWND, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+        SetForegroundWindow(hwnd as HWND);
+    });
+}
+
+#[cfg(not(windows))]
+fn claim_top(_win: &WebviewWindow) {}
+
 /// Does it to the window: over the whole screen and above the others, or back as it was.
 fn apply(win: &WebviewWindow, on: bool, size: u32) -> Result<(), String> {
     let e = |e: tauri::Error| e.to_string();
@@ -102,6 +121,9 @@ fn apply(win: &WebviewWindow, on: bool, size: u32) -> Result<(), String> {
         win.set_always_on_top(true).map_err(e)?;
         win.set_zoom(f64::from(size) / 100.0).map_err(e)?;
         let _ = win.set_focus();
+        // Every time it is entered, not only the first (the user's report of 2026-12-07: entered a second time, the
+        // window lay under the taskbar).
+        claim_top(win);
     } else {
         win.set_zoom(1.0).map_err(e)?;
         win.set_always_on_top(false).map_err(e)?;
@@ -141,6 +163,7 @@ fn look(app: AppHandle) {
         if !full {
             let _ = win.set_fullscreen(true);
             let _ = win.set_always_on_top(true);
+            claim_top(&win);
         }
         let _ = win.set_position(PhysicalPosition::new(now.0, now.1));
         let _ = win.set_size(PhysicalSize::new(now.2, now.3));
