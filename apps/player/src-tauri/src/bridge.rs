@@ -45,7 +45,7 @@ pub fn start(app: &AppHandle) -> bool {
     let Some(port) = std::env::var("PASTEL_BRIDGE_PORT").ok().and_then(|p| p.parse::<u16>().ok()) else { return false };
     let Ok(listener) = TcpListener::bind(("127.0.0.1", port)) else { return false };
     let queue = Arc::new(Queue::default());
-    for name in ["import://job", "library://changed", "library://art", "scrub://ready"] {
+    for name in ["import://job", "library://changed", "library://art", "scrub://ready", crate::engine::PICTURE_EVENT] {
         let q = queue.clone();
         app.listen_any(name, move |e| {
             let payload: Value = serde_json::from_str(e.payload()).unwrap_or(Value::Null);
@@ -124,7 +124,7 @@ fn to_value<T: serde::Serialize>(v: T) -> Result<Value, String> {
 /// The commands the pages use, called as the window would call them.
 fn dispatch(app: &AppHandle, queue: &Arc<Queue>, cmd: &str, args: &Value) -> Result<Value, String> {
     match cmd {
-        "engine_load" => to_value(block(crate::engine::engine_load(app.clone(), app.state(), app.state(), arg(args, "path")?, arg(args, "start")?, arg(args, "paused")?, arg(args, "languages")?))?),
+        "engine_load" => to_value(block(crate::engine::engine_load(app.clone(), app.state(), app.state(), arg(args, "path")?, arg(args, "start")?, arg(args, "paused")?, arg(args, "languages")?, arg(args, "lookup")?))?),
         "engine_command" => to_value(block(crate::engine::engine_command(app.state(), arg(args, "args")?))?),
         "engine_set" => to_value(block(crate::engine::engine_set(app.state(), arg(args, "name")?, arg(args, "value")?))?),
         "engine_status" => to_value(block(crate::engine::engine_status(app.state()))?),
@@ -260,12 +260,16 @@ fn dispatch(app: &AppHandle, queue: &Arc<Queue>, cmd: &str, args: &Value) -> Res
         "online_set_match" => to_value(block(crate::online_work::online_set_match(app.clone(), arg(args, "kind")?, arg(args, "key")?, arg(args, "external")?))?),
         "place_relink" => to_value(crate::relink::place_relink(app.clone(), arg(args, "placeId")?, arg(args, "folder")?)?),
         "open_launched" => Ok(json!(false)),
-        "open_take" => Ok(json!([])),
+        "open_take" => Ok(json!({ "items": [], "joins": false })),
         "perf_painted" => {
             crate::perf::perf_painted(app.clone());
             Ok(Value::Null)
         }
         "perf_report" => Ok(crate::perf::perf_report(app.clone())),
+        "wake_files" => {
+            crate::wake::wake_files(app.clone(), arg(args, "paths")?);
+            Ok(Value::Null)
+        }
         // No window here: what was asked is kept and told back, so the page's Big Picture can be looked at.
         "tv_state" => to_value(crate::tv::tv_state(app.state())),
         "tv_set" => to_value(block(crate::tv::tv_set(app.clone(), arg(args, "on")?, arg(args, "size")?))?),

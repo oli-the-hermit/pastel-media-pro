@@ -293,6 +293,7 @@ export const strings = {
     startWindow: (reads: string, answer: string, seen: string) => `window: play to ask ${reads}, ask to answer ${answer}, play to picture seen ${seen}`,
     startEngine: (checked: string, asked: string, started: string, loaded: string, picture: string, shown: string) =>
       `engine: checks ${checked}, asked ${asked}, file begun ${started}, headers read ${loaded}, picture set up ${picture}, first frame ${shown}`,
+    wakes: (count: number, slowest: string) => `Files touched before Play (to wake their disk): ${count}; slowest ${slowest} ms`,
     pictures: (count: number, median: string, most: string, slowest: string, busiest: number) =>
       `Pictures in the window: ${count}; half under ${median} ms, 95% under ${most} ms, slowest ${slowest} ms; most in one second ${busiest}`,
     picturesServed: (count: number, small: number, sheets: number, missing: number, mb: string, each: string, slowest: string) =>

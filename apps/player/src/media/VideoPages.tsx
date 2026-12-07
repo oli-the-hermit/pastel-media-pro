@@ -12,6 +12,7 @@ import { useNotify } from '../shell/notify';
 import { useFocuses } from './focus';
 import { markPlays, progressOf, resumePoint, useHistory, type Play } from './history';
 import { copyPaths, filesOf, partsOf, playFor } from './parts';
+import { useWake } from './wake';
 import { QuickMenu, QuickPlay, type OpenAt, type QuickTitle } from './TileQuick';
 import { DetailsDialog } from './DetailsDialog';
 import { EditDialog, type EditTarget } from './EditDialog';
@@ -654,6 +655,8 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, onSaga,
   const sure = all.filter((p) => !unsure.has(p));
   // The file to look for, of a film in parts: the one that isn't there.
   const lost = (partsOf(video)?.find((p) => p.missing) ?? video).path;
+  // A disk that sleeps is woken while the page is read, not after Play (Round P).
+  useWake(video.missing ? null : video.path);
   // No backdrop yet: one is made from the video, ahead of the rest of the library's.
   const { path, backdrop, missing: gone } = video;
   useEffect(() => {
@@ -842,6 +845,8 @@ export function SeriesTitle({ series, season: asked, backLabel, onBack, onPerson
   const episodes = series.episodes.filter((e) => seasonOf(e) === season);
   const first: LibVideo | undefined = next ?? episodes.find((e) => !e.missing);
   const resumes = !!first && resumePoint(playFor(first, history)) > 0;
+  // The episode Play starts: its disk is woken while the page is read (Round P).
+  useWake(first?.path);
   const realSeasons = seasons.filter((s) => s > 0).length;
   const [view, setView] = useRemembered<EpisodeView>('pastelmedia_episode_view', 'list', (v) => v === 'list' || v === 'row');
   // In the row, the episode the series goes on with is brought into view.

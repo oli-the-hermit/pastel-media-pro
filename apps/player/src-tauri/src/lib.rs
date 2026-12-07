@@ -50,6 +50,7 @@ pub mod tmdb;
 pub mod privacy;
 pub mod tv;
 mod versions;
+mod wake;
 mod watchlists;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -107,6 +108,7 @@ pub fn run() {
         .manage(music_work::Music::default())
         .manage(covers::Kept::default())
         .manage(perf::Perf::default())
+        .manage(wake::Wake::default())
         .manage(tv::Tv::default())
         .manage(privacy::Privacy::default())
         .setup(|app| {
@@ -245,6 +247,7 @@ pub fn run() {
             open::open_cover,
             perf::perf_painted,
             perf::perf_report,
+            wake::wake_files,
             tv::tv_state,
             tv::tv_set,
             privacy::privacy_get,

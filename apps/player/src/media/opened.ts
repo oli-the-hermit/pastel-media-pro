@@ -1,7 +1,8 @@
 /**
  * Files the system hands the app ("Open with", a double-click, a second launch, a drop on the window, the Open
- * dialog). The Rust side (`open.rs`) collects a burst into one batch, allows exactly those files for the engine
- * and tells the page; they play at once (D16). Only the desktop app receives files.
+ * dialog). The Rust side (`open.rs`) allows exactly those files for the engine and tells the page; they play at
+ * once (D16). Explorer hands a selection over one file at a time: the first plays without waiting for the others,
+ * which then join it (Plan 8, Round P). Only the desktop app receives files.
  */
 import { useEffect, useRef } from 'react';
 import { isDesktop } from '@pastel-studio/desktop';
@@ -27,8 +28,11 @@ export async function pickFiles(): Promise<Opened[]> {
   return invoke<Opened[]>('open_pick', { title: strings.player.dialogTitle, audioLabel: strings.player.audioFiles, videoLabel: strings.player.videoFiles });
 }
 
-/** Calls `onFiles` with every batch the system hands the app, including one that came before the page was ready. */
-export function useOpenedFiles(onFiles: (items: Opened[]) => void): void {
+/**
+ * Calls `onFiles` with every batch the system hands the app, including one that came before the page was ready.
+ * `joins`: the batch is the rest of a selection whose first file was handed over already; it goes after what plays.
+ */
+export function useOpenedFiles(onFiles: (items: Opened[], joins: boolean) => void): void {
   const latest = useRef(onFiles);
   latest.current = onFiles;
   useEffect(() => {
@@ -36,8 +40,8 @@ export function useOpenedFiles(onFiles: (items: Opened[]) => void): void {
     let alive = true;
     let off: (() => void) | undefined;
     const take = () =>
-      void invoke<Opened[]>('open_take').then(
-        (items) => alive && items.length > 0 && latest.current(items),
+      void invoke<{ items: Opened[]; joins: boolean }>('open_take').then(
+        (taken) => alive && taken.items.length > 0 && latest.current(taken.items, taken.joins),
         () => {},
       );
     void import('@tauri-apps/api/event')

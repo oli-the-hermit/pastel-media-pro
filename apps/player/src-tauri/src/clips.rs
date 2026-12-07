@@ -325,6 +325,7 @@ pub async fn clip_page_open(app: AppHandle, path: String) -> Result<(), String> 
 
 /// For the browser bridge (checks without a window): the address `clip_page_open` would open, and nothing is opened,
 /// so a check never puts a browser window on the person's desktop.
+#[cfg(debug_assertions)]
 pub fn clip_page(app: &AppHandle, path: &str) -> Result<String, String> {
     library::ensure_ready(app)?;
     let db = app.state::<Db>();

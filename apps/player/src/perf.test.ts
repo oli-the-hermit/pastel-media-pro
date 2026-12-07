@@ -10,6 +10,8 @@ const engine = (over: Partial<EngineReport> = {}): EngineReport => ({
   reads: [],
   libraryAsks: 0,
   libraryKept: 0,
+  wakes: 0,
+  wakeSlowestMs: 0,
   ...over,
 });
 
@@ -105,6 +107,8 @@ describe('the report', () => {
         reads: [{ ms: 61, songs: 40, films: 1200, series: 43 }],
         libraryAsks: 7,
         libraryKept: 4,
+        wakes: 12,
+        wakeSlowestMs: 6400,
         pictures: { count: 842, small: 800, sheets: 2, missing: 1, bytes: 61 * 1024 * 1024, totalMs: 1684, slowestMs: 210 },
       }),
       new Date('2026-12-05T14:02:00Z'),
@@ -114,6 +118,7 @@ describe('the report', () => {
     expect(text).toContain("880 ms from the program's start");
     expect(text).toContain('Library: 1243 films and series, 40 songs; asked 7 times (4 answered from memory); last read 142 ms in the window, 61 ms from the database; 2.5 MB as text');
     expect(text).toContain('Pictures served: 842 (800 small, 2 timeline sheets, 1 not there), 61.0 MB; 2.0 ms each, slowest 210 ms');
+    expect(text).toContain('Files touched before Play (to wake their disk): 12; slowest 6400 ms');
     expect(text).toContain('Scrolling: 0.0 s, 0 frames; 0% over 25 ms');
   });
 

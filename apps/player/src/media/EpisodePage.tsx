@@ -14,6 +14,7 @@ import { languagesOf } from './quality';
 import { asVersion } from './streaming';
 import { VersionsDialog } from './VersionsDialog';
 import { CastCard, EpisodeTile, TitlePage, lengthOf, movieBadges, seasonName, seasonOf, useTrying, versionOption } from './VideoPages';
+import { useWake } from './wake';
 import { neighbour } from './watching';
 
 /** A day as it is written out: "1 December 2017". */
@@ -82,6 +83,8 @@ export function EpisodeTitle({ series, episode, onOpen, onPerson, onBack, onMark
   const watched = seen?.finished ?? false;
   // The file to look for, of a copy in parts: the one that isn't there.
   const lost = partsOf(video)?.find((p) => p.missing) ?? video;
+  // A disk that sleeps is woken while the page is read, not after Play (Round P).
+  useWake(video.missing ? null : video.path);
   const [before, after] = [neighbour(series.episodes, episode, -1), neighbour(series.episodes, episode, 1)];
   const others = series.episodes.filter((e) => seasonOf(e) === season);
   // Edit details' second tab, Type, says what the file is and where it belongs.

@@ -196,6 +196,8 @@ pub struct Perf {
     reads: Mutex<VecDeque<Read>>,
     /// How often the library was asked for, and how often it was answered from what was kept.
     asks: Mutex<(u64, u64)>,
+    /// How many files were touched before they were played (`wake.rs`), and how long the slowest took.
+    wakes: Mutex<(u64, f64)>,
     /// Milliseconds from the program's start to the window's first paint.
     painted: Mutex<Option<f64>>,
     drives: Mutex<std::collections::HashMap<String, String>>,
@@ -238,18 +240,18 @@ pub fn library_asked(app: &AppHandle, kept: bool) {
     asks.1 += u64::from(kept);
 }
 
-/// One of the player's mpv events; at a start's first frame, what the picture is gets read (on another thread:
-/// this one is mpv's event reader).
-pub fn event(app: &AppHandle, id: i32) {
-    if !app.state::<Perf>().marks.lock().unwrap().event(id) {
-        return;
-    }
-    let app = app.clone();
-    std::thread::spawn(move || {
-        if let Some((codec, width, height, hwdec)) = crate::engine::picture_facts(&app) {
-            app.state::<Perf>().marks.lock().unwrap().facts(codec, width, height, hwdec);
-        }
-    });
+/// A file was touched so that its disk is awake (`wake.rs`); a disk that slept shows as a slow one.
+pub fn woke(app: &AppHandle, began: Instant) {
+    let perf = app.state::<Perf>();
+    let mut wakes = perf.wakes.lock().unwrap();
+    wakes.0 += 1;
+    wakes.1 = wakes.1.max(ms(began));
+}
+
+/// One of the player's mpv events. True at a start's first frame (`engine.rs` then reads what the picture is, on
+/// another thread: this one is mpv's event reader).
+pub fn event(app: &AppHandle, id: i32) -> bool {
+    app.state::<Perf>().marks.lock().unwrap().event(id)
 }
 
 /// The window painted for the first time.
@@ -274,6 +276,7 @@ pub fn perf_report(app: AppHandle) -> Value {
         }
     }
     let (asks, kept) = *perf.asks.lock().unwrap();
+    let (wakes, slowest_wake) = *perf.wakes.lock().unwrap();
     json!({
         "cores": std::thread::available_parallelism().map_or(0, |n| n.get()),
         "memoryMb": drive::memory_mb(),
@@ -283,6 +286,8 @@ pub fn perf_report(app: AppHandle) -> Value {
         "reads": perf.reads.lock().unwrap().iter().cloned().collect::<Vec<_>>(),
         "libraryAsks": asks,
         "libraryKept": kept,
+        "wakes": wakes,
+        "wakeSlowestMs": slowest_wake,
     })
 }
 

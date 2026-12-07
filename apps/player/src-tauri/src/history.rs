@@ -73,6 +73,17 @@ pub fn get(conn: &Connection, path: &str) -> rusqlite::Result<Option<Play>> {
     conn.query_row(&format!("SELECT {COLUMNS} WHERE f.path = ?1"), [path], play_of).optional()
 }
 
+/// A video picks up where it was left once this many seconds of it were seen (`history.ts` has the same number).
+pub const RESUME_AFTER: f64 = 30.0;
+
+/// Where a play picks up: its position once enough was seen and it isn't finished, otherwise the start (0).
+pub fn resume_point(play: Option<&Play>) -> f64 {
+    match play {
+        Some(p) if !p.finished && p.position >= RESUME_AFTER => p.position,
+        _ => 0.0,
+    }
+}
+
 /// Takes files out of the history: they were never played.
 pub fn forget(conn: &Connection, paths: &[String]) -> rusqlite::Result<()> {
     for path in paths {
@@ -181,6 +192,19 @@ mod tests {
         record(&conn, heat, 12.0, 0.0, false, true, 130).unwrap();
         let again = get(&conn, heat).unwrap().unwrap();
         assert_eq!((again.finished, again.count, again.duration), (false, 2, 6000.0), "a length of 0 doesn't erase the known one");
+    }
+
+    #[test]
+    fn a_film_picks_up_where_it_was_left_once_enough_of_it_was_seen() {
+        let conn = library();
+        let heat = r"D:\Media\Heat (1995).mkv";
+        assert_eq!(resume_point(get(&conn, heat).unwrap().as_ref()), 0.0, "never played");
+        record(&conn, heat, 12.0, 6000.0, false, true, 100).unwrap();
+        assert_eq!(resume_point(get(&conn, heat).unwrap().as_ref()), 0.0, "a few seconds in: from its start");
+        record(&conn, heat, 1500.5, 6000.0, false, false, 110).unwrap();
+        assert_eq!(resume_point(get(&conn, heat).unwrap().as_ref()), 1500.5);
+        record(&conn, heat, 5900.0, 6000.0, false, false, 120).unwrap();
+        assert_eq!(resume_point(get(&conn, heat).unwrap().as_ref()), 0.0, "seen to its end: from its start");
     }
 
     #[test]
