@@ -26,8 +26,10 @@ pub mod musicbrainz;
 pub mod online;
 pub mod online_work;
 mod look;
+mod music_lookup;
 mod music_score;
 mod music_tags;
+mod music_work;
 mod numbering;
 mod open;
 mod clips;
@@ -102,6 +104,7 @@ pub fn run() {
         .manage(music_tags::MusicTags::default())
         .manage(online_work::Lookups::default())
         .manage(musicbrainz::Covers::default())
+        .manage(music_work::Music::default())
         .manage(covers::Kept::default())
         .manage(perf::Perf::default())
         .manage(tv::Tv::default())
@@ -226,6 +229,16 @@ pub fn run() {
             online_work::online_poster,
             online_work::online_set_match,
             musicbrainz::online_set_album_covers,
+            music_work::music_set,
+            music_work::music_set_place,
+            music_work::music_lookup_now,
+            music_work::music_album,
+            music_work::music_search,
+            music_work::music_set_match,
+            music_work::music_editions,
+            music_work::music_set_edition,
+            music_work::music_look_list,
+            music_work::music_look_ok,
             open::open_launched,
             open::open_take,
             open::open_pick,

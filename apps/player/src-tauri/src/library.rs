@@ -55,6 +55,9 @@ pub struct LibTrack {
 #[serde(rename_all = "camelCase")]
 pub struct LibAlbum {
     pub id: String,
+    /// What it is asked about by, and what is kept about it under (`music_lookup::key`): unlike `id`, the same at
+    /// every start.
+    pub key: String,
     pub title: String,
     pub artist: String,
     pub year: Option<u32>,
@@ -698,7 +701,7 @@ pub fn assemble(roots: Vec<String>, audio: Vec<(LibTrack, String)>, mut videos: 
         let first = &tracks[0];
         let several = tracks.iter().any(|t| !t.artist.eq_ignore_ascii_case(&first.artist));
         let artist = if compilation && several { String::new() } else { tracks.iter().map(|t| t.artist.clone()).find(|a| !a.is_empty()).unwrap_or_default() };
-        let mut album = LibAlbum { id: id.clone(), title: first.album.clone(), artist, year: tracks.iter().find_map(|t| t.year), track_ids: vec![] };
+        let mut album = LibAlbum { id: id.clone(), key: crate::music_lookup::key(&artist, &first.album), title: first.album.clone(), artist, year: tracks.iter().find_map(|t| t.year), track_ids: vec![] };
         sources.insert(id.clone(), tracks.iter().map(|t| PathBuf::from(&t.path)).collect::<Vec<_>>());
         for (j, mut t) in tracks.into_iter().enumerate() {
             if t.id.is_empty() {
@@ -1122,7 +1125,14 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
     crate::edits::apply(conn, &mut lib)?;
     // What is not for every eye, and what is hidden for now: after the edits, an age rating may be the person's own.
     crate::privacy::describe(conn, &mut lib)?;
-    // An album with no year in its tags takes the one found online with its cover.
+    // An album with no year in its tags takes the year the album it was matched with first came out, else the one
+    // found online with its cover. A year the files name is never replaced.
+    if lib.albums.iter().any(|a| a.year.is_none()) {
+        let first: HashMap<String, u32> = crate::music_lookup::first_years(conn)?.into_iter().collect();
+        for a in lib.albums.iter_mut().filter(|a| a.year.is_none()) {
+            a.year = first.get(&a.key).copied();
+        }
+    }
     if lib.albums.iter().any(|a| a.year.is_none()) {
         let years: HashMap<String, u32> = conn
             .prepare("SELECT key, year FROM album_art WHERE year IS NOT NULL")?
@@ -1510,6 +1520,7 @@ pub async fn library_get(app: AppHandle) -> Result<Library, String> {
         // asked about yet are looked up, when the person switched that on.
         crate::frames::after_library(&app, &lib);
         crate::online_work::after_library(&app, &lib);
+        crate::music_work::after_library(&app, &lib);
         crate::tech::after_library(&app);
         crate::music_tags::after_library(&app);
     }

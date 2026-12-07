@@ -28,7 +28,8 @@ pub struct Mine {
     pub guessed: bool,
 }
 
-fn folded(s: &str) -> String {
+/// A name as it is compared and kept: its words, lower case, without accents or punctuation.
+pub(crate) fn folded(s: &str) -> String {
     parse::words(s).join(" ")
 }
 

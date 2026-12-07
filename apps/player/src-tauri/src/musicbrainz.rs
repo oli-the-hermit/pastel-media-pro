@@ -14,7 +14,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use crate::online_work::Then;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
@@ -42,12 +43,33 @@ fn phrase(s: &str) -> String {
     s.replace('\\', " ").replace('"', " ")
 }
 
+/// What asks for covers: MusicBrainz for an album's id, the Cover Art Archive for its picture. `pause` runs before
+/// every call: the real one waits its turn (`wait_turn`), so covers and album details together stay under a call a
+/// second.
+pub struct Art<'a> {
+    pub http: &'a Http,
+    pub mb: String,
+    pub caa: String,
+    pub pause: &'a (dyn Fn() + Sync),
+}
+
+impl<'a> Art<'a> {
+    pub fn new(http: &'a Http) -> Art<'a> {
+        Art { http, mb: online::base("MUSICBRAINZ", "https://musicbrainz.org/ws/2"), caa: online::base("COVERART", "https://coverartarchive.org"), pause: &wait_turn }
+    }
+}
+
+/// What the cover of an album that was matched (`music_lookup.rs`) is kept under: MusicBrainz's id of the album.
+pub fn group_key(id: &str) -> String {
+    format!("g:{id}")
+}
+
 /// The release group that is this album, or nothing when MusicBrainz has no plain answer: its title must be the
 /// album's and, for an album with an artist, one of its credited artists must be that artist.
-pub fn search(http: &Http, artist: &str, title: &str) -> Result<Option<Group>, Failure> {
-    let base = online::base("MUSICBRAINZ", "https://musicbrainz.org/ws/2");
+pub fn search(art: &Art, artist: &str, title: &str) -> Result<Option<Group>, Failure> {
     let query = if artist.is_empty() { format!("releasegroup:\"{}\"", phrase(title)) } else { format!("artist:\"{}\" AND releasegroup:\"{}\"", phrase(artist), phrase(title)) };
-    let answer = http.json(&format!("{base}/release-group/"), &[("query", &query), ("fmt", "json"), ("limit", "8")], None)?;
+    (art.pause)();
+    let answer = art.http.json(&format!("{}/release-group/", art.mb), &[("query", &query), ("fmt", "json"), ("limit", "8")], None)?;
     let groups = answer.get("release-groups").and_then(Value::as_array).cloned().unwrap_or_default();
     let credited = |g: &Value| {
         let credits = g.get("artist-credit").and_then(Value::as_array).cloned().unwrap_or_default();
@@ -59,9 +81,9 @@ pub fn search(http: &Http, artist: &str, title: &str) -> Result<Option<Group>, F
 }
 
 /// A release group's front cover, 500 px, from the Cover Art Archive; nothing when it has none (404).
-pub fn front_cover(http: &Http, mbid: &str) -> Result<Option<Vec<u8>>, Failure> {
-    let base = online::base("COVERART", "https://coverartarchive.org");
-    match http.bytes(&format!("{base}/release-group/{mbid}/front-500")) {
+pub fn front_cover(art: &Art, mbid: &str) -> Result<Option<Vec<u8>>, Failure> {
+    (art.pause)();
+    match art.http.bytes(&format!("{}/release-group/{mbid}/front-500", art.caa)) {
         Ok(bytes) => Ok(Some(bytes)),
         Err(Failure::NotFound) => Ok(None),
         Err(e) => Err(e),
@@ -73,22 +95,24 @@ fn keep_cover(conn: &Connection, cache: &Path, bytes: &[u8]) -> Option<String> {
     crate::covers::keep(conn, cache, bytes, "caa")
 }
 
-/// Looks one album up and keeps what was found; whether a cover was found. `pause` waits between the two calls.
-pub fn look_up(conn: &Connection, cache: &Path, http: &Http, artist: &str, title: &str, pause: impl Fn()) -> Result<bool, Failure> {
-    let key = album_key(artist, title);
-    let note = |state: &str, group: Option<&Group>, cover: Option<&str>| {
-        let _ = conn.execute(
-            "INSERT OR REPLACE INTO album_art(key, state, mbid, cover, year, tried_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![key, state, group.map(|g| g.mbid.as_str()), cover, group.and_then(|g| g.year), db::now()],
-        );
+/// Looks one album's cover up and keeps what was found; whether a cover was found. An album that was matched is
+/// asked for by MusicBrainz's id of it (`group`) and kept under that id; any other is searched by its names first.
+pub fn look_up(conn: &Connection, cache: &Path, art: &Art, artist: &str, title: &str, group: Option<&str>) -> Result<bool, Failure> {
+    let note = |key: &str, state: &str, mbid: Option<&str>, cover: Option<&str>, year: Option<u16>| {
+        let _ = conn.execute("INSERT OR REPLACE INTO album_art(key, state, mbid, cover, year, tried_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)", params![key, state, mbid, cover, year, db::now()]);
     };
-    let Some(group) = search(http, artist, title)? else {
-        note("none", None, None);
+    if let Some(id) = group {
+        let cover = front_cover(art, id)?.and_then(|bytes| keep_cover(conn, cache, &bytes));
+        note(&group_key(id), if cover.is_some() { "found" } else { "none" }, Some(id), cover.as_deref(), None);
+        return Ok(cover.is_some());
+    }
+    let key = album_key(artist, title);
+    let Some(group) = search(art, artist, title)? else {
+        note(&key, "none", None, None, None);
         return Ok(false);
     };
-    pause();
-    let cover = front_cover(http, &group.mbid)?.and_then(|bytes| keep_cover(conn, cache, &bytes));
-    note(if cover.is_some() { "found" } else { "none" }, Some(&group), cover.as_deref());
+    let cover = front_cover(art, &group.mbid)?.and_then(|bytes| keep_cover(conn, cache, &bytes));
+    note(&key, if cover.is_some() { "found" } else { "none" }, Some(&group.mbid), cover.as_deref(), group.year);
     Ok(cover.is_some())
 }
 
@@ -322,13 +346,32 @@ impl<'a> Mb<'a> {
 // ---------------------------------------------------------------------------------------------------------------
 // The queue: one album at a time, asked for by the pages that show them
 
+/// An album whose cover is asked for.
+#[derive(Debug, Clone, PartialEq)]
+struct Wanted {
+    /// Its id of this session.
+    album_id: String,
+    artist: String,
+    title: String,
+    /// MusicBrainz's id of the album it was matched with, when it was.
+    group: Option<String>,
+}
+
+impl Wanted {
+    /// What its cover is kept under.
+    fn key(&self) -> String {
+        self.group.as_deref().map(group_key).unwrap_or_else(|| album_key(&self.artist, &self.title))
+    }
+}
+
 #[derive(Default)]
 pub struct Covers {
-    /// (album id of this session, artist, title)
-    queue: Mutex<VecDeque<(String, String, String)>>,
+    queue: Mutex<VecDeque<Wanted>>,
     known: Mutex<HashSet<String>>,
     wake: Condvar,
     started: AtomicBool,
+    /// Counts the times everything was started over: a worker that rests wakes up, and lets go of what it held.
+    round: AtomicU64,
 }
 
 fn images_dir(app: &AppHandle) -> PathBuf {
@@ -344,34 +387,38 @@ pub fn cover_for(app: &AppHandle, album_id: &str) -> Option<String> {
     if title.trim().is_empty() {
         return None;
     }
-    let key = album_key(&artist, &title);
-    let (row, on): (Option<(String, Option<String>)>, bool) = {
+    type Row = Option<(String, Option<String>)>;
+    let (group, by_group, by_name, on): (Option<String>, Row, Row, bool) = {
         let db = app.state::<Db>();
         let conn = db.conn().ok()?;
-        (
-            conn.query_row("SELECT state, cover FROM album_art WHERE key = ?1", [&key], |r| Ok((r.get(0)?, r.get(1)?))).optional().ok().flatten(),
-            online::setting(&conn, SETTING).as_deref() == Some("1"),
-        )
+        let row = |key: &str| conn.query_row("SELECT state, cover FROM album_art WHERE key = ?1", [key], |r| Ok((r.get(0)?, r.get(1)?))).optional().ok().flatten();
+        // An album that was matched has its cover under the id of what it was matched with.
+        let group = crate::music_lookup::group_of(&conn, &crate::music_lookup::key(&artist, &title));
+        (group.clone(), group.as_deref().and_then(|g| row(&group_key(g))), row(&album_key(&artist, &title)), online::setting(&conn, SETTING).as_deref() == Some("1"))
     };
-    match row {
-        Some((state, Some(hash))) if state == "found" => images_dir(app).join(format!("{hash}.jpg")).is_file().then_some(hash),
-        // Asked before and nothing found: not asked again by itself.
-        Some((state, _)) if state != "failed" => None,
-        _ => {
-            if on {
-                let state = app.state::<Covers>();
-                if state.known.lock().unwrap().insert(key) {
-                    state.queue.lock().unwrap().push_back((album_id.to_string(), artist, title));
-                    if !state.started.swap(true, Ordering::SeqCst) {
-                        let app = app.clone();
-                        std::thread::Builder::new().name("covers".into()).spawn(move || worker(app)).ok();
-                    }
-                    state.wake.notify_one();
-                }
+    let kept = |row: &Row| match row {
+        Some((state, Some(hash))) if state == "found" => images_dir(app).join(format!("{hash}.jpg")).is_file().then(|| hash.clone()),
+        _ => None,
+    };
+    let wanted = Wanted { album_id: album_id.to_string(), artist, title, group };
+    let row = if wanted.group.is_some() { &by_group } else { &by_name };
+    if let Some(hash) = kept(row) {
+        return Some(hash);
+    }
+    // Asked before and nothing found: not asked again by itself. Otherwise it is asked now.
+    if on && row.as_ref().is_none_or(|(state, _)| state == "failed" || state == "found") {
+        let state = app.state::<Covers>();
+        if state.known.lock().unwrap().insert(wanted.key()) {
+            state.queue.lock().unwrap().push_back(wanted);
+            if !state.started.swap(true, Ordering::SeqCst) {
+                let app = app.clone();
+                std::thread::Builder::new().name("covers".into()).spawn(move || worker(app)).ok();
             }
-            None
+            state.wake.notify_one();
         }
     }
+    // Meanwhile, and when its matched album has no cover: the one found by its names before.
+    kept(&by_name)
 }
 
 fn announce(app: &AppHandle) {
@@ -383,14 +430,15 @@ fn worker(app: AppHandle) {
     let state = app.state::<Covers>();
     let cache = images_dir(&app);
     let http = Http::new();
+    let art = Art::new(&http);
     let mut conn: Option<Connection> = None;
-    let (mut found, mut failures, mut announced) = (0usize, 0usize, Instant::now());
+    let (mut found, mut misses, mut announced) = (0usize, 0u32, Instant::now());
     loop {
-        let (album_id, artist, title) = {
+        let (wanted, round) = {
             let mut queue = state.queue.lock().unwrap();
             loop {
                 if let Some(next) = queue.pop_front() {
-                    break next;
+                    break (next, state.round.load(Ordering::SeqCst));
                 }
                 if found > 0 {
                     drop(queue);
@@ -406,34 +454,45 @@ fn worker(app: AppHandle) {
             conn = app.state::<Db>().another().ok();
         }
         let Some(db) = conn.as_ref() else { continue };
-        match look_up(db, &cache, &http, &artist, &title, || std::thread::sleep(BETWEEN_CALLS)) {
-            Ok(true) => {
-                failures = 0;
-                found += 1;
-                // The page asks for this album's cover again and gets the one that was found.
-                library::forget_cover(&app, &album_id);
+        let outcome = look_up(db, &cache, &art, &wanted.artist, &wanted.title, wanted.group.as_deref());
+        if outcome == Ok(true) {
+            found += 1;
+            // The page asks for this album's cover again and gets the one that was found.
+            library::forget_cover(&app, &wanted.album_id);
+        }
+        // The films' waiting (`online_work::then`): no connection or a busy service is waited out and the same album
+        // asked again; a fault leaves this one for another time.
+        let wait = match crate::online_work::then(&outcome, &mut misses) {
+            Then::Go => Duration::ZERO,
+            Then::Stop => {
+                state.queue.lock().unwrap().clear();
+                state.known.lock().unwrap().clear();
+                Duration::ZERO
             }
-            Ok(false) => failures = 0,
-            Err(_) => {
-                let _ = db.execute("INSERT OR REPLACE INTO album_art(key, state, tried_at) VALUES (?1, 'failed', ?2)", params![album_key(&artist, &title), db::now()]);
-                state.known.lock().unwrap().remove(&album_key(&artist, &title));
-                failures += 1;
-                if failures >= 3 {
-                    // No connection: what waits is dropped and asked again when its page is next shown.
-                    let mut queue = state.queue.lock().unwrap();
-                    let mut known = state.known.lock().unwrap();
-                    for (_, a, t) in queue.drain(..) {
-                        known.remove(&album_key(&a, &t));
-                    }
-                    failures = 0;
+            Then::Leave(wait) => {
+                let _ = db.execute("INSERT OR REPLACE INTO album_art(key, state, tried_at) VALUES (?1, 'failed', ?2)", params![wanted.key(), db::now()]);
+                state.known.lock().unwrap().remove(&wanted.key());
+                wait
+            }
+            Then::Again(wait) => {
+                let mut queue = state.queue.lock().unwrap();
+                if state.round.load(Ordering::SeqCst) == round {
+                    queue.push_front(wanted);
                 }
+                wait
             }
+        };
+        if !wait.is_zero() {
+            if found > 0 {
+                announce(&app);
+                (found, announced) = (0, Instant::now());
+            }
+            crate::online_work::rest(&state.queue, &state.wake, &state.round, round, wait);
         }
         if found > 0 && announced.elapsed() > ANNOUNCE_EVERY {
             announce(&app);
             (found, announced) = (0, Instant::now());
         }
-        std::thread::sleep(BETWEEN_CALLS);
     }
 }
 
@@ -448,8 +507,10 @@ pub async fn online_set_album_covers(app: AppHandle, on: bool) -> Result<bool, S
         online::set_setting(&conn, SETTING, if on { "1" } else { "0" }).map_err(|e| e.to_string())?;
     }
     let state = app.state::<Covers>();
+    state.round.fetch_add(1, Ordering::SeqCst);
     state.queue.lock().unwrap().clear();
     state.known.lock().unwrap().clear();
+    state.wake.notify_all();
     // Albums that were asked for a cover and had none are asked again by the pages.
     library::forget_missing_covers(&app);
     announce(&app);
@@ -475,14 +536,18 @@ mod tests {
 
     #[test]
     fn an_album_is_found_by_its_artist_and_title_and_its_cover_kept() {
-        let fake = Fake::start(vec![("/ws/release-group/", 200, GROUPS.as_bytes().to_vec()), ("/caa/release-group/bbb/front-500", 200, jpeg())]);
-        std::env::set_var("PASTEL_MUSICBRAINZ_URL", format!("{}/ws", fake.url));
-        std::env::set_var("PASTEL_COVERART_URL", format!("{}/caa", fake.url));
+        let fake = Fake::start(vec![("/ws/release-group/", 200, GROUPS.as_bytes().to_vec()), ("/caa/release-group/bbb/front-500", 200, jpeg()), ("/caa/release-group/matched/front-500", 200, jpeg())]);
         let http = Http::new();
+        let waits = std::sync::atomic::AtomicUsize::new(0);
+        let pause = || {
+            waits.fetch_add(1, Ordering::SeqCst);
+        };
+        // Where it asks is a value: no test can reach a real service, and none changes another's
+        let art = Art { http: &http, mb: format!("{}/ws", fake.url), caa: format!("{}/caa", fake.url), pause: &pause };
         // The title must be the album's and the artist one of the credited ones
-        assert_eq!(search(&http, "Joni Mitchell", "Blue").unwrap(), Some(Group { mbid: "bbb".into(), year: Some(1971) }));
-        assert_eq!(search(&http, "Nobody", "Blue").unwrap(), None);
-        assert_eq!(search(&http, "Joni Mitchell", "Court and Spark").unwrap(), None);
+        assert_eq!(search(&art, "Joni Mitchell", "Blue").unwrap(), Some(Group { mbid: "bbb".into(), year: Some(1971) }));
+        assert_eq!(search(&art, "Nobody", "Blue").unwrap(), None);
+        assert_eq!(search(&art, "Joni Mitchell", "Court and Spark").unwrap(), None);
         let asked = fake.asked().into_iter().find(|a| a.contains("release-group/?")).unwrap();
         assert!(asked.contains("fmt=json") && asked.contains("releasegroup"), "{asked}");
 
@@ -490,19 +555,25 @@ mod tests {
         db::migrate(&mut conn).unwrap();
         let cache = std::env::temp_dir().join(format!("pmp-covers-{}", std::process::id()));
         std::fs::create_dir_all(&cache).unwrap();
-        assert_eq!(look_up(&conn, &cache, &http, "Joni Mitchell", "Blue", || {}), Ok(true));
+        assert_eq!(look_up(&conn, &cache, &art, "Joni Mitchell", "Blue", None), Ok(true));
         let (state, cover, year): (String, String, u16) = conn.query_row("SELECT state, cover, year FROM album_art WHERE key = ?1", [album_key("joni mitchell", "BLUE")], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
         assert_eq!((state.as_str(), year), ("found", 1971));
         let (w, origin): (u32, String) = conn.query_row("SELECT w, origin FROM images WHERE hash = ?1", [&cover], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
         assert_eq!((w, origin.as_str()), (500, "caa"));
         assert!(cache.join(format!("{cover}.jpg")).is_file());
         // An album MusicBrainz doesn't have is remembered as asked
-        assert_eq!(look_up(&conn, &cache, &http, "Nobody", "Blue", || {}), Ok(false));
+        assert_eq!(look_up(&conn, &cache, &art, "Nobody", "Blue", None), Ok(false));
         let state: String = conn.query_row("SELECT state FROM album_art WHERE key = ?1", [album_key("Nobody", "Blue")], |r| r.get(0)).unwrap();
         assert_eq!(state, "none");
-
-        std::env::remove_var("PASTEL_MUSICBRAINZ_URL");
-        std::env::remove_var("PASTEL_COVERART_URL");
+        // An album that was matched: asked for by the id of what it was matched with, with no search, and kept under it
+        let before = fake.asked().len();
+        assert_eq!(look_up(&conn, &cache, &art, "Whatever the files say", "Blue", Some("matched")), Ok(true));
+        assert_eq!(fake.asked()[before..], ["/caa/release-group/matched/front-500".to_string()]);
+        let (state, mbid): (String, String) = conn.query_row("SELECT state, mbid FROM album_art WHERE key = 'g:matched'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!((state.as_str(), mbid.as_str()), ("found", "matched"));
+        assert_eq!(look_up(&conn, &cache, &art, "", "", Some("no-cover")), Ok(false));
+        // The wait for a turn ran before every call, the picture's too
+        assert_eq!(waits.load(Ordering::SeqCst), fake.asked().len());
         std::fs::remove_dir_all(cache).ok();
     }
 }
