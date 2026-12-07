@@ -481,7 +481,8 @@ pub async fn music_set_match(app: AppHandle, key: String, external: Option<Strin
     Ok(())
 }
 
-/// "Which edition?": the editions of the album this one was taken for.
+/// "Which edition?": the editions of the album this one was taken for. They are asked for only while "Look up my
+/// music" is on; otherwise only what is here already is told.
 #[tauri::command]
 pub async fn music_editions(app: AppHandle, key: String) -> Result<Vec<Edition>, String> {
     library::ensure_ready(&app)?;
@@ -489,7 +490,7 @@ pub async fn music_editions(app: AppHandle, key: String) -> Result<Vec<Edition>,
     tauri::async_runtime::spawn_blocking(move || {
         let conn = work.state::<Db>().another()?;
         let http = Http::new();
-        music_lookup::editions(&Ctx { conn: &conn, mb: &Mb::new(&http) }, &key).map_err(|e| e.to_string())
+        music_lookup::editions(&Ctx { conn: &conn, mb: &Mb::new(&http) }, &key, switched_on(&conn)).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?

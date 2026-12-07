@@ -29,6 +29,8 @@ export interface AlbumEntry {
   tracks: LibTrack[];
   /** The library album whose cover it shows; empty for the songs without an album. */
   coverId: string;
+  /** What it is looked up by (`musicLookup.ts`); nothing for the songs without an album, and outside the desktop app. */
+  lookup?: string;
   /** When its newest song joined the library. */
   addedAt: number;
 }
@@ -67,7 +69,7 @@ export function buildMusic(library: Pick<Library, 'tracks' | 'albums'>): MusicIn
       continue;
     }
     const various = !a.artist && new Set(tracks.map((t) => fold(t.artist))).size > 1;
-    const entry: AlbumEntry = { id: a.id, title: a.title, artist: a.artist, various, year: a.year, tracks, coverId: a.id, addedAt: newest(tracks) };
+    const entry: AlbumEntry = { id: a.id, title: a.title, artist: a.artist, various, year: a.year, tracks, coverId: a.id, lookup: a.key, addedAt: newest(tracks) };
     albums.push(entry);
     for (const t of tracks) albumOf.set(t.id, entry);
   }

@@ -34,6 +34,8 @@ export interface LibTrack {
 
 export interface LibAlbum {
   id: string;
+  /** What it is looked up by (`musicLookup.ts`): unlike `id`, the same at every start. Only the desktop app tells it. */
+  key?: string;
   title: string;
   artist: string;
   year: number | null;
@@ -522,7 +524,7 @@ export function toTrack(t: LibTrack, cover?: string): Track {
   };
 }
 
-export function toAlbum(a: LibAlbum, tracks: LibTrack[], cover?: string): Album {
+export function toAlbum(a: LibAlbum, tracks: LibTrack[], cover?: string, more?: Partial<Pick<Album, 'kind' | 'label' | 'releaseDate'>>): Album {
   return {
     id: a.id,
     title: a.title || strings.music.noAlbum,
@@ -531,5 +533,7 @@ export function toAlbum(a: LibAlbum, tracks: LibTrack[], cover?: string): Album 
     year: a.year ?? undefined,
     cover,
     tracks: tracks.map((t) => toTrack(t, cover)),
+    // What was found of it online: its kind, its label, the day it first came out.
+    ...more,
   };
 }

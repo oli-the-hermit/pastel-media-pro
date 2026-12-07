@@ -329,11 +329,13 @@ pub fn remove_match(conn: &Connection, key: &str) -> Result<(), Failure> {
 }
 
 /// "Which edition?": the editions of the album this one was taken for.
-pub fn editions(ctx: &Ctx, key: &str) -> Result<Vec<Edition>, Failure> {
+pub fn editions(ctx: &Ctx, key: &str, ask: bool) -> Result<Vec<Edition>, Failure> {
     let Some(group) = row(ctx.conn, key).filter(|r| matches!(r.state.as_str(), "matched" | "chosen")).and_then(|r| r.external) else { return Ok(vec![]) };
     match doc::<Vec<Edition>>(ctx.conn, "editions", &group) {
         Some(kept) if !kept.is_empty() => Ok(kept),
-        _ => editions_of(ctx, &group),
+        _ if ask => editions_of(ctx, &group),
+        // Nothing is asked while "Look up my music" is off: only what is here already.
+        _ => Ok(vec![]),
     }
 }
 
@@ -775,7 +777,7 @@ mod tests {
 
         // "Which edition?": the person's edition stays over a refresh; given back, it is the one that fits
         assert_eq!(rematch(&ctx, "k", &me, BLUE, false), Ok(Kept::Whole));
-        assert_eq!(editions(&ctx, "k").unwrap().iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["e1", "e2"]);
+        assert_eq!(editions(&ctx, "k", false).unwrap().iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["e1", "e2"]);
         set_edition(&ctx, "k", &me, Some("e2")).unwrap();
         assert_eq!(album(&ctx, "k", &me, &TagIds::default(), false), Ok(Kept::Whole));
         let of = info(&conn, "k", &Own::default());

@@ -1,0 +1,263 @@
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { defaultLabels } from '@pastel-studio/react';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { strings } from '../strings';
+import { EMPTY_LIBRARY, type LibAlbum, type LibTrack, type Library } from './library';
+import { MusicPage } from './MusicPage';
+import { editionLine, firstOf, kindOf, type AlbumCandidate, type AlbumInfo, type AlbumLook, type Edition } from './musicLookup';
+import { resetOnline, type MusicStatus, type OnlineStatus } from './online';
+import { OnlineSettings } from './OnlineSettings';
+import { PlaybackProvider } from './playback';
+
+const KEY = 'joni mitchell|blue';
+const a = strings.album;
+
+const NOTHING: AlbumInfo = {
+  state: null, look: false, reasons: [], found: null, foundArtist: null, group: null, primary: null, secondary: [], first: null, label: null, catalog: null,
+  genres: [], genresOnline: false, edition: null, editionOwn: false, editionSongs: null, songs: 3, on: false,
+};
+const FOUND: AlbumInfo = {
+  ...NOTHING, state: 'matched', look: true, reasons: ['close-name', 'tag-id'], found: 'Blue', foundArtist: 'Joni Mitchell', group: 'g1', primary: 'Album', secondary: ['Live'],
+  first: '1971-06-22', label: 'Reprise', catalog: 'MS 2038', genres: ['folk', 'pop'], genresOnline: true, edition: 'e1', editionSongs: 12, on: true,
+};
+const EDITIONS: Edition[] = [
+  { id: 'e1', title: 'Blue', date: '1971-06-22', country: 'US', status: 'Official', labels: [{ name: 'Reprise', catalog: 'MS 2038' }], format: 'Vinyl', discs: [10] },
+  { id: 'e2', title: 'Blue', date: '1999', country: 'XE', status: 'Official', labels: [], format: 'CD', discs: [10, 2] },
+];
+const CANDIDATES: AlbumCandidate[] = [
+  { id: 'g2', title: 'Blue', artist: 'Joni Mitchell', primary: 'Album', secondary: [], year: 1971 },
+  { id: 'g3', title: 'Blue', artist: 'Third Eye Blind', primary: 'Album', secondary: [], year: 1999 },
+];
+const LOOK: AlbumLook = { key: KEY, albumId: 'a0', name: 'Blue', artist: 'Joni Mitchell', found: 'Blue', foundArtist: 'Joni Mitchell', year: 1971, reasons: ['several'] };
+const MUSIC_OFF: MusicStatus = { on: false, places: [], matched: 0, unmatched: 0, look: 0, waiting: 0, trouble: null };
+const MUSIC_ON: MusicStatus = { on: true, places: [{ id: 1, path: 'D:\\Music', enabled: true }], matched: 3, unmatched: 1, look: 1, waiting: 2, trouble: null };
+
+/** What the stand-in for the desktop app answers with: each test sets what it needs. */
+let info: AlbumInfo = NOTHING;
+let music: MusicStatus = MUSIC_OFF;
+let looks: AlbumLook[] = [];
+const status = (): OnlineStatus => ({ tmdbKey: false, omdbKey: false, language: 'en-US', places: [], matched: 0, unmatched: 0, look: 0, waiting: 0, trouble: null, albumCovers: false, music });
+
+const invoke = vi.fn(async (cmd?: string, args?: Record<string, unknown>): Promise<unknown> => {
+  switch (cmd) {
+    case 'engine_status':
+      return { idle: 'yes' };
+    case 'online_status':
+    case 'music_lookup_now':
+      return status();
+    case 'music_set':
+      music = args?.on ? MUSIC_ON : MUSIC_OFF;
+      return status();
+    case 'music_set_place':
+      music = { ...music, places: music.places.map((p) => (p.id === args?.placeId ? { ...p, enabled: args.enabled as boolean } : p)) };
+      return status();
+    case 'music_album':
+      return info;
+    case 'music_search':
+      return CANDIDATES;
+    case 'music_editions':
+      return EDITIONS;
+    case 'music_look_list':
+      return looks;
+    case 'music_look_ok':
+      looks = looks.filter((l) => l.key !== args?.key);
+      return null;
+    default:
+      return cmd?.endsWith('_list') ? [] : null;
+  }
+});
+const asked = (cmd: string) => invoke.mock.calls.filter((c) => c[0] === cmd).map((c) => c[1]);
+
+type Internals = { __TAURI_INTERNALS__?: unknown };
+beforeAll(() => {
+  (window as Internals).__TAURI_INTERNALS__ = { invoke, transformCallback: () => 1, unregisterCallback: () => {}, metadata: { currentWindow: { label: 'main' }, currentWebview: { windowLabel: 'main', label: 'main' } } };
+});
+afterAll(() => {
+  delete (window as Internals).__TAURI_INTERNALS__;
+});
+beforeEach(() => {
+  invoke.mockClear();
+  info = NOTHING;
+  music = MUSIC_OFF;
+  looks = [];
+  resetOnline();
+});
+
+const song = (n: number): LibTrack => ({ id: `t${n}`, title: `Song ${n}`, artist: 'Joni Mitchell', album: 'Blue', number: n, disc: null, year: null, duration: 200, path: `D:/Music/Blue/0${n}.flac`, unplayable: false });
+const SONGS = [song(1), song(2), song(3)];
+const BLUE: LibAlbum = { id: 'a0', key: KEY, title: 'Blue', artist: 'Joni Mitchell', year: null, trackIds: SONGS.map((t) => t.id) };
+const LIBRARY: Library = { ...EMPTY_LIBRARY, roots: ['D:/Music'], tracks: SONGS, albums: [BLUE] };
+
+/** The album's page, once what is known of it was read. */
+async function open(library: Library = LIBRARY) {
+  const user = userEvent.setup();
+  render(
+    <PlaybackProvider>
+      <MusicPage library={library} />
+    </PlaybackProvider>,
+  );
+  await user.click(screen.getByText('Blue'));
+  await waitFor(() => expect(asked('music_album')).toEqual([{ key: KEY }]));
+  return user;
+}
+const kind = () => document.querySelector('.ps-album-header-kind')?.textContent;
+const menu = async (user: ReturnType<typeof userEvent.setup>) => {
+  await user.click(within(document.querySelector<HTMLElement>('.ps-album-header')!).getByRole('button', { name: defaultLabels.moreActions }));
+  return screen.getAllByRole('menuitem').map((i) => i.textContent);
+};
+
+describe('An album’s page, with what was found of it online', () => {
+  it('is as it was while nothing was looked up', async () => {
+    const user = await open();
+    expect(kind()).toBe(defaultLabels.album);
+    expect(screen.queryByRole('note')).toBeNull();
+    expect(screen.queryByText(a.firstReleased)).toBeNull();
+    expect(document.querySelector('.mp-album-more')).toBeNull();
+    // Its menu names nothing that would go online
+    const items = await menu(user);
+    expect(items.some((i) => i === a.edition || i === a.link || i === a.linkFind)).toBe(false);
+  });
+
+  it('says its kind, when it first came out, its label, its genres and how much of it is here', async () => {
+    info = FOUND;
+    await open();
+    await waitFor(() => expect(kind()).toBe(a.kinds.Live));
+    const released = screen.getByText(a.firstReleased).parentElement!.textContent!;
+    expect(released).toContain('1971');
+    expect(released).toContain('22');
+    expect(screen.getByText('Reprise · MS 2038')).toBeTruthy();
+    expect([...document.querySelectorAll('.mp-album-more > span')].map((s) => s.textContent)).toEqual(['folk, pop', a.part(3, 12)]);
+  });
+
+  it('says a month or a year in words, and not the year the page already shows', async () => {
+    info = { ...FOUND, look: false, first: '1971-06', genres: [], editionSongs: 3 };
+    await open();
+    const june = firstOf('1971-06')!.words!;
+    await waitFor(() => expect(screen.getByText(a.firstReleasedIn(june))).toBeTruthy());
+    // A whole day has its own line on the card; a month or a year has none there
+    expect(screen.queryByText(a.firstReleased)).toBeNull();
+    expect(firstOf('1971')).toEqual({ words: '1971', year: 1971 });
+    expect(firstOf('1971-06-22')).toEqual({ date: '1971-06-22T12:00:00', year: 1971 });
+    expect(firstOf('soon')).toBeNull();
+  });
+
+  it('names the kinds MusicBrainz knows with the four the page can draw', () => {
+    expect(kindOf({ primary: 'Album', secondary: ['Compilation'] })).toEqual({ kind: 'Compilation', word: a.kinds.Compilation });
+    expect(kindOf({ primary: 'Album', secondary: ['Live', 'Soundtrack'] })).toEqual({ kind: 'Album', word: a.kinds.Soundtrack });
+    // A live EP is an EP
+    expect(kindOf({ primary: 'EP', secondary: ['Live'] })).toEqual({ kind: 'EP', word: a.kinds.EP });
+    expect(kindOf({ primary: 'Single', secondary: [] })).toEqual({ kind: 'Single', word: a.kinds.Single });
+    expect(kindOf({ primary: 'Other', secondary: [] })).toEqual({ kind: 'Album', word: a.kinds.Album });
+    expect(kindOf({ primary: null, secondary: [] })).toBeNull();
+  });
+
+  it('says when the match is not sure, and takes "It is right"', async () => {
+    info = FOUND;
+    const user = await open();
+    const note = await screen.findByRole('note');
+    // What it was taken for and why; a reason that is no doubt is not said
+    expect(note.textContent).toContain(a.unsure(a.foundAs('Blue', 'Joni Mitchell'), a.reasons['close-name']));
+    await user.click(within(note).getByRole('button', { name: strings.look.right }));
+    await waitFor(() => expect(screen.queryByRole('note')).toBeNull());
+    expect(asked('music_look_ok')).toEqual([{ key: KEY }]);
+  });
+
+  it('finds the album it really is, or says it has no match', async () => {
+    info = FOUND;
+    const user = await open();
+    await user.click(within(await screen.findByRole('note')).getByRole('button', { name: strings.look.find }));
+    const dialog = await screen.findByRole('dialog', { name: a.match.title });
+    // What the library calls it is searched for at once
+    await waitFor(() => expect(asked('music_search')).toEqual([{ title: 'Blue', artist: 'Joni Mitchell' }]));
+    const results = await within(dialog).findByRole('list', { name: a.match.results });
+    expect(within(results).getAllByRole('button').map((b) => b.textContent)).toEqual(['Blue (1971)Joni Mitchell · Album', 'Blue (1999)Third Eye Blind · Album']);
+    await user.click(within(results).getByRole('button', { name: 'Blue (1999)' }));
+    await waitFor(() => expect(asked('music_set_match')).toEqual([{ key: KEY, external: 'g3' }]));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: a.match.title })).toBeNull());
+
+    // From the album's own menu: "This has no match"
+    expect(await menu(user)).toContain(a.link);
+    await user.click(screen.getByRole('menuitem', { name: a.link }));
+    await user.click(within(await screen.findByRole('dialog', { name: a.match.title })).getByRole('button', { name: strings.match.none }));
+    await waitFor(() => expect(asked('music_set_match')[1]).toEqual({ key: KEY, external: null }));
+  });
+
+  it('lets the edition be chosen, and given back', async () => {
+    info = { ...FOUND, look: false };
+    const user = await open();
+    expect(await menu(user)).toContain(a.edition);
+    await user.click(screen.getByRole('menuitem', { name: a.edition }));
+    const dialog = await screen.findByRole('dialog', { name: a.editions.title });
+    await waitFor(() => expect(asked('music_editions')).toEqual([{ key: KEY }]));
+    // The one in use is named; nothing to save until another is picked
+    expect(await within(dialog).findByText(a.editions.inUse(editionLine(EDITIONS[0])))).toBeTruthy();
+    expect(editionLine(EDITIONS[1])).toBe(['1999', 'XE', 'CD', a.editions.songs(12)].join(' · '));
+    const save = within(dialog).getByRole('button', { name: a.editions.save }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    await user.click(within(dialog).getByRole('combobox', { name: new RegExp('^' + a.editions.label) }));
+    await user.click(screen.getByRole('option', { name: editionLine(EDITIONS[1]) }));
+    await user.click(save);
+    await waitFor(() => expect(asked('music_set_edition')).toEqual([{ key: KEY, release: 'e2' }]));
+  });
+
+  it('offers to find an album nothing was found for, and nothing while the lookup is off', async () => {
+    info = { ...NOTHING, state: 'none', on: true };
+    const user = await open();
+    const items = await menu(user);
+    expect(items).toContain(a.linkFind);
+    expect(items).not.toContain(a.edition);
+  });
+});
+
+describe('Settings → Online → Music', () => {
+  const lookUp = () => screen.findByRole('switch', { name: new RegExp('^' + strings.online.music.lookUp) }) as Promise<HTMLInputElement>;
+
+  it('is off at first, and asks for nothing but the switch', async () => {
+    render(<OnlineSettings />);
+    expect((await lookUp()).checked).toBe(false);
+    expect(screen.queryByText(strings.online.music.progressLabel)).toBeNull();
+    expect(screen.queryByText(strings.online.music.foldersLabel)).toBeNull();
+    // The covers switch is where it was
+    expect(screen.getByRole('switch', { name: new RegExp('^' + strings.online.albumCovers) })).toBeTruthy();
+  });
+
+  it('switches on, says how far it is, and has a switch for each music folder', async () => {
+    const user = userEvent.setup();
+    render(<OnlineSettings />);
+    await user.click(await lookUp());
+    await waitFor(() => expect(asked('music_set')).toEqual([{ on: true }]));
+    const words = strings.online.music;
+    expect(await screen.findByText([words.matched(3), strings.online.unmatched(1), strings.online.waiting(2)].join(' · '))).toBeTruthy();
+    await user.click(screen.getByRole('switch', { name: 'D:\\Music' }));
+    await waitFor(() => expect(asked('music_set_place')).toEqual([{ placeId: 1, enabled: false }]));
+    await user.click(screen.getByRole('button', { name: strings.online.lookUpNow }));
+    await waitFor(() => expect(asked('music_lookup_now')).toHaveLength(1));
+  });
+
+  it('says why lookups stopped', async () => {
+    music = { ...MUSIC_ON, trouble: 'service' };
+    render(<OnlineSettings />);
+    expect(await screen.findByText(strings.online.music.troubleService)).toBeTruthy();
+  });
+
+  it('lists the albums that need a look, each to confirm or to find', async () => {
+    music = MUSIC_ON;
+    looks = [LOOK, { ...LOOK, key: 'nobody|demos', name: 'Demos', artist: '', found: null, foundArtist: null, year: null, reasons: [] }];
+    const user = userEvent.setup();
+    render(<OnlineSettings />);
+    await user.click(await screen.findByRole('button', { name: a.look.open(1) }));
+    const list = await screen.findByRole('list', { name: strings.look.title });
+    const rows = within(list).getAllByRole('listitem');
+    expect(rows.map((r) => r.querySelector('strong')?.textContent)).toEqual([`${a.foundAs('Blue', 'Joni Mitchell')} (1971)`, strings.look.nothing]);
+    expect(within(rows[0]).getByText('Blue · Joni Mitchell')).toBeTruthy();
+    expect(within(rows[0]).getByText(a.reasons.several)).toBeTruthy();
+    expect(rows[0].querySelector('.mp-look-poster--cover')).toBeTruthy();
+    await user.click(within(rows[0]).getByRole('button', { name: strings.look.right }));
+    await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(1));
+    expect(asked('music_look_ok')).toEqual([{ key: KEY }]);
+    // The one with no match: "Find it…" searches for what it is called here
+    await user.click(within(within(list).getByRole('listitem')).getByRole('button', { name: strings.look.find }));
+    await waitFor(() => expect(asked('music_search')).toEqual([{ title: 'Demos', artist: '' }]));
+  });
+});
