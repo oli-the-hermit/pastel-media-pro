@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import {
   Button, EpisodeCard, IconBookmark, IconButton, IconCheck, IconCopy, IconExternal, IconFileVideo, IconInfo, IconMonitor, IconPlay, IconPlaylistAdd, IconSearch, IconSettings,
   IconEdit, IconFileImage, IconLayers, IconRefresh, IconTag, IconTrash, IconViewList, IconViewTiles, IconWarning, iconButtonClass, ListRow, MediaBadge, MediaRow, Menu, PersonCard, Select, TextButton, TitleGrid, TitleHeader, TitleTile, formatBytes, formatDuration, formatTime, formatTimeLeft,
@@ -29,6 +29,7 @@ import { openClipPage, setExtra } from './corrections';
 import { usePlayback } from './playback';
 import { languagesOf, quality, versionText } from './quality';
 import { useRemembered } from './remember';
+import { useLatest } from './steady';
 import { filmSaved, isSaved, saveFilm, seriesKey, setSaved, useSaved } from './saved';
 import { RemoveTitle } from './removing';
 import { DoubtNote, VersionsDialog } from './VersionsDialog';
@@ -515,6 +516,59 @@ export function SeriesTile({ series, history, id, quick, selected, ...rest }: Ti
   );
 }
 
+/** The files whose watch records a title's tile shows: its own, and those of its versions and parts. */
+const watchPaths = (v: LibVideo): string[] => [v.path, ...filesOf(v).map((f) => f.path)];
+/** What was watched of these files is the same in both. */
+const sameWatch = (paths: string[], a: History, b: History) => a === b || paths.every((p) => a.get(p) === b.get(p));
+
+/**
+ * A grid's tile of a film or a clip, drawn again only for what it shows: its own title (the library keeps a title
+ * that did not change as the object it was, `keepSame`), what was watched of its own files, and how the grid shows
+ * it. A frame made for another video, or another title played, leaves it alone: a grid of 1,500 redraws one tile.
+ */
+const GridVideo = memo(
+  function GridVideo({ video, history, shape, current, picking, selected, onPress }: {
+    video: LibVideo;
+    history: History;
+    shape: 'poster' | 'wide';
+    current: boolean;
+    picking: boolean;
+    selected: boolean | undefined;
+    /** Never changes (`useLatest`). */
+    onPress: (video: LibVideo, range: boolean) => void;
+  }) {
+    return (
+      <VideoTile
+        video={video}
+        history={history}
+        shape={shape}
+        subtitle={shape === 'wide' ? clipLine(video) : undefined}
+        current={current}
+        quick={!picking}
+        selected={selected}
+        onClick={(e) => onPress(video, e.shiftKey)}
+      />
+    );
+  },
+  (a, b) =>
+    a.video === b.video && a.shape === b.shape && a.current === b.current && a.picking === b.picking && a.selected === b.selected && a.onPress === b.onPress && sameWatch(watchPaths(b.video), a.history, b.history),
+);
+
+/** A grid's tile of a series, drawn again only for what it shows (see `GridVideo`): what was watched of any of its episodes. */
+const GridSeries = memo(
+  function GridSeries({ series, history, picking, selected, onPress }: {
+    series: LibSeries;
+    history: History;
+    picking: boolean;
+    selected: boolean | undefined;
+    onPress: (series: LibSeries, range: boolean) => void;
+  }) {
+    return <SeriesTile series={series} history={history} quick={!picking} selected={selected} onClick={(e) => onPress(series, e.shiftKey)} />;
+  },
+  (a, b) =>
+    a.series === b.series && a.picking === b.picking && a.selected === b.selected && a.onPress === b.onPress && (a.history === b.history || b.series.episodes.every((e) => sameWatch(watchPaths(e), a.history, b.history))),
+);
+
 /**
  * Films or clips as a grid of posters; one opens on its title page. While several are being chosen (`selecting`), a
  * click ticks a tile instead, with Shift for a range, and the tiles have no actions of their own.
@@ -530,20 +584,11 @@ export function VideoGrid({ videos, history, label, onOpen, selecting, shape = '
 }) {
   const playing = usePlayback().video?.id;
   const picking = selecting?.on ? selecting : undefined;
+  const press = useLatest((v: LibVideo, range: boolean) => (picking ? picking.toggle({ video: v }, range) : onOpen(v)));
   return (
     <TitleGrid shape={shape} aria-label={label}>
       {videos.map((v) => (
-        <VideoTile
-          key={v.id}
-          video={v}
-          history={history}
-          shape={shape}
-          subtitle={shape === 'wide' ? clipLine(v) : undefined}
-          current={playing === v.id}
-          quick={!picking}
-          selected={picking?.has({ video: v })}
-          onClick={(e) => (picking ? picking.toggle({ video: v }, e.shiftKey) : onOpen(v))}
-        />
+        <GridVideo key={v.id} video={v} history={history} shape={shape} current={playing === v.id} picking={!!picking} selected={picking?.has({ video: v })} onPress={press} />
       ))}
     </TitleGrid>
   );
@@ -552,17 +597,11 @@ export function VideoGrid({ videos, history, label, onOpen, selecting, shape = '
 /** Series as a grid of posters; one opens on its title page, or is ticked while several are being chosen. */
 export function SeriesGrid({ series, history, label, onOpen, selecting }: { series: LibSeries[]; history: History; label: string; onOpen: (series: LibSeries) => void; selecting?: Selecting }) {
   const picking = selecting?.on ? selecting : undefined;
+  const press = useLatest((s: LibSeries, range: boolean) => (picking ? picking.toggle({ series: s }, range) : onOpen(s)));
   return (
     <TitleGrid shape="poster" aria-label={label}>
       {series.map((s) => (
-        <SeriesTile
-          key={s.id}
-          series={s}
-          history={history}
-          quick={!picking}
-          selected={picking?.has({ series: s })}
-          onClick={(e) => (picking ? picking.toggle({ series: s }, e.shiftKey) : onOpen(s))}
-        />
+        <GridSeries key={s.id} series={s} history={history} picking={!!picking} selected={picking?.has({ series: s })} onPress={press} />
       ))}
     </TitleGrid>
   );

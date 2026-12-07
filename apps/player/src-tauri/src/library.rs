@@ -26,7 +26,9 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Manager};
 use walkdir::WalkDir;
 
-const FOLDER_COVERS: &[&str] = &["cover.jpg", "folder.jpg", "front.jpg", "album.jpg", "cover.png", "folder.png"];
+pub(crate) const FOLDER_COVERS: &[&str] = &["cover.jpg", "folder.jpg", "front.jpg", "album.jpg", "cover.png", "folder.png"];
+/// How many of an album's songs are opened to look for its cover.
+pub(crate) const COVER_FILES: usize = 3;
 
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -334,7 +336,7 @@ pub struct LibraryState {
     /// Grows at every change: a library built before a change is not kept.
     generation: AtomicU64,
     library: Mutex<Option<Library>>,
-    /// Album id → the files to look in for its cover, and the thumbnail once made.
+    /// Album id → the files to look in for its cover, and the cover's hash in the image cache once it is known.
     cover_sources: Mutex<HashMap<String, Vec<PathBuf>>>,
     covers: Mutex<HashMap<String, Option<String>>>,
 }
@@ -442,6 +444,11 @@ pub fn episodes_of(app: &AppHandle, key: &str) -> Vec<crate::numbering::File> {
 /// An episode as the lookups take it: its file, what it says of its place, and its own name.
 pub fn episode_file(e: &LibVideo) -> Option<crate::numbering::File> {
     Some(crate::numbering::File { id: e.id.strip_prefix('v')?.parse().ok()?, season: e.season, number: e.episode?, last: e.last_episode, title: e.file_title.clone() })
+}
+
+/// Every album's cover is asked for again the next time a page wants it (the cache was cleared: their files are gone).
+pub fn forget_covers(app: &AppHandle) {
+    app.state::<LibraryState>().covers.lock().unwrap().clear();
 }
 
 /// Forgets the library built in memory but keeps the songs' covers: for a change that touches no file (a picture
@@ -1446,6 +1453,9 @@ pub async fn library_get(app: AppHandle) -> Result<Library, String> {
     .map_err(|e| e.to_string())??;
     // The library changed while this was read: the page asks again for the new one, so this one is not kept.
     if state.generation.load(Ordering::SeqCst) == generation {
+        // Covers kept for albums that are gone leave the cache, behind everything else.
+        let (app3, albums) = (app.clone(), sources.clone());
+        tauri::async_runtime::spawn_blocking(move || crate::covers::after_library(&app3, &albums));
         *state.cover_sources.lock().unwrap() = sources;
         *state.library.lock().unwrap() = Some(lib.clone());
         crate::privacy::keep(&app, &lib);
@@ -1467,8 +1477,9 @@ pub fn video_id(conn: &Connection, path: &str) -> Result<i64, String> {
     conn.query_row("SELECT f.id FROM files f JOIN videos v ON v.file_id = f.id WHERE f.path = ?1", [path], |r| r.get(0)).map_err(|_| "this file is not in the library".to_string())
 }
 
-fn cover_bytes(files: &[PathBuf]) -> Option<Vec<u8>> {
-    for f in files.iter().take(3) {
+/// An album's cover as it is in its files: the first embedded picture of its first songs, or a cover image in their folder.
+pub(crate) fn cover_bytes(files: &[PathBuf]) -> Option<Vec<u8>> {
+    for f in files.iter().take(COVER_FILES) {
         let tf = Probe::open(f).ok().and_then(|p| p.options(ParseOptions::new().read_properties(false)).read().ok());
         if let Some(tf) = tf {
             let pics: Vec<_> = tf.tags().iter().flat_map(|t| t.pictures()).collect();
@@ -1483,7 +1494,9 @@ fn cover_bytes(files: &[PathBuf]) -> Option<Vec<u8>> {
     std::fs::read(found.path()).ok()
 }
 
-/// An album's cover as a 256 px JPEG: its first embedded picture, or a cover image in its folder.
+/// An album's cover as a 256 px JPEG: its first embedded picture, or a cover image in its folder. For what is not
+/// in the library (a song opened from Windows, the web version's test library); the library's covers are kept
+/// (`covers.rs`).
 pub fn cover_thumbnail(files: &[PathBuf]) -> Option<Vec<u8>> {
     let img = image::load_from_memory(&cover_bytes(files)?).ok()?;
     let thumb = image::DynamicImage::ImageRgb8(img.thumbnail(256, 256).to_rgb8());
@@ -1492,27 +1505,23 @@ pub fn cover_thumbnail(files: &[PathBuf]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// An album's cover as a small JPEG data URL (256 px), or nothing. Made once per album: from its files or folder,
-/// or else the one found online before (`musicbrainz.rs`; an album with neither may be looked up there, when the
-/// person switched that on).
+/// An album's cover, or nothing: the hash of a picture in the image cache, which the window asks for at the
+/// pictures' address like a poster (`art.rs`). It is the album's own (from its files or folder; made once and
+/// kept, `covers.rs`), or else the one found online before (`musicbrainz.rs`; an album with neither may be looked up
+/// there, when the person switched that on). Asked once per album and session.
 #[tauri::command]
 pub async fn library_cover(app: AppHandle, state: tauri::State<'_, LibraryState>, album_id: String) -> Result<Option<String>, String> {
     if let Some(c) = state.covers.lock().unwrap().get(&album_id) {
         return Ok(c.clone());
     }
     let files = state.cover_sources.lock().unwrap().get(&album_id).cloned().unwrap_or_default();
-    let url = match cover_url(files).await? {
-        Some(own) => Some(own),
-        None => {
-            let (app, id) = (app.clone(), album_id.clone());
-            tauri::async_runtime::spawn_blocking(move || crate::musicbrainz::cover_for(&app, &id)).await.map_err(|e| e.to_string())?
-        }
-    };
-    state.covers.lock().unwrap().insert(album_id, url.clone());
-    Ok(url)
+    let (app2, id) = (app.clone(), album_id.clone());
+    let hash = tauri::async_runtime::spawn_blocking(move || crate::covers::own(&app2, &files).or_else(|| crate::musicbrainz::cover_for(&app2, &id))).await.map_err(|e| e.to_string())?;
+    state.covers.lock().unwrap().insert(album_id, hash.clone());
+    Ok(hash)
 }
 
-/// A cover as a small JPEG data URL, made off the window's thread.
+/// A cover as a small JPEG data URL, made off the window's thread: for a song that is not in the library.
 pub async fn cover_url(files: Vec<PathBuf>) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         cover_thumbnail(&files).map(|jpg| format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(jpg)))

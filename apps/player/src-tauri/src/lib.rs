@@ -7,6 +7,7 @@ pub mod cache;
 mod categories;
 mod choices;
 pub mod corrections;
+pub mod covers;
 pub mod db;
 pub mod details;
 pub mod edits;
@@ -98,6 +99,7 @@ pub fn run() {
         .manage(tech::Tech::default())
         .manage(online_work::Lookups::default())
         .manage(musicbrainz::Covers::default())
+        .manage(covers::Kept::default())
         .manage(perf::Perf::default())
         .manage(tv::Tv::default())
         .manage(privacy::Privacy::default())

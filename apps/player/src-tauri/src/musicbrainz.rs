@@ -9,7 +9,6 @@ use crate::db::{self, Db};
 use crate::library;
 use crate::online::{self, Failure, Http};
 use crate::tmdb::same_name;
-use base64::Engine;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::Value;
 use std::collections::{HashSet, VecDeque};
@@ -68,25 +67,9 @@ pub fn front_cover(http: &Http, mbid: &str) -> Result<Option<Vec<u8>>, Failure> 
     }
 }
 
-/// Keeps a fetched cover in the image cache, marked `caa`; its hash.
+/// Keeps a fetched cover in the image cache, marked `caa`; its hash. Kept as an album's own cover is (`covers.rs`).
 fn keep_cover(conn: &Connection, cache: &Path, bytes: &[u8]) -> Option<String> {
-    let img = image::load_from_memory(bytes).ok()?;
-    let rgb = image::DynamicImage::ImageRgb8(img.thumbnail(500, 500).to_rgb8());
-    let mut jpeg = vec![];
-    rgb.write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 86)).ok()?;
-    let mut h = blake3::Hasher::new();
-    h.update(b"cover");
-    h.update(&jpeg);
-    let hash = h.finalize().to_hex()[..32].to_string();
-    let file = cache.join(format!("{hash}.jpg"));
-    std::fs::write(&file, &jpeg).ok()?;
-    conn.execute(
-        "INSERT INTO images(hash, kind, path, w, h, bytes, last_used_at, origin) VALUES (?1, 'cover', ?2, ?3, ?4, ?5, ?6, 'caa')
-         ON CONFLICT(hash) DO UPDATE SET last_used_at = excluded.last_used_at",
-        params![hash, file.to_string_lossy(), rgb.width(), rgb.height(), jpeg.len() as i64, db::now()],
-    )
-    .ok()?;
-    Some(hash)
+    crate::covers::keep(conn, cache, bytes, "caa")
 }
 
 /// Looks one album up and keeps what was found; whether a cover was found. `pause` waits between the two calls.
@@ -126,8 +109,8 @@ fn images_dir(app: &AppHandle) -> PathBuf {
     dir
 }
 
-/// An album with no cover of its own, as a page asks for it: the cover found online before, as a small JPEG data
-/// URL; or nothing, and when the person switched online covers on, the album is queued to be looked up.
+/// An album with no cover of its own, as a page asks for it: the cover found online before, by its hash in the
+/// image cache; or nothing, and when the person switched online covers on, the album is queued to be looked up.
 pub fn cover_for(app: &AppHandle, album_id: &str) -> Option<String> {
     let (artist, title) = library::album_named(app, album_id)?;
     if title.trim().is_empty() {
@@ -143,12 +126,7 @@ pub fn cover_for(app: &AppHandle, album_id: &str) -> Option<String> {
         )
     };
     match row {
-        Some((state, Some(hash))) if state == "found" => {
-            let img = image::open(images_dir(app).join(format!("{hash}.jpg"))).ok()?;
-            let mut jpeg = vec![];
-            image::DynamicImage::ImageRgb8(img.thumbnail(256, 256).to_rgb8()).write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 82)).ok()?;
-            Some(format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(jpeg)))
-        }
+        Some((state, Some(hash))) if state == "found" => images_dir(app).join(format!("{hash}.jpg")).is_file().then_some(hash),
         // Asked before and nothing found: not asked again by itself.
         Some((state, _)) if state != "failed" => None,
         _ => {

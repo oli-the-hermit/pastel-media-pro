@@ -840,7 +840,7 @@ export const strings = {
   storage: {
     picturesLabel: 'Pictures kept on this computer',
     picturesHint:
-      'Backdrops and episode pictures taken from your videos, and the art found beside them. They are made once and kept, so pages open fast. Your own files are never changed.',
+      'Backdrops and episode pictures taken from your videos, the art found beside them, and your albums’ covers. They are made once and kept, so pages open fast. Your own files are never changed.',
     use: (size: string, pictures: number) => `${size} in ${pictures === 1 ? '1 picture' : `${pictures.toLocaleString()} pictures`}`,
     reading: 'Measuring…',
     capLabel: 'Room they may take',

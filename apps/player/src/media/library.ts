@@ -4,11 +4,13 @@
  * the first time a page needs it, never at launch, so opening a file stays instant (D16), and again after an import,
  * a rescan or a removed folder changes it.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { Album, Track } from '@pastel-studio/react';
 import { isDesktop } from '@pastel-studio/desktop';
 import { perf } from '../perf';
 import { strings } from '../strings';
+import { tileStepNow, useTileStep } from './pictureStep';
+import { keepSame } from './steady';
 
 export interface LibTrack {
   id: string;
@@ -237,6 +239,7 @@ const changed = new Set<() => void>();
 export function libraryChanged() {
   version += 1;
   covers.clear();
+  coverUrls.clear();
   changed.forEach((l) => l());
 }
 
@@ -260,7 +263,8 @@ export function useLibrary(needed: boolean): Library | null {
   useEffect(() => {
     if (!asked) return;
     let alive = true;
-    const show = (l: Library) => alive && setLibrary(l);
+    // What did not change keeps the object it had (`keepSame`): a tile of a title that is as it was is not drawn again.
+    const show = (l: Library) => alive && setLibrary((before) => (before ? { ...keepSame(before, l) } : l));
     // Read again after a change, what is on screen stays until the new library arrives: a title page left open
     // is still there when a video ends, and nothing flashes back to "Reading your library…".
     if (source === 'desktop') {
@@ -299,16 +303,46 @@ export function useLibraryChanges(): number {
 export const canAddFolders = () => isDesktop();
 
 const covers = new Map<string, Promise<string | undefined>>();
+/** The covers already asked for, by album: a tile that is drawn again has its cover at once. */
+const coverUrls = new Map<string, string>();
+/** Grows when every cover must be asked for again (`coversCleared`); the hooks that show covers follow it. */
+let coversAsked = 0;
+const coverListeners = new Set<() => void>();
+const followCovers = (listener: () => void) => {
+  coverListeners.add(listener);
+  return () => coverListeners.delete(listener);
+};
+const coversAskedNow = () => coversAsked;
 
-/** An album's cover from the desktop app, asked for once per album. */
+/**
+ * The app's picture cache was cleared: a cover found online is gone with it. Every album on screen asks for its
+ * cover again (an album's own cover is still there and is answered at once; one that was found online is looked for again).
+ */
+export function coversCleared(): void {
+  covers.clear();
+  coverUrls.clear();
+  coversAsked += 1;
+  coverListeners.forEach((l) => l());
+}
+
+/**
+ * An album's cover from the desktop app, asked for once per album: the app says which picture of its cache it is
+ * (it makes the cover the first time, and keeps it), and the picture comes as a poster does, whole (500 points).
+ */
 function loadCover(albumId: string): Promise<string | undefined> {
-  if (!covers.has(albumId)) covers.set(albumId, invoke<string | null>('library_cover', { albumId }).then((c) => c ?? undefined, () => undefined));
+  if (!covers.has(albumId)) {
+    const asked = invoke<string | null>('library_cover', { albumId }).then((hash) => (hash ? loadImage(hash, 'full') : undefined), () => undefined);
+    covers.set(albumId, asked);
+    // Kept only while it is this album's: the library read again may number its albums anew.
+    void asked.then((url) => url && covers.get(albumId) === asked && coverUrls.set(albumId, url));
+  }
   return covers.get(albumId)!;
 }
 
-/** An album's cover: a data URL from the desktop app (fetched once per album), or the dev server's URL. */
+/** An album's cover: its address in the desktop app's picture cache (asked for once per album), or the dev server's URL. */
 export function useCover(albumId: string): string | undefined {
-  const [cover, setCover] = useState<string | undefined>();
+  const [cover, setCover] = useState<string | undefined>(() => (isDesktop() ? coverUrls.get(albumId) : undefined));
+  const asked = useSyncExternalStore(followCovers, coversAskedNow, coversAskedNow);
   useEffect(() => {
     if (!isDesktop()) {
       setCover(webCovers.get(albumId));
@@ -324,7 +358,7 @@ export function useCover(albumId: string): string | undefined {
     return () => {
       alive = false;
     };
-  }, [albumId]);
+  }, [albumId, asked]);
   return cover;
 }
 
@@ -332,6 +366,7 @@ export function useCover(albumId: string): string | undefined {
 export function useCovers(albumIds: readonly string[]): Record<string, string> {
   const [urls, setUrls] = useState<Record<string, string>>({});
   const wanted = albumIds.join('|');
+  const asked = useSyncExternalStore(followCovers, coversAskedNow, coversAskedNow);
   useEffect(() => {
     const ids = wanted ? wanted.split('|') : [];
     if (!isDesktop()) {
@@ -345,11 +380,11 @@ export function useCovers(albumIds: readonly string[]): Record<string, string> {
     return () => {
       alive = false;
     };
-  }, [wanted]);
+  }, [wanted, asked]);
   return urls;
 }
 
-/** A picture as a tile shows it, or whole. */
+/** A picture as a tile shows it (its small copy, or the medium one on a TV: `pictureStep.ts`), or whole. */
 export type PictureSize = 'tile' | 'full';
 
 /**
@@ -388,7 +423,7 @@ export function ownAddress(name: string): Promise<string | undefined> {
   );
 }
 
-const nameOf = (hash: string, size: PictureSize) => (size === 'tile' ? `${hash}-s` : hash);
+const nameOf = (hash: string, size: PictureSize) => (size === 'tile' ? `${hash}-${tileStepNow()}` : hash);
 const images = new Map<string, Promise<string | undefined>>();
 
 /** A picture of the library's cache: its address, or its data. A hash is its content, so it is asked for once. */
@@ -410,6 +445,8 @@ const atOnce = (hash: string | null | undefined, size: PictureSize) => (hash && 
 
 /** A picture from the library's image cache, or nothing. The one shown stays until the next one is there. */
 export function usePoster(hash: string | null | undefined, size: PictureSize = 'tile'): string | undefined {
+  // A tile's copy is another one on a TV: asked for again when Big Picture is entered or left.
+  const step = useTileStep();
   const [url, setUrl] = useState<string | undefined>(() => atOnce(hash, size));
   useEffect(() => {
     if (!hash || !isDesktop()) {
@@ -421,12 +458,13 @@ export function usePoster(hash: string | null | undefined, size: PictureSize = '
     return () => {
       alive = false;
     };
-  }, [hash, size]);
+  }, [hash, size, step]);
   return url;
 }
 
 /** Several pictures of the cache at once (Home's banner), in the order asked; nothing where there is none. */
 export function usePosters(hashes: readonly (string | null | undefined)[], size: PictureSize = 'full'): (string | undefined)[] {
+  const step = useTileStep();
   const [urls, setUrls] = useState<Record<string, string>>({});
   const wanted = hashes.map((h) => h ?? '').join('|');
   useEffect(() => {
@@ -438,7 +476,7 @@ export function usePosters(hashes: readonly (string | null | undefined)[], size:
     return () => {
       alive = false;
     };
-  }, [wanted, size]);
+  }, [wanted, size, step]);
   return hashes.map((h) => (h ? (urls[h] ?? atOnce(h, size)) : undefined));
 }
 

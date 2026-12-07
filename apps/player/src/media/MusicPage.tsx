@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes } from 'react';
 import {
   AlbumPage, Button, Combobox, EmptyState, FilterChips, IconMusic, IconPlay, IconShuffle, IconUser, TextButton, TitleGrid, TitleTile, TrackList,
   type ComboboxOption,
@@ -18,6 +18,7 @@ import { usePlayback } from './playback';
 import { useAddToPlaylist } from './PlaylistActions';
 import { useQueueActions } from './QueueActions';
 import { useRemembered } from './remember';
+import { sameItems, useLatest } from './steady';
 import { albumKey, isSaved, savedOf, setSaved, useSaved } from './saved';
 import { SortMenu } from './SortMenu';
 
@@ -55,12 +56,25 @@ export function useLikes(): { liked: ReadonlySet<string>; like: (id: string, on:
   return { liked, like: (id, on) => void setSaved('song', id, on).catch((e) => notify(strings.playlists.failed(String(e)), 'error')) };
 }
 
+/** The same album to look at: its name, who it is by, its cover and its songs. */
+const sameAlbum = (a: AlbumEntry, b: AlbumEntry) =>
+  a === b || (a.id === b.id && a.title === b.title && a.artist === b.artist && a.various === b.various && a.coverId === b.coverId && sameItems(a.tracks, b.tracks));
+
+/** A grid's album, drawn again only when the album itself changes, or whether it is the one that plays. */
+const GridAlbum = memo(
+  function GridAlbum({ album, current, onPress }: { album: AlbumEntry; current: boolean; /** Never changes (`useLatest`). */ onPress: (id: string) => void }) {
+    return <AlbumTile album={album} current={current} onOpen={() => onPress(album.id)} />;
+  },
+  (a, b) => a.current === b.current && a.onPress === b.onPress && sameAlbum(a.album, b.album),
+);
+
 export function AlbumsGrid({ albums, onOpen }: { albums: AlbumEntry[]; onOpen: (id: string) => void }) {
   const playing = usePlayback().current?.id;
+  const press = useLatest(onOpen);
   return (
     <TitleGrid aria-label={strings.music.albums}>
       {albums.map((a) => (
-        <AlbumTile key={a.id} album={a} current={!!playing && a.tracks.some((t) => t.id === playing)} onOpen={() => onOpen(a.id)} />
+        <GridAlbum key={a.id} album={a} current={!!playing && a.tracks.some((t) => t.id === playing)} onPress={press} />
       ))}
     </TitleGrid>
   );
@@ -231,7 +245,7 @@ export function MusicPage({ library }: { library: Library }) {
   const sort = MUSIC_SORTS.includes(sorts[view]) ? sorts[view] : 'az';
   // The history is only read once something asks for it: the "Recently played" order.
   const history = useHistory(sort === 'played');
-  const index = useMemo(() => buildMusic(library), [library]);
+  const index = useMemo(() => buildMusic({ tracks: library.tracks, albums: library.albums }), [library.tracks, library.albums]);
   const found = useMemo(() => searchMusic(index, query), [index, query]);
   const songs = useMemo(() => sortSongs(found.songs, sort, history), [found, sort, history]);
   const albums = useMemo(() => sortAlbums(found.albums, sort, history), [found, sort, history]);
