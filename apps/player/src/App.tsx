@@ -22,6 +22,7 @@ import { accountViews } from './shell/accountViews';
 import { AppTopBar } from './shell/AppTopBar';
 import { HelpView } from './shell/HelpView';
 import { NotifyContext } from './shell/notify';
+import { usePadInput } from './shell/input';
 import { usePageKeys } from './shell/pageKeys';
 import { startPage, visiblePages, type PageKey } from './shell/pages';
 import { usePlayerShortcuts } from './shell/shortcuts';
@@ -163,6 +164,28 @@ function Main({ launchedWithFiles }: { launchedWithFiles: boolean }) {
     });
   }, [stop, pages, go]);
 
+  const selectPage = (key: PageKey) => {
+    // The picture lives on the player page; leaving it stops the video (until the mini player, Phase 7).
+    if (video && key !== 'player') {
+      cameFrom.current = null;
+      playback.stop();
+    }
+    go(key);
+  };
+  // A controller, or a TV remote that arrives as one: the pages' keys, and the shoulders for the sections.
+  usePadInput({
+    playing: !!playback.current || video,
+    watching: video && page === 'player',
+    toggle: playback.engine.toggle,
+    skip: playback.engine.skip,
+    next: playback.next,
+    previous: playback.previous,
+    section: (step) => {
+      const to = pages[(pages.findIndex((p) => p.key === page) + step + pages.length) % pages.length];
+      if (to && to.key !== page) selectPage(to.key);
+    },
+  });
+
   return (
     <NotifyContext.Provider value={showToast}>
       <ImportProvider>
@@ -178,14 +201,7 @@ function Main({ launchedWithFiles }: { launchedWithFiles: boolean }) {
             label={strings.nav.label}
             items={pages.map(({ key, icon }) => ({ key, label: strings.pages[key].label, icon }))}
             activeKey={page}
-            onSelect={(key) => {
-              // The picture lives on the player page; leaving it stops the video (until the mini player, Phase 7).
-              if (video && key !== 'player') {
-                cameFrom.current = null;
-                playback.stop();
-              }
-              go(key as PageKey);
-            }}
+            onSelect={(key) => selectPage(key as PageKey)}
             variant={drawer.expanded ? 'expanded' : 'rail'}
             brand={BRAND}
             onToggle={drawer.canExpand ? drawer.toggle : undefined}
@@ -199,7 +215,7 @@ function Main({ launchedWithFiles }: { launchedWithFiles: boolean }) {
             {/* Not over a film: the corner is the player's, for what can be skipped and what plays next. */}
             {video && page === 'player' ? undefined : <ImportQueue />}
             <ToastRegion toasts={toasts} />
-            <Modal isOpen={helpOpen} title={strings.help.title} onClose={() => setHelpOpen(false)}>
+            <Modal isOpen={helpOpen} title={strings.help.title} onClose={() => setHelpOpen(false)} dismissible>
               <HelpView />
             </Modal>
           </>

@@ -69,6 +69,25 @@ describe('usePageKeys', () => {
     expect(hidden).not.toHaveBeenCalled();
   });
 
+  it('goes one layer back with a remote’s Back key, wherever the focus is', () => {
+    renderHook(() => usePageKeys());
+    pages('<button data-back>All films</button>');
+    const back = vi.fn();
+    document.querySelector('[data-back]')!.addEventListener('click', back);
+    // On the page it is the page's Back.
+    expect(press('BrowserBack')).toBe(false);
+    expect(back).toHaveBeenCalledTimes(1);
+    // In a menu it is Esc for the menu, which the page's keys leave alone.
+    document.querySelector('[data-mp-page="active"]')!.insertAdjacentHTML('beforeend', '<div role="menu"><button role="menuitem" id="item">Rename</button></div>');
+    const item = document.getElementById('item')!;
+    const seen: string[] = [];
+    item.addEventListener('keydown', (e) => seen.push(e.key));
+    item.focus();
+    expect(press('BrowserBack', item)).toBe(false);
+    expect(seen).toEqual(['BrowserBack', 'Escape']);
+    expect(back).toHaveBeenCalledTimes(1);
+  });
+
   it('leaves the key alone on a page with nothing open over it', () => {
     renderHook(() => usePageKeys());
     pages('<button>Play</button>', '<button data-back>Back</button>');

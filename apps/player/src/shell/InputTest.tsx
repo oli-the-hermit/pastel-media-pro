@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { perf } from '../perf';
 import { strings } from '../strings';
+import { suspendPad } from './input';
 
 interface PadNow {
   index: number;
@@ -19,7 +20,8 @@ export function keyLabel(key: string, code: string): string {
 
 /**
  * The input test (Plan 8, Round K): shows which keys and which controller buttons reach this window, as they are
- * pressed, and keeps them for the speed report. It changes nothing: every key still does what it does.
+ * pressed, and keeps them for the speed report. A key still does what it does; a controller does nothing else while
+ * the test shows, so each of its buttons can be pressed.
  */
 export function InputTest() {
   const [keys, setKeys] = useState<string[]>([]);
@@ -33,6 +35,7 @@ export function InputTest() {
       setKeys((list) => [label, ...list.filter((k) => k !== label)].slice(0, 12));
     };
     window.addEventListener('keydown', onKey, true);
+    const resumePad = suspendPad();
     let alive = true;
     let was = '';
     const tick = () => {
@@ -55,6 +58,7 @@ export function InputTest() {
     requestAnimationFrame(tick);
     return () => {
       alive = false;
+      resumePad();
       window.removeEventListener('keydown', onKey, true);
     };
   }, []);

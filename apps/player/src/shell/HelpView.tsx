@@ -38,6 +38,20 @@ export function HelpView() {
           ))}
         </dl>
       </section>
+      <section aria-labelledby="mp-help-pad">
+        <h3 id="mp-help-pad">{h.padTitle}</h3>
+        <p>{h.padHint}</p>
+        <dl className="mp-keys">
+          {h.pad.map(([keys, what]) => (
+            <div key={keys}>
+              <dt>
+                <kbd>{keys}</kbd>
+              </dt>
+              <dd>{what}</dd>
+            </div>
+          ))}
+        </dl>
+      </section>
       <section aria-labelledby="mp-help-issues">
         <h3 id="mp-help-issues">{h.issuesTitle}</h3>
         <p className="mp-about-url">{h.issues}</p>

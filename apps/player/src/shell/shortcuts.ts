@@ -6,7 +6,7 @@
 import { useEffect } from 'react';
 import type { Playback } from '../media/playback';
 
-export type ShortcutAction = 'toggle' | 'back' | 'forward' | 'louder' | 'quieter' | 'mute' | 'next' | 'previous';
+export type ShortcutAction = 'toggle' | 'back' | 'forward' | 'louder' | 'quieter' | 'mute' | 'next' | 'previous' | 'play' | 'pause' | 'stop' | 'rewind' | 'fastForward';
 
 export interface KeyLike {
   key: string;
@@ -23,10 +23,22 @@ export const TYPING = 'input, textarea, select, [contenteditable=""], [contented
 const PRESSABLE = 'button, a[href], [role="button"], [role="slider"], [role="tab"], [role="menuitem"], [role="option"], [role="switch"], [role="checkbox"]';
 const ARROWS: Record<string, ShortcutAction> = { ArrowLeft: 'back', ArrowRight: 'forward', ArrowUp: 'louder', ArrowDown: 'quieter' };
 const LETTERS: Record<string, ShortcutAction> = { ' ': 'toggle', k: 'toggle', m: 'mute', n: 'next', p: 'previous' };
+/** The media keys of a keyboard or a remote. They are no text and press nothing, so they act wherever the focus is. */
+const MEDIA: Record<string, ShortcutAction> = {
+  MediaPlayPause: 'toggle',
+  MediaPlay: 'play',
+  MediaPause: 'pause',
+  MediaStop: 'stop',
+  MediaTrackNext: 'next',
+  MediaTrackPrevious: 'previous',
+  MediaRewind: 'rewind',
+  MediaFastForward: 'fastForward',
+};
 
 /** What a key does, or `null` when it is not a shortcut here. */
 export function shortcutFor(e: KeyLike): ShortcutAction | null {
   if (e.ctrlKey || e.altKey || e.metaKey) return null;
+  if (e.key in MEDIA) return MEDIA[e.key];
   const el = e.target instanceof Element ? e.target : null;
   if (el?.closest(TYPING) || el?.closest('[role="dialog"]')) return null;
   const onControl = !!el && el !== document.body && !!el.closest(`${PRESSABLE}, [tabindex]`);
@@ -38,6 +50,8 @@ export function shortcutFor(e: KeyLike): ShortcutAction | null {
 }
 
 const SEEK_S = 5;
+/** How far a remote's rewind and fast-forward keys go, in seconds. */
+const MEDIA_SEEK_S = 10;
 const VOLUME_STEP = 0.05;
 
 /** Runs the shortcuts on the window while something plays. */
@@ -59,7 +73,12 @@ export function usePlayerShortcuts(playback: Playback): void {
       else if (action === 'quieter') m.setVolume(Math.max(0, m.volume - VOLUME_STEP));
       else if (action === 'mute') m.toggleMute();
       else if (action === 'next') playback.next();
-      else playback.previous();
+      else if (action === 'previous') playback.previous();
+      else if (action === 'play') m.play();
+      else if (action === 'pause') m.pause();
+      else if (action === 'stop') playback.stop();
+      else if (action === 'rewind') m.skip(-MEDIA_SEEK_S);
+      else m.skip(MEDIA_SEEK_S);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
