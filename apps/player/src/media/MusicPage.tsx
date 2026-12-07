@@ -24,6 +24,7 @@ import { useRemembered } from './remember';
 import { sameItems, useLatest } from './steady';
 import { albumKey, isSaved, savedOf, setSaved, useSaved } from './saved';
 import { SortMenu } from './SortMenu';
+import { TileSizeSlider } from './TileSizeSlider';
 
 const VIEW_OPTIONS = MUSIC_VIEWS.map((value) => ({ value, label: strings.music.views[value] }));
 const DEFAULT_SORTS: Record<MusicView, MusicSort> = { songs: 'az', albums: 'az', artists: 'az' };
@@ -403,7 +404,10 @@ export function MusicPage({ library }: { library: Library }) {
         </div>
         <div className="mp-page-head">
           <FilterChips options={VIEW_OPTIONS} value={view} onChange={setView} ariaLabel={strings.music.viewsLabel} />
-          <SortMenu orders={MUSIC_SORTS} labels={strings.music.sorts} value={sort} onChange={(value) => setSorts({ ...sorts, [view]: value })} />
+          <div className="mp-page-tail">
+            {view !== 'songs' ? <TileSizeSlider /> : undefined}
+            <SortMenu orders={MUSIC_SORTS} labels={strings.music.sorts} value={sort} onChange={(value) => setSorts({ ...sorts, [view]: value })} />
+          </div>
         </div>
       </div>
       {count === 0 ? (

@@ -1070,6 +1070,23 @@ body {
   margin-inline-start: auto;
 }
 /* The sort: the order in use as plain text with a chevron, no field around it. */
+/* The end of the second line: the size of the tiles (Pastel Studio Pro's slider, as wide as there), then the sort. */
+.mp-page-tail {
+  display: flex;
+  align-items: center;
+  gap: var(--ps-space-16);
+  margin-inline-start: auto;
+}
+.mp-size-slider {
+  display: flex;
+  align-items: center;
+  gap: var(--ps-space-8);
+  width: 180px;
+  color: var(--ps-text-2);
+}
+.mp-size-slider > :last-child {
+  flex: 1;
+}
 .mp-sort {
   display: inline-flex;
   align-items: center;

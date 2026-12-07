@@ -3,6 +3,7 @@
  * database (O16). Read with `useSettings`, which follows changes from any window.
  */
 import { useSyncExternalStore } from 'react';
+import { TILE_DEFAULT, tileWidthOf } from './media/tileSize';
 
 /** Where a plain launch opens. A launch with files always opens on the player (D16). */
 export type StartPage = 'player' | 'music' | 'streaming' | 'last';
@@ -27,6 +28,8 @@ export interface Settings {
   bigPictureSize: BigPictureSize;
   /** A controller that wakes in the normal window is answered with the offer to open Big Picture, once per run. */
   offerBigPicture: boolean;
+  /** How wide a poster, a cover or a round tile is, in every grid and row (`media/tileSize.ts`). */
+  tileWidth: number;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -39,6 +42,7 @@ export const DEFAULT_SETTINGS: Settings = {
   startInBigPicture: false,
   bigPictureSize: 125,
   offerBigPicture: true,
+  tileWidth: TILE_DEFAULT,
 };
 
 const KEY = 'pastelmedia_settings';
@@ -66,6 +70,7 @@ function read(): Settings {
       startInBigPicture: typeof saved.startInBigPicture === 'boolean' ? saved.startInBigPicture : DEFAULT_SETTINGS.startInBigPicture,
       bigPictureSize: BIG_PICTURE_SIZES.includes(saved.bigPictureSize as BigPictureSize) ? (saved.bigPictureSize as BigPictureSize) : DEFAULT_SETTINGS.bigPictureSize,
       offerBigPicture: typeof saved.offerBigPicture === 'boolean' ? saved.offerBigPicture : DEFAULT_SETTINGS.offerBigPicture,
+      tileWidth: tileWidthOf(saved.tileWidth),
     };
   } catch {
     return DEFAULT_SETTINGS;

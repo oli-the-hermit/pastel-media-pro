@@ -108,6 +108,9 @@ export const strings = {
   /** Every list's sort menu: its name, with the order in use. */
   lists: {
     sortedBy: (order: string) => `Sort by: ${order}`,
+    /** The slider beside it (Pastel Studio Pro's): its name and its value, for a screen reader. */
+    tileSize: 'Tile size',
+    tileSizeValue: (width: number) => `${width} px`,
   },
   topBar: {
     openMini: 'Open mini player',

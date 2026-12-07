@@ -22,6 +22,7 @@ import { accountViews } from './shell/accountViews';
 import { AppTopBar } from './shell/AppTopBar';
 import { useBigPictureDialogs } from './shell/BigPictureDialogs';
 import { useBigPictureWindow } from './shell/bigPicture';
+import { useTileSize } from './media/TileSizeSlider';
 import { HelpView } from './shell/HelpView';
 import { TvBar } from './shell/TvBar';
 import { TvKeyboard } from './shell/TvKeyboard';
@@ -101,6 +102,7 @@ function Main({ launchedWithFiles }: { launchedWithFiles: boolean }) {
   // Big Picture: the window over the whole screen (F11, the top bar, a launch or the setting that asks for it), the
   // menu that leaves it, and the offer when a controller wakes.
   const tv = useBigPictureWindow();
+  useTileSize();
   const bigPicture = useBigPictureDialogs(showToast);
   // Esc and Backspace go back, "/" searches; the arrow keys go from one row, grid or button of a page to the next
   // (ux.md §6). Never on the player: its keys are the video's. With nothing to go back to, Big Picture's menu.
