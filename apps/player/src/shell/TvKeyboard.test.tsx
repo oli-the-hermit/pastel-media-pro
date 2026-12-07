@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { enterSpatialControl, notePadInput, setSpatialState, spatialStateOf, TextInput } from '@pastel-studio/react';
 import { fieldOf, TvKeyboard, typeInto } from './TvKeyboard';
@@ -40,7 +40,10 @@ describe('TvKeyboard', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
     // A dialog opens on its field: it is gone into.
     field('PIN').focus();
-    expect(await screen.findByRole('dialog', { name: 'Keyboard' })).toBeTruthy();
+    const keyboard = await screen.findByRole('dialog', { name: 'Keyboard' });
+    // It is on screen a moment before it has taken the focus: Done is pressed once it has, as a person would.
+    // (Pressed sooner, the keyboard took the focus after giving it back, and the test failed now and then.)
+    await waitFor(() => expect(keyboard.contains(document.activeElement)).toBe(true));
     // Put away, it stays away: the arrows are on the field now.
     fireEvent.click(key('done'));
     await act(() => new Promise((done) => setTimeout(done, 10)));
