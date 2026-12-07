@@ -77,6 +77,19 @@ describe('an album’s cover', () => {
     await waitFor(() => expect(result.current).toBe(`pmp-art://${OTHER}`));
     expect(desktop.invoke).toHaveBeenCalledTimes(2);
   });
+
+  it('is asked for again by the one page that follows the library, while it stays open', async () => {
+    desktop.invoke.mockResolvedValue(null);
+    const { result, rerender } = renderHook(({ again }) => useCover('a1', again), { initialProps: { again: 0 } });
+    await waitFor(() => expect(desktop.invoke).toHaveBeenCalledTimes(1));
+    expect(result.current).toBeUndefined();
+    // Its cover was found online meanwhile: the library says it changed, and the page that is open shows it
+    desktop.invoke.mockResolvedValue(HASH);
+    act(() => libraryChanged());
+    rerender({ again: 1 });
+    await waitFor(() => expect(result.current).toBe(`pmp-art://${HASH}`));
+    expect(desktop.invoke).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe('a tile’s picture', () => {

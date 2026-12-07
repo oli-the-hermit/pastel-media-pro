@@ -1,11 +1,11 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { defaultLabels } from '@pastel-studio/react';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { strings } from '../strings';
-import { EMPTY_LIBRARY, type LibAlbum, type LibTrack, type Library } from './library';
+import { EMPTY_LIBRARY, libraryChanged, type LibAlbum, type LibTrack, type Library } from './library';
 import { MusicPage } from './MusicPage';
-import { editionLine, firstOf, kindOf, type AlbumCandidate, type AlbumInfo, type AlbumLook, type Edition } from './musicLookup';
+import { editionLine, firstOf, kindOf, searchOf, type AlbumCandidate, type AlbumInfo, type AlbumLook, type Edition } from './musicLookup';
 import { resetOnline, type MusicStatus, type OnlineStatus } from './online';
 import { OnlineSettings } from './OnlineSettings';
 import { PlaybackProvider } from './playback';
@@ -130,6 +130,16 @@ describe('An album’s page, with what was found of it online', () => {
     expect([...document.querySelectorAll('.mp-album-more > span')].map((s) => s.textContent)).toEqual(['folk, pop', a.part(3, 12)]);
   });
 
+  it('reads it again when the library says something changed', async () => {
+    await open();
+    expect(kind()).toBe(defaultLabels.album);
+    // A lookup ended, or another edition was saved: the library is the same, what is known of the album is not
+    info = FOUND;
+    act(() => libraryChanged());
+    await waitFor(() => expect(kind()).toBe(a.kinds.Live));
+    expect(asked('music_album')).toHaveLength(2);
+  });
+
   it('says a month or a year in words, and not the year the page already shows', async () => {
     info = { ...FOUND, look: false, first: '1971-06', genres: [], editionSongs: 3 };
     await open();
@@ -150,6 +160,10 @@ describe('An album’s page, with what was found of it online', () => {
     expect(kindOf({ primary: 'Single', secondary: [] })).toEqual({ kind: 'Single', word: a.kinds.Single });
     expect(kindOf({ primary: 'Other', secondary: [] })).toEqual({ kind: 'Album', word: a.kinds.Album });
     expect(kindOf({ primary: null, secondary: [] })).toBeNull();
+    // "Find it…" takes a name that reads "Artist - Album" apart, when no artist stands beside it
+    expect(searchOf('The Band - Stage Fright', '')).toEqual({ title: 'Stage Fright', artist: 'The Band' });
+    expect(searchOf('Low - High', 'David Bowie')).toEqual({ title: 'Low - High', artist: 'David Bowie' });
+    expect(searchOf('Blue', '')).toEqual({ title: 'Blue', artist: '' });
   });
 
   it('says when the match is not sure, and takes "It is right"', async () => {

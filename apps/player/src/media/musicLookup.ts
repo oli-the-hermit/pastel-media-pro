@@ -110,6 +110,16 @@ export const albumLookList = () => invoke<AlbumLook[]>('music_look_list');
 /** It is right as it is, or has no match and needs none. */
 export const albumLookOk = (key: string) => invoke<void>('music_look_ok', { key }).then(() => refreshOnline());
 
+/**
+ * What "Find it…" searches for first: what the library calls the album. A name that reads "Artist - Album" with no
+ * artist beside it is taken apart, as the lookup itself does.
+ */
+export function searchOf(title: string, artist: string): { title: string; artist: string } {
+  const at = artist ? -1 : title.indexOf(' - ');
+  const [by, name] = at > 0 ? [title.slice(0, at).trim(), title.slice(at + 3).trim()] : ['', ''];
+  return by && name ? { title: name, artist: by } : { title, artist };
+}
+
 /** Said in place of a failure's own words while "Look up my music" is off. */
 export const lookupFailure = (e: unknown) => (String(e).includes('music-off') ? strings.album.match.off : strings.match.failed(String(e)));
 

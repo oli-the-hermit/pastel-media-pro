@@ -5,7 +5,7 @@ import { strings } from '../strings';
 import { AlbumMatchDialog, type AlbumTarget } from './AlbumDialogs';
 import { useCover, usePoster } from './library';
 import { MatchDialog, type MatchTarget } from './MatchDialog';
-import { albumLookList, albumLookOk, lookupFailure, reasonsOf, type AlbumLook } from './musicLookup';
+import { albumLookList, albumLookOk, lookupFailure, reasonsOf, searchOf, type AlbumLook } from './musicLookup';
 import { lookList, lookOk, type Look } from './online';
 
 /** A file's name without its ending, as something to search for. */
@@ -117,7 +117,7 @@ export function LookDialog({ open, kind = 'titles', onClose }: { open: boolean; 
                       look={l}
                       busy={busy}
                       onOk={() => okAlbum(l)}
-                      onFind={() => setFindingAlbum({ key: l.key, title: l.name, artist: l.artist })}
+                      onFind={() => setFindingAlbum({ key: l.key, ...searchOf(l.name, l.artist) })}
                     />
                   ))
                 : (titles ?? []).map((l) => (

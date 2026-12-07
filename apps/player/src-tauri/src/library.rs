@@ -1576,7 +1576,11 @@ pub async fn library_cover(app: AppHandle, state: tauri::State<'_, LibraryState>
     let files = state.cover_sources.lock().unwrap().get(&album_id).cloned().unwrap_or_default();
     let (app2, id) = (app.clone(), album_id.clone());
     let hash = tauri::async_runtime::spawn_blocking(move || crate::covers::own(&app2, &files).or_else(|| crate::musicbrainz::cover_for(&app2, &id))).await.map_err(|e| e.to_string())?;
-    state.covers.lock().unwrap().insert(album_id, hash.clone());
+    // "None" is kept only while the library is in memory: an album asked about in the moment between a change and
+    // the next reading of the library is not known by its names yet, and must be asked again, not left without a cover.
+    if hash.is_some() || state.library.lock().unwrap().is_some() {
+        state.covers.lock().unwrap().insert(album_id, hash.clone());
+    }
     Ok(hash)
 }
 

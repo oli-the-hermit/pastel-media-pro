@@ -266,7 +266,11 @@ export function useLibrary(needed: boolean): Library | null {
     if (!asked) return;
     let alive = true;
     // What did not change keeps the object it had (`keepSame`): a tile of a title that is as it was is not drawn again.
-    const show = (l: Library) => alive && setLibrary((before) => (before ? { ...keepSame(before, l) } : l));
+    const show = (l: Library) => {
+      if (!alive) return;
+      setLibrary((before) => (before ? { ...keepSame(before, l) } : l));
+      libraryRead();
+    };
     // Read again after a change, what is on screen stays until the new library arrives: a title page left open
     // is still there when a video ends, and nothing flashes back to "Reading your library…".
     if (source === 'desktop') {
@@ -299,6 +303,28 @@ export function useLibraryChanges(): number {
     };
   }, []);
   return seen;
+}
+
+let reads = 0;
+const readListeners = new Set<() => void>();
+const followReads = (listener: () => void) => {
+  readListeners.add(listener);
+  return () => readListeners.delete(listener);
+};
+const readsNow = () => reads;
+
+/** The library that was asked for after a change has arrived. */
+function libraryRead() {
+  reads += 1;
+  readListeners.forEach((l) => l());
+}
+
+/**
+ * How often the library arrived, read again: for what the app can only answer once it has the new library in hand
+ * (an album's cover, which it finds by the album's names). `useLibraryChanges` is earlier: the change was only said.
+ */
+export function useLibraryReads(): number {
+  return useSyncExternalStore(followReads, readsNow, readsNow);
 }
 
 /** Whether this build can add folders: the desktop app. */
@@ -341,8 +367,12 @@ function loadCover(albumId: string): Promise<string | undefined> {
   return covers.get(albumId)!;
 }
 
-/** An album's cover: its address in the desktop app's picture cache (asked for once per album), or the dev server's URL. */
-export function useCover(albumId: string): string | undefined {
+/**
+ * An album's cover: its address in the desktop app's picture cache (asked for once per album), or the dev server's URL.
+ * `again` is for the one page that stays open on an album (`useLibraryReads`): a cover found while it is open is
+ * asked for once the library was read again. The tiles don't follow it: they are many, and are drawn again anyway.
+ */
+export function useCover(albumId: string, again = 0): string | undefined {
   const [cover, setCover] = useState<string | undefined>(() => (isDesktop() ? coverUrls.get(albumId) : undefined));
   const asked = useSyncExternalStore(followCovers, coversAskedNow, coversAskedNow);
   useEffect(() => {
@@ -360,7 +390,7 @@ export function useCover(albumId: string): string | undefined {
     return () => {
       alive = false;
     };
-  }, [albumId, asked]);
+  }, [albumId, asked, again]);
   return cover;
 }
 

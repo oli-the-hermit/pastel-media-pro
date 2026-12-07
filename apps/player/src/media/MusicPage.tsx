@@ -11,12 +11,12 @@ import { useHistory } from './history';
 import { AddButtons } from './LibraryFolders';
 import { useMissing } from './missing';
 import { shuffled } from './listing';
-import { toAlbum, toTrack, useCover, type LibTrack, type Library } from './library';
+import { toAlbum, toTrack, useCover, useLibraryChanges, useLibraryReads, type LibTrack, type Library } from './library';
 import {
   MUSIC_SORTS, MUSIC_VIEWS, asLibAlbum, buildMusic, searchMusic, sortAlbums, sortArtists, sortSongs, suggestMusic,
   type AlbumEntry, type ArtistEntry, type MusicSort, type MusicView,
 } from './music';
-import { albumLookOk, firstOf, kindOf, lookupFailure, reasonsOf, useAlbumInfo, type AlbumInfo } from './musicLookup';
+import { albumLookOk, firstOf, kindOf, lookupFailure, reasonsOf, searchOf, useAlbumInfo, type AlbumInfo } from './musicLookup';
 import { usePlayback } from './playback';
 import { useAddToPlaylist } from './PlaylistActions';
 import { useQueueActions } from './QueueActions';
@@ -159,9 +159,11 @@ function AlbumMore({ info, year }: { info: AlbumInfo | null; year: number | null
 }
 
 export function OpenAlbum({ album, backLabel, onBack }: { album: AlbumEntry; backLabel: string; onBack: () => void }) {
-  const cover = useCover(album.coverId);
+  // A cover found online while the page is open is shown once the library was read again (the app knows it by then).
+  const cover = useCover(album.coverId, useLibraryReads());
   // What was found of it online, once "Look up my music" is on (Settings → Online); its own tags come first.
-  const info = useAlbumInfo(album.lookup, album);
+  // Read again whenever the library says it changed: a lookup that ended, a pick, another edition.
+  const info = useAlbumInfo(album.lookup, useLibraryChanges());
   const [finding, setFinding] = useState<AlbumTarget | null>(null);
   const [editing, setEditing] = useState<EditionTarget | null>(null);
   const [seen, setSeen] = useState(false);
@@ -188,7 +190,7 @@ export function OpenAlbum({ album, backLabel, onBack }: { album: AlbumEntry; bac
   const kindWords = useMemo(() => (kind ? { album: kind.word, ep: kind.word, single: kind.word, compilation: kind.word } : undefined), [kind]);
   const playingHere = playback.current != null && tracks.some((t) => t.id === playback.current?.id);
   const lookup = album.lookup;
-  const target: AlbumTarget | null = lookup ? { key: lookup, title: album.title, artist: album.various ? '' : album.artist } : null;
+  const target: AlbumTarget | null = lookup ? { key: lookup, ...(album.various ? { title: album.title, artist: '' } : searchOf(album.title, album.artist)) } : null;
   const matched = info?.state === 'matched' || info?.state === 'chosen';
   // In the album's own menu, after what acts on its songs: which edition it is, and which album.
   const about: MenuItem[] =

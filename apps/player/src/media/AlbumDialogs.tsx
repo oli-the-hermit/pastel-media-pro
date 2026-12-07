@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Button, EmptyState, Field, IconMusic, ListRow, Modal, Select, TextInput } from '@pastel-studio/react';
+import { Button, EmptyState, Field, FormActions, IconMusic, ListRow, Modal, Select, TextInput } from '@pastel-studio/react';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
 import { albumEditions, editionLine, kindOf, lookupFailure, searchAlbums, setAlbumEdition, setAlbumMatch, type AlbumCandidate, type Edition } from './musicLookup';
@@ -212,14 +212,7 @@ export function EditionDialog({ target, onClose }: { target: EditionTarget | nul
               />
             </Field>
           )}
-          <div className="mp-match-foot">
-            <Button disabled={busy} onClick={onClose}>
-              {strings.match.cancel}
-            </Button>
-            <Button variant="primary" disabled={busy || !editions || editions.length === 0 || picked === was} onClick={save}>
-              {w.save}
-            </Button>
-          </div>
+          <FormActions dirty={picked !== was} onCancel={onClose} primaryLabel={w.save} primaryDisabled={busy || !editions || editions.length === 0 || picked === was} onPrimary={save} />
         </div>
       ) : undefined}
     </Modal>
