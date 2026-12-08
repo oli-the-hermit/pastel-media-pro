@@ -103,9 +103,12 @@ export function TitlePage({ kind, title, named, facts, badges, languages, keep, 
   const behind = behindLarge ?? behindUsual;
   const [focus] = useFocuses([behindLarge ? large : behindUsual ? backdrop : null]);
   const lists = useWatchlistItems();
-  // A logo only where it can be seen: a white one needs the dark theme.
+  // A logo only where it can be seen: a white one needs the dark theme. One the person picked always shows: where
+  // its tone would not read, with its light and dark turned over.
   const dark = useDark();
-  const logo = (named && !info?.logoOwn) || info?.logoTone === (dark ? 'dark' : 'light') ? undefined : drawn;
+  const unseen = info?.logoTone === (dark ? 'dark' : 'light');
+  const logo = info?.logoOwn ? drawn : named || unseen ? undefined : drawn;
+  const logoInverted = !!info?.logoOwn && unseen;
   const online = useOnline();
   const notify = useNotify();
   const [matching, setMatching] = useState(false);
@@ -189,6 +192,7 @@ export function TitlePage({ kind, title, named, facts, badges, languages, keep, 
         overline={kind}
         title={title}
         logo={logo}
+        logoInverted={logoInverted}
         facts={facts}
         badges={[info?.certification ?? '', ...(badges ?? [])].filter(Boolean)}
         summary={overview ?? undefined}

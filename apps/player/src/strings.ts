@@ -933,6 +933,18 @@ export const strings = {
       saved: 'Saved. This album keeps the edition you chose.',
       savedBest: 'Saved. The app chooses the edition again.',
     },
+    /** A song's "Credits…", from the track list of the edition its album was taken for. */
+    credits: {
+      open: 'Credits…',
+      title: (song: string) => `Credits: ${song}`,
+      written: 'Written by',
+      produced: 'Produced by',
+      performers: 'Performers',
+      /** What MusicBrainz says someone did, in its own words; the rest (instruments) are shown as it names them. */
+      roles: { composer: 'music', lyricist: 'lyrics', librettist: 'libretto', vocals: 'vocals', instruments: 'instruments', conductor: 'conductor', 'performing orchestra': 'orchestra', 'chorus master': 'chorus master' } as Record<string, string>,
+      from: 'From MusicBrainz. Your files are never changed.',
+      close: 'Close',
+    },
     look: {
       open: (n: number) => (n === 1 ? '1 album needs a look' : `${n.toLocaleString()} albums need a look`),
       about: 'Matches the app is not sure of, and albums it found nothing for. What you choose here is kept.',

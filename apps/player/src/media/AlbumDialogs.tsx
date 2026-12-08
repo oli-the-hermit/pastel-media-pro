@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Button, EmptyState, Field, FormActions, IconMusic, ListRow, Modal, Select, TextInput } from '@pastel-studio/react';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
-import { albumEditions, editionLine, kindOf, lookupFailure, searchAlbums, setAlbumEdition, setAlbumMatch, type AlbumCandidate, type Edition } from './musicLookup';
+import { albumEditions, creditLines, editionLine, kindOf, lookupFailure, searchAlbums, setAlbumEdition, setAlbumMatch, type AlbumCandidate, type Edition, type Listed } from './musicLookup';
 
 /** What "Not the right album?" is asked about: an album, by its key, and what the library calls it now. */
 export interface AlbumTarget {
@@ -128,6 +128,39 @@ export function AlbumMatchDialog({ target, onClose }: { target: AlbumTarget | nu
             <Button disabled={busy} onClick={onClose}>
               {strings.match.cancel}
             </Button>
+          </div>
+        </div>
+      ) : undefined}
+    </Modal>
+  );
+}
+
+/** What "Credits…" shows: a song's title, and what the edition's track list says of it. */
+export interface CreditsTarget {
+  title: string;
+  listed: Listed;
+}
+
+/** "Credits…": who wrote a song, who produced it and who played on it, as MusicBrainz lists them. */
+export function CreditsDialog({ target, onClose }: { target: CreditsTarget | null; onClose: () => void }) {
+  const w = strings.album.credits;
+  return (
+    <Modal isOpen={target !== null} title={target ? w.title(target.title) : ''} onClose={onClose} dismissible>
+      {target ? (
+        <div className="mp-form">
+          <dl className="mp-details">
+            {creditLines(target.listed).map(([heading, names]) => (
+              <div key={heading}>
+                <dt>{heading}</dt>
+                {names.map((n, i) => (
+                  <dd key={i}>{n}</dd>
+                ))}
+              </div>
+            ))}
+          </dl>
+          <div className="mp-match-foot">
+            <span className="mp-match-count">{w.from}</span>
+            <Button onClick={onClose}>{w.close}</Button>
           </div>
         </div>
       ) : undefined}
