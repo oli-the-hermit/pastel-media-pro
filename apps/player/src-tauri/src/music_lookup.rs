@@ -8,12 +8,12 @@
 
 use crate::db;
 use crate::music_score::{self, Mine, MySong, AUTO, LEAST};
-use crate::musicbrainz::{Album, Edition, Mb, Release};
+use crate::musicbrainz::{Album, Credit, Credits, Edition, Mb, Release};
 use crate::online::Failure;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 const KIND: &str = "album";
 /// MusicBrainz's facts are free to keep; they are asked again after about half a year, slowly.
@@ -316,6 +316,36 @@ fn choose(conn: &Connection, key: &str, external: Option<&str>) -> rusqlite::Res
     conn.execute("INSERT OR REPLACE INTO music_lookups(kind, key, state, external_id, tried_at) VALUES (?1, ?2, ?3, ?4, 0)", params![KIND, key, if external.is_some() { "chosen" } else { "removed" }, external]).map(|_| ())
 }
 
+/// The albums whose kept edition was asked for before songs had credits (Round T): each is asked for once more,
+/// behind everything else.
+pub fn without_credits(conn: &Connection) -> HashSet<String> {
+    conn.prepare(
+        "SELECT l.key FROM music_lookups l JOIN music_docs d ON d.kind = 'release' AND d.id = l.edition AND d.lang = ''
+         WHERE l.kind = 'album' AND l.state IN ('matched', 'chosen') AND IFNULL(json_extract(d.json, '$.credits'), 0) = 0",
+    )
+    .and_then(|mut st| st.query_map([], |r| r.get(0))?.collect())
+    .unwrap_or_default()
+}
+
+/// Asks once more for the edition an album was taken for, with its songs' credits; nothing else changes. One that
+/// MusicBrainz has no more is marked as asked, and keeps what it had.
+pub fn credits_again(ctx: &Ctx, key: &str) -> Result<Kept, Failure> {
+    let Some((group, id)) = row(ctx.conn, key).filter(|r| matches!(r.state.as_str(), "matched" | "chosen")).and_then(|r| Some((r.external?, r.edition?))) else { return Ok(Kept::Nothing) };
+    match ctx.mb.release(&id) {
+        Ok(release) if release.album.id == group => {
+            keep_doc(ctx.conn, "release", &id, &release);
+            Ok(Kept::Whole)
+        }
+        Ok(_) | Err(Failure::NotFound) => {
+            if let Some(old) = doc::<Release>(ctx.conn, "release", &id) {
+                keep_doc(ctx.conn, "release", &id, &Release { credits: true, ..old });
+            }
+            Ok(Kept::Nothing)
+        }
+        Err(e) => Err(e),
+    }
+}
+
 /// "Find it…": the person picked this album of MusicBrainz's. It is fetched before anything is changed.
 pub fn rematch(ctx: &Ctx, key: &str, mine: &Mine, group: &str, want_genres: bool) -> Result<Kept, Failure> {
     let release = edition_of(ctx, group, None, mine)?.ok_or(Failure::NotFound)?;
@@ -390,6 +420,19 @@ pub struct Own {
     pub genres: Vec<String>,
     pub label: Option<String>,
     pub songs: usize,
+    /// Its songs, by their ids in the library, as their files say.
+    pub tracks: Vec<(String, MySong)>,
+}
+
+/// A song here as the edition's track list has it (Round T).
+#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Listed {
+    /// Its id in the library.
+    pub track: String,
+    /// Its artists as the track list credits them, by their ids at MusicBrainz: on a compilation, each song's own.
+    pub artists: Vec<Credit>,
+    pub credits: Credits,
 }
 
 /// What is known of one album beyond its songs.
@@ -424,6 +467,8 @@ pub struct AlbumInfo {
     pub edition_songs: Option<u32>,
     /// How many of its songs are here.
     pub songs: u32,
+    /// Its songs here that are on the edition's track list, with what the list says of them.
+    pub listed: Vec<Listed>,
     /// Albums are looked up, and this one may be: "Look up my music" is on and its folder's switch too.
     pub on: bool,
 }
@@ -459,8 +504,59 @@ pub fn info(conn: &Connection, key: &str, own: &Own) -> AlbumInfo {
                 info.catalog = l.catalog.clone();
             }
         }
+        let mine: Vec<MySong> = own.tracks.iter().map(|t| t.1.clone()).collect();
+        info.listed = music_score::fit(&mine, &release)
+            .into_iter()
+            .zip(&own.tracks)
+            .filter_map(|(at, (track, _))| {
+                let song = &release.songs[at?];
+                Some(Listed { track: track.clone(), artists: song.artists.clone(), credits: song.credits.clone() })
+            })
+            .collect();
     }
     info
+}
+
+/// A song's number, and its disc, when its file names none (Round T).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Place {
+    pub number: Option<u32>,
+    pub disc: Option<u32>,
+}
+
+/// Where the songs of these albums (key, their songs by id) stand on the edition each was taken for: a number for
+/// a song whose file names none, and a disc when the edition has several and the file names none. What a file
+/// names is never replaced. Only the albums that were matched, and only the songs that fit their track list.
+pub fn places(conn: &Connection, albums: &[(String, Vec<(String, MySong)>)]) -> HashMap<String, Place> {
+    // Only the editions that can fill something are read: of an album with a song that has no number, or with one
+    // that has no disc when the edition has several.
+    let of = |missing: fn(&MySong) -> bool| serde_json::to_string(&albums.iter().filter(|a| a.1.iter().any(|s| missing(&s.1))).map(|a| a.0.as_str()).collect::<Vec<_>>()).unwrap_or_else(|_| "[]".into());
+    let (numbers, discs) = (of(|s| s.number.is_none()), of(|s| s.disc.is_none()));
+    if numbers == "[]" && discs == "[]" {
+        return HashMap::new();
+    }
+    let editions: HashMap<String, String> = conn
+        .prepare(
+            "SELECT l.key, d.json FROM music_lookups l JOIN music_docs d ON d.kind = 'release' AND d.id = l.edition AND d.lang = ''
+             WHERE l.kind = 'album' AND l.state IN ('matched', 'chosen')
+               AND (l.key IN (SELECT value FROM json_each(?1)) OR (l.key IN (SELECT value FROM json_each(?2)) AND json_array_length(d.json, '$.edition.discs') > 1))",
+        )
+        .and_then(|mut st| st.query_map([numbers, discs], |r| Ok((r.get(0)?, r.get(1)?)))?.collect())
+        .unwrap_or_default();
+    let mut out = HashMap::new();
+    for (key, songs) in albums {
+        let Some(release) = editions.get(key).and_then(|j| serde_json::from_str::<Release>(j).ok()) else { continue };
+        let discs = release.edition.discs.len().max(release.songs.iter().map(|s| s.disc).collect::<HashSet<_>>().len());
+        let mine: Vec<MySong> = songs.iter().map(|s| s.1.clone()).collect();
+        for ((id, s), at) in songs.iter().zip(music_score::fit(&mine, &release)) {
+            let Some(theirs) = at.map(|at| &release.songs[at]) else { continue };
+            let place = Place { number: s.number.is_none().then_some(theirs.position), disc: (s.disc.is_none() && discs > 1).then_some(theirs.disc) };
+            if place != Place::default() {
+                out.insert(id.clone(), place);
+            }
+        }
+    }
+    out
 }
 
 /// The year an album first came out, for the albums that were matched: the library fills an album's year with it
@@ -633,7 +729,7 @@ mod tests {
         assert_eq!(album(&ctx, "k1", &named, &TagIds { release: Some("e1".into()), group: Some(BLUE.into()) }, false), Ok(Kept::Whole));
         assert_eq!(fake.asked().len(), 1);
         assert_eq!(state(&conn, "k1"), ("matched".into(), Some(BLUE.into()), Some(100), false));
-        let of = info(&conn, "k1", &Own { genres: vec!["Folk".into()], label: None, songs: 10 });
+        let of = info(&conn, "k1", &Own { genres: vec!["Folk".into()], label: None, songs: 10, ..Default::default() });
         assert_eq!((of.found.as_deref(), of.found_artist.as_deref(), of.primary.as_deref(), of.first.as_deref()), (Some("Blue"), Some("Joni Mitchell"), Some("Album"), Some("1971-06-22")));
         assert_eq!((of.label.as_deref(), of.catalog.as_deref(), of.edition.as_deref(), of.edition_songs, of.songs), (Some("Reprise"), Some("MS 2038"), Some("e1"), Some(10), 10));
         assert_eq!((of.genres.clone(), of.genres_online, of.reasons.clone(), of.look), (vec!["Folk".to_string()], false, vec!["tag-id".to_string()], false));
@@ -673,7 +769,7 @@ mod tests {
         // Search, the editions of the album and of the next best answer, one edition, and its genres since the
         // files name none
         assert_eq!(asked.len(), 5, "{asked:?}");
-        let of = info(&conn, "part", &Own { genres: vec![], label: Some("My own label".into()), songs: 9 });
+        let of = info(&conn, "part", &Own { genres: vec![], label: Some("My own label".into()), songs: 9, ..Default::default() });
         assert_eq!((of.songs, of.edition_songs, of.edition.as_deref()), (9, Some(10), Some("e-10")), "nine of ten: the edition nearest to what is here");
         assert_eq!((of.genres.clone(), of.genres_online), (vec!["singer-songwriter".to_string(), "folk".into(), "pop".into()], true));
         assert_eq!((of.label.as_deref(), of.catalog), (Some("My own label"), None), "the files' own label stays");
@@ -796,6 +892,68 @@ mod tests {
         assert_eq!((of.state.as_deref(), of.found, of.genres), (Some("removed"), None, vec!["Folk".to_string()]));
         ask_unfound_again(&conn).unwrap();
         assert_eq!(state(&conn, "k").0, "removed");
+    }
+
+    #[test]
+    fn songs_take_their_place_and_credits_from_the_track_list_and_an_old_edition_is_asked_once_more() {
+        let blue = || group(BLUE, "Blue", joni(), "1971-06-22", "Album", &[]);
+        let someone = |id: &str, name: &str| json!({ "id": id, "name": name });
+        let by = |kind: &str, attributes: &[&str], who: Value| json!({ "type": kind, "target-type": "artist", "attributes": attributes, "artist": who });
+        let mut full = release("e1", blue(), 2, 200);
+        full["media"][0]["tracks"][0]["recording"]["relations"] = json!([
+            by("vocal", &["lead vocals"], someone(JONI, "Joni Mitchell")),
+            by("instrument", &["piano"], someone(JONI, "Joni Mitchell")),
+            by("instrument", &["additional", "guitar"], someone("ss", "Stephen Stills")),
+            by("producer", &[], someone("hl", "Henry Lewy")),
+            { "type": "performance", "target-type": "work", "work": { "id": "w1", "relations": [
+                by("composer", &[], someone(JONI, "Joni Mitchell")), by("lyricist", &[], someone(JONI, "Joni Mitchell")) ] } },
+        ]);
+        let encore = json!({ "position": 1, "number": "1", "title": "Encore", "length": 300_000,
+                             "artist-credit": [{ "name": "A Guest", "artist": someone("g", "A Guest") }], "recording": { "id": "r3", "title": "Encore" } });
+        full["media"] = json!([full["media"][0].clone(), { "position": 2, "format": "CD", "track-count": 1, "tracks": [encore] }]);
+        full["relations"] = json!([by("producer", &[], someone(JONI, "Joni Mitchell"))]);
+        let fake = Fake::start(vec![("/release/e1", 200, body(full))]);
+        let (http, conn) = (Http::new(), db::memory());
+        let mb = Mb { http: &http, base: fake.url.clone(), pause: &|| {} };
+        let ctx = Ctx { conn: &conn, mb: &mb };
+        assert_eq!(album(&ctx, "k", &mine("Joni Mitchell", "Blue", 3), &TagIds { release: Some("e1".into()), group: None }, false), Ok(Kept::Whole));
+        assert!(fake.asked()[0].contains("recording-level-rels%2Bwork-level-rels"), "{:?}", fake.asked());
+        let song = |number: Option<u32>, title: &str, secs: f64| MySong { disc: None, number, title: title.into(), secs };
+        let tracks = vec![("t1".to_string(), song(Some(1), "Song 1", 200.0)), ("t2".to_string(), song(None, "song 2", 0.0)), ("t3".to_string(), song(None, "Encore", 299.0))];
+
+        // A song's place: a number where its file has none, a disc since the edition has two; never over the file's
+        let found = places(&conn, &[("k".into(), tracks.clone())]);
+        let place = |number, disc| Place { number, disc };
+        assert_eq!((found["t1"], found["t2"], found["t3"]), (place(None, Some(1)), place(Some(2), Some(1)), place(Some(1), Some(2))));
+        assert!(places(&conn, &[("not-matched".into(), tracks.clone())]).is_empty());
+
+        // Its credits: the same person once with all they did; "additional" says how, not what; the edition's
+        // producer for a song that names none; a compilation's artist by id
+        let of = info(&conn, "k", &Own { tracks: tracks.clone(), ..Default::default() });
+        assert_eq!(of.listed.iter().map(|l| l.track.as_str()).collect::<Vec<_>>(), ["t1", "t2", "t3"]);
+        let first = &of.listed[0].credits;
+        let role = |id: &str, name: &str, what: &[&str]| crate::musicbrainz::Role { id: id.into(), name: name.into(), what: what.iter().map(|w| w.to_string()).collect() };
+        assert_eq!(first.written, [role(JONI, "Joni Mitchell", &["composer", "lyricist"])]);
+        assert_eq!(first.produced, [role("hl", "Henry Lewy", &[])]);
+        assert_eq!(first.performers, [role(JONI, "Joni Mitchell", &["lead vocals", "piano"]), role("ss", "Stephen Stills", &["guitar"])]);
+        assert_eq!((of.listed[1].credits.produced.clone(), of.listed[1].credits.written.is_empty()), (vec![role(JONI, "Joni Mitchell", &[])], true));
+        assert_eq!(of.listed[2].artists, [Credit { id: "g".into(), name: "A Guest".into() }]);
+        assert!(without_credits(&conn).is_empty());
+
+        // An edition kept before songs had credits: asked for once more, alone
+        let kept: Release = doc(&conn, "release", "e1").unwrap();
+        keep_doc(&conn, "release", "e1", &Release { credits: false, songs: kept.songs.iter().map(|s| crate::musicbrainz::Song { credits: Default::default(), ..s.clone() }).collect(), ..kept.clone() });
+        assert_eq!(without_credits(&conn), HashSet::from(["k".to_string()]));
+        let before = fake.asked().len();
+        assert_eq!(credits_again(&ctx, "k"), Ok(Kept::Whole));
+        assert_eq!((fake.asked().len(), without_credits(&conn).is_empty()), (before + 1, true));
+        assert_eq!(info(&conn, "k", &Own { tracks: tracks.clone(), ..Default::default() }).listed[0].credits, *first);
+        // One MusicBrainz has no more keeps what it had, and is not asked again
+        keep_doc(&conn, "release", "e1", &Release { credits: false, ..kept });
+        fake.set("/release/e1", 404, b"{}".to_vec());
+        assert_eq!(credits_again(&ctx, "k"), Ok(Kept::Nothing));
+        assert!(without_credits(&conn).is_empty());
+        assert_eq!(info(&conn, "k", &Own { tracks, ..Default::default() }).listed.len(), 3);
     }
 
     #[test]

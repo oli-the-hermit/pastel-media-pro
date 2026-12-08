@@ -1145,8 +1145,42 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
             a.year = years.get(&crate::musicbrainz::album_key(&a.artist, &a.title)).copied();
         }
     }
+    fill_places(conn, &mut lib);
     lib.scan_ms = started.elapsed().as_millis() as u64;
     Ok((lib, sources))
+}
+
+/// A song whose file names no number (or no disc, on an album of several) takes its place on the track list of
+/// the edition its album was matched with (Round T), and the album's songs are put in order again. What a file
+/// names is never replaced.
+fn fill_places(conn: &Connection, lib: &mut Library) {
+    let at: HashMap<&str, usize> = lib.tracks.iter().enumerate().map(|(i, t)| (t.id.as_str(), i)).collect();
+    let albums: Vec<(String, Vec<(String, crate::music_score::MySong)>)> = lib
+        .albums
+        .iter()
+        .filter(|a| a.track_ids.iter().any(|id| at.get(id.as_str()).is_some_and(|i| lib.tracks[*i].number.is_none() || lib.tracks[*i].disc.is_none())))
+        .map(|a| {
+            let songs = a.track_ids.iter().filter_map(|id| at.get(id.as_str())).map(|i| &lib.tracks[*i]);
+            (a.key.clone(), songs.map(|t| (t.id.clone(), crate::music_score::MySong { disc: t.disc, number: t.number, title: t.title.clone(), secs: t.duration })).collect())
+        })
+        .collect();
+    if albums.is_empty() {
+        return;
+    }
+    let places = crate::music_lookup::places(conn, &albums);
+    if places.is_empty() {
+        return;
+    }
+    let at: HashMap<String, usize> = at.into_iter().map(|(id, i)| (id.to_string(), i)).collect();
+    for (id, place) in &places {
+        let t = &mut lib.tracks[at[id]];
+        t.number = t.number.or(place.number);
+        t.disc = t.disc.or(place.disc);
+    }
+    for a in lib.albums.iter_mut().filter(|a| a.track_ids.iter().any(|id| places.contains_key(id))) {
+        let order = |id: &String| at.get(id).map(|i| (lib.tracks[*i].disc, lib.tracks[*i].number, lib.tracks[*i].path.clone()));
+        a.track_ids.sort_by_key(order);
+    }
 }
 
 /// The film each file is a copy of, for the files that are sure to be: matched by the person, or by a file name that is

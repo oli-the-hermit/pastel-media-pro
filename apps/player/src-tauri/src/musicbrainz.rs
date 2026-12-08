@@ -218,6 +218,36 @@ pub struct Song {
     pub recording: Option<String>,
     #[serde(default)]
     pub artists: Vec<Credit>,
+    /// Who wrote it, produced it and played on it, where MusicBrainz knows (Round T).
+    #[serde(default, skip_serializing_if = "Credits::is_empty")]
+    pub credits: Credits,
+}
+
+/// Someone a song credits, and what they did: MusicBrainz's own words ("composer", "lyricist", "guitar",
+/// "lead vocals"); none when it says only that they did it ("writer", "producer").
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+pub struct Role {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub what: Vec<String>,
+}
+
+/// A song's credits.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+pub struct Credits {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub written: Vec<Role>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub produced: Vec<Role>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub performers: Vec<Role>,
+}
+
+impl Credits {
+    pub fn is_empty(&self) -> bool {
+        self.written.is_empty() && self.produced.is_empty() && self.performers.is_empty()
+    }
 }
 
 /// An edition with its songs, and the album it is an edition of.
@@ -226,6 +256,9 @@ pub struct Release {
     pub edition: Edition,
     pub album: Album,
     pub songs: Vec<Song>,
+    /// It was asked for with its songs' credits. One kept before Round T was not, and is asked for once more.
+    #[serde(default)]
+    pub credits: bool,
 }
 
 fn word(v: &Value, key: &str) -> Option<String> {
@@ -244,6 +277,66 @@ fn credits(v: &Value) -> Vec<Credit> {
             Some(Credit { id: artist.and_then(|a| word(a, "id")).unwrap_or_default(), name: word(c, "name").or_else(|| artist.and_then(|a| word(a, "name")))? })
         })
         .collect()
+}
+
+/// Words of a relation that say how someone did it, not what they did: an "additional guitar" is a guitar.
+const HOW: &[&str] = &["additional", "guest", "solo", "co", "executive", "assistant", "associate", "minor", "translated"];
+
+/// Adds someone to a list of credits once, with what they did this time.
+fn credit(list: &mut Vec<Role>, artist: &Value, what: Option<&str>) {
+    let (Some(id), Some(name)) = (word(artist, "id"), word(artist, "name")) else { return };
+    let at = match list.iter().position(|r| r.id == id) {
+        Some(at) => at,
+        None => {
+            list.push(Role { id, name, what: vec![] });
+            list.len() - 1
+        }
+    };
+    if let Some(w) = what.filter(|w| !list[at].what.iter().any(|x| x == w)) {
+        list[at].what.push(w.to_string());
+    }
+}
+
+/// A relation's own words for what was done ("lead vocals", "guitar"), without those that say how.
+fn attributes(rel: &Value) -> Vec<&str> {
+    list(rel, "attributes").iter().filter_map(Value::as_str).filter(|a| !HOW.contains(a)).collect()
+}
+
+/// A song's credits from its recording's relations: who played and sang on it and who produced it, and who wrote the
+/// work it is a performance of. `album_producers`: the edition's own producers, for a song that names none.
+fn credits_of(recording: Option<&Value>, album_producers: &[Role]) -> Credits {
+    let mut c = Credits::default();
+    for rel in recording.map(|r| list(r, "relations")).unwrap_or_default() {
+        let kind = rel.get("type").and_then(Value::as_str).unwrap_or_default();
+        match (rel.get("target-type").and_then(Value::as_str), rel.get("artist"), rel.get("work")) {
+            (Some("artist"), Some(artist), _) => {
+                let what = attributes(rel);
+                match kind {
+                    "producer" => credit(&mut c.produced, artist, None),
+                    "instrument" | "vocal" if what.is_empty() => credit(&mut c.performers, artist, Some(if kind == "vocal" { "vocals" } else { "instruments" })),
+                    "instrument" | "vocal" => what.iter().for_each(|w| credit(&mut c.performers, artist, Some(w))),
+                    "performer" => credit(&mut c.performers, artist, None),
+                    "conductor" | "performing orchestra" | "chorus master" => credit(&mut c.performers, artist, Some(kind)),
+                    _ => {}
+                }
+            }
+            (Some("work"), _, Some(work)) if kind == "performance" => {
+                for w in list(work, "relations") {
+                    let Some(artist) = w.get("artist").filter(|_| w.get("target-type").and_then(Value::as_str) == Some("artist")) else { continue };
+                    match w.get("type").and_then(Value::as_str) {
+                        Some("writer") => credit(&mut c.written, artist, None),
+                        Some(role @ ("composer" | "lyricist" | "librettist")) => credit(&mut c.written, artist, Some(role)),
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if c.produced.is_empty() {
+        c.produced = album_producers.to_vec();
+    }
+    c
 }
 
 fn album_of(v: &Value) -> Option<Album> {
@@ -306,14 +399,20 @@ impl<'a> Mb<'a> {
         Ok(list(&answer, "releases").iter().filter_map(edition_of).collect())
     }
 
-    /// One edition with its songs, its label and the album it belongs to.
+    /// One edition with its songs and their credits, its label and the album it belongs to.
     pub fn release(&self, id: &str) -> Result<Release, Failure> {
-        let v = self.ask(&format!("release/{id}"), &[("inc", "recordings+artist-credits+labels+release-groups")])?;
+        let v = self.ask(&format!("release/{id}"), &[("inc", "recordings+artist-credits+labels+release-groups+artist-rels+work-rels+recording-level-rels+work-level-rels")])?;
         let unreadable = || Failure::Other("the answer could not be read".into());
         let edition = edition_of(&v).ok_or_else(unreadable)?;
         let mut album = v.get("release-group").and_then(album_of).ok_or_else(unreadable)?;
         if album.artists.is_empty() {
             album.artists = credits(&v);
+        }
+        let mut producers = vec![];
+        for rel in list(&v, "relations").iter().filter(|r| r.get("type").and_then(Value::as_str) == Some("producer")) {
+            if let Some(artist) = rel.get("artist") {
+                credit(&mut producers, artist, None);
+            }
         }
         let mut songs = vec![];
         for (i, m) in list(&v, "media").iter().enumerate() {
@@ -328,10 +427,11 @@ impl<'a> Mb<'a> {
                     length: t.get("length").and_then(Value::as_u64).or_else(|| recording.and_then(|r| r.get("length")).and_then(Value::as_u64)),
                     recording: recording.and_then(|r| word(r, "id")),
                     artists: credits(t),
+                    credits: credits_of(recording, &producers),
                 });
             }
         }
-        Ok(Release { edition, album, songs })
+        Ok(Release { edition, album, songs, credits: true })
     }
 
     /// The genres people gave an album at MusicBrainz, the most voted first, five at most.

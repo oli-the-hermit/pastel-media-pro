@@ -30,6 +30,8 @@ struct Job {
     mine: Mine,
     ids: TagIds,
     want_genres: bool,
+    /// Only its edition is asked for again, for its songs' credits (one kept before Round T).
+    credits_only: bool,
 }
 
 #[derive(Default)]
@@ -133,12 +135,18 @@ pub fn facts(conn: &Connection, lib: &Library, only: Option<&str>) -> Vec<Facts>
             let tags: Vec<&Tagged> = a.track_ids.iter().filter_map(|id| said.get(&file_id(id)?)).collect();
             let (year, mine_songs) = (songs.iter().find_map(|t| t.year), songs.iter().map(|t| MySong { disc: t.disc, number: t.number, title: t.title.clone(), secs: t.duration }).collect::<Vec<_>>());
             let mine = music_lookup::said(&a.title, &tags.iter().map(|t| t.album_artist.as_str()).collect::<Vec<_>>(), year, mine_songs.clone());
+            let own_tracks = songs.iter().map(|t| t.id.clone()).zip(mine_songs.iter().cloned()).collect();
             Facts {
                 key: a.key.clone(),
                 mine,
                 shown: Mine { artist: a.artist.clone(), title: a.title.clone(), year, songs: mine_songs, guessed: false },
                 ids: TagIds { release: most(tags.iter().filter_map(|t| t.release.as_deref()), tags.len()), group: most(tags.iter().filter_map(|t| t.group.as_deref()), tags.len()) },
-                own: Own { genres: genres_of(tags.iter().filter_map(|t| t.genre.as_deref())), label: most(tags.iter().filter_map(|t| t.label.as_deref()), 0), songs: a.track_ids.len() },
+                own: Own {
+                    genres: genres_of(tags.iter().filter_map(|t| t.genre.as_deref())),
+                    label: most(tags.iter().filter_map(|t| t.label.as_deref()), 0),
+                    songs: a.track_ids.len(),
+                    tracks: own_tracks,
+                },
                 enabled: tags.iter().all(|t| t.enabled),
                 unread: tags.iter().any(|t| t.unread),
             }
@@ -147,34 +155,37 @@ pub fn facts(conn: &Connection, lib: &Library, only: Option<&str>) -> Vec<Facts>
 }
 
 /// The albums to ask about, in the folders that allow it: those not asked yet and those that got no answer, then
-/// those to ask again by their id (a pick whose details are not here yet), and last those that are only brought up
-/// to date. What found nothing, what the person said has no match, and what was found are not asked again by
-/// themselves.
+/// those to ask again by their id (a pick whose details are not here yet), then those that are only brought up
+/// to date, and last those whose edition was kept before songs had credits (asked for that edition alone, once).
+/// What found nothing, what the person said has no match, and what was found are not asked again by themselves.
 fn pending(conn: &Connection, all: Vec<Facts>, now: i64) -> Vec<Job> {
     let asked: HashMap<String, (String, i64, bool, Option<i64>)> = conn
         .prepare("SELECT key, state, tried_at, external_id IS NOT NULL, refresh_at FROM music_lookups WHERE kind = 'album'")
         .and_then(|mut st| st.query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))).map(|m| m.flatten().collect()))
         .unwrap_or_default();
-    let (mut first, mut again, mut later, mut seen) = (vec![], vec![], vec![], HashSet::new());
+    let without_credits = music_lookup::without_credits(conn);
+    let (mut first, mut again, mut later, mut last, mut seen) = (vec![], vec![], vec![], vec![], HashSet::new());
     for f in all {
         let Some(mine) = f.mine.filter(|_| f.enabled && !f.unread) else { continue };
         // Two albums of one name and artist are one to MusicBrainz too.
         if !seen.insert(f.key.clone()) {
             continue;
         }
-        let list = match asked.get(&f.key) {
-            None => &mut first,
+        let (list, credits_only) = match asked.get(&f.key) {
+            None => (&mut first, false),
             Some((state, tried_at, has_id, refresh_at)) => match state.as_str() {
-                "failed" => &mut first,
-                "matched" | "chosen" if *has_id && *tried_at == 0 => &mut again,
-                "matched" | "chosen" if *has_id && refresh_at.is_none_or(|at| at <= now) => &mut later,
+                "failed" => (&mut first, false),
+                "matched" | "chosen" if *has_id && *tried_at == 0 => (&mut again, false),
+                "matched" | "chosen" if *has_id && refresh_at.is_none_or(|at| at <= now) => (&mut later, false),
+                "matched" | "chosen" if without_credits.contains(&f.key) => (&mut last, true),
                 _ => continue,
             },
         };
-        list.push(Job { key: f.key, mine, ids: f.ids, want_genres: f.own.genres.is_empty() });
+        list.push(Job { key: f.key, mine, ids: f.ids, want_genres: f.own.genres.is_empty(), credits_only });
     }
     first.extend(again);
     first.extend(later);
+    first.extend(last);
     first
 }
 
@@ -276,7 +287,8 @@ fn worker(app: AppHandle) {
             state.known.lock().unwrap().clear();
             continue;
         };
-        let outcome = music_lookup::album(&Ctx { conn: db, mb: &mb }, &job.key, &job.mine, &job.ids, job.want_genres);
+        let ctx = Ctx { conn: db, mb: &mb };
+        let outcome = if job.credits_only { music_lookup::credits_again(&ctx, &job.key) } else { music_lookup::album(&ctx, &job.key, &job.mine, &job.ids, job.want_genres) };
         found += (outcome == Ok(Kept::Whole)) as usize;
         let next = online_work::then(&outcome, &mut misses);
         let current = || state.round.load(Ordering::SeqCst) == round;
@@ -425,7 +437,7 @@ pub async fn music_album(app: AppHandle, key: String) -> Result<Option<AlbumInfo
                 }
                 None => {
                     if state.known.lock().unwrap().insert(key.clone()) {
-                        queue.push_front(Job { key, mine, ids: f.ids, want_genres: f.own.genres.is_empty() });
+                        queue.push_front(Job { key, mine, ids: f.ids, want_genres: f.own.genres.is_empty(), credits_only: false });
                     }
                 }
             }
@@ -638,6 +650,16 @@ mod tests {
         )
         .unwrap();
         assert_eq!(keys(&conn), ["joni mitchell|court and spark", "joni mitchell|hejira", "joni mitchell|blue"]);
+        // Not due, but its edition was kept before songs had credits: after everything else, for that alone
+        conn.execute_batch(
+            "UPDATE music_lookups SET refresh_at = 999999, edition = 'e1' WHERE key = 'joni mitchell|blue';
+             INSERT INTO music_docs(kind, id, lang, json, fetched_at) VALUES ('release', 'e1', '', '{}', 1);",
+        )
+        .unwrap();
+        let jobs = pending(&conn, facts(&conn, &lib, None), 1000);
+        assert_eq!(jobs.iter().map(|j| (j.key.as_str(), j.credits_only)).collect::<Vec<_>>(), [("joni mitchell|court and spark", false), ("joni mitchell|hejira", false), ("joni mitchell|blue", true)]);
+        conn.execute("UPDATE music_docs SET json = '{\"credits\":true}'", []).unwrap();
+        assert_eq!(keys(&conn), ["joni mitchell|court and spark", "joni mitchell|hejira"]);
         // The folder's switch
         conn.execute("UPDATE places SET music_enabled = 0 WHERE id = 1", []).unwrap();
         assert_eq!(keys(&conn).len(), 0);
@@ -669,6 +691,20 @@ mod tests {
         let own = &facts(&conn, &lib, Some("joni mitchell|blue"))[0].own;
         let of = music_lookup::info(&conn, "joni mitchell|blue", own);
         assert_eq!((of.genres.clone(), of.genres_online, of.label.as_deref()), (vec!["Folk".to_string(), "Singer-Songwriter".into()], false, Some("Reprise")));
+
+        // Round T: a song with no number takes its place on the edition's track list, and a disc when the edition
+        // has two; the number a file names stays. The album's songs are in order again.
+        let song = |disc: u32, position: u32, title: &str| serde_json::json!({ "disc": disc, "position": position, "number": position.to_string(), "title": title, "length": 200_000 });
+        let release = serde_json::json!({ "edition": { "id": "e-blue", "title": "Blue", "discs": [2, 1] }, "album": { "id": "g-blue", "title": "Blue", "artists": [] },
+                                           "songs": [song(1, 1, "Song 1"), song(1, 2, "Song 2"), song(2, 1, "Song 3")], "credits": true });
+        conn.execute("INSERT INTO music_docs(kind, id, lang, json, fetched_at) VALUES ('release', 'e-blue', '', ?1, 1)", [release.to_string()]).unwrap();
+        conn.execute("UPDATE tracks SET track_no = NULL WHERE title = 'Song 2' AND album = 'Blue'", []).unwrap();
+        let (lib, _) = library::from_db(&conn).unwrap();
+        let blue = lib.albums.iter().find(|a| a.key == "joni mitchell|blue").unwrap();
+        let songs: Vec<_> = blue.track_ids.iter().map(|id| lib.tracks.iter().find(|t| &t.id == id).unwrap()).map(|t| (t.title.as_str(), t.number, t.disc)).collect();
+        assert_eq!(songs, [("Song 1", Some(1), Some(1)), ("Song 2", Some(2), Some(1)), ("Song 3", Some(3), Some(2))]);
+        // An album that was not matched is as its files say
+        assert!(lib.tracks.iter().filter(|t| t.album == "Court and Spark").all(|t| t.disc.is_none()));
     }
 
     #[test]

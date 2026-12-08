@@ -3,7 +3,7 @@
 //! `AUTO` up it is taken as it is; from `LEAST` up it is taken and shown to the person ("Needs a look"); under that
 //! the album stays without a match.
 
-use crate::musicbrainz::{Album, Edition, Release, VARIOUS};
+use crate::musicbrainz::{Album, Edition, Release, Song, VARIOUS};
 use crate::parse;
 pub use crate::score::{Score, AUTO, LEAST};
 
@@ -196,6 +196,44 @@ fn length_points(mine: &Mine, release: &Release) -> (i32, Option<&'static str>) 
     }
 }
 
+/// Lengths that agree, for a song's place in an edition: seven seconds apart at most, as `length_points` counts.
+fn near(mine: &MySong, theirs: &Song) -> bool {
+    mine.secs > 0.0 && theirs.length.is_some_and(|l| (l as f64 / 1000.0 - mine.secs).abs() <= 7.0)
+}
+
+/// Which of the edition's songs each song here is (Round T), by its index in `release.songs`. Titles come first:
+/// a song with a number is the one at its disc and number when their titles agree; then any song is the one of its
+/// title (the nearest length first, when the edition has it twice); last, a song with a number whose title is
+/// found nowhere ("Track 03") is the one at its place when their lengths agree. Each of the edition's songs is
+/// taken once; a song that fits none has nothing.
+pub fn fit(songs: &[MySong], release: &Release) -> Vec<Option<usize>> {
+    let one_disc = release.songs.iter().all(|s| s.disc == release.songs.first().map_or(1, |f| f.disc));
+    let titled = |mine: &MySong, theirs: &Song| same(&plain(&mine.title), &plain(&theirs.title));
+    let place = |mine: &MySong| mine.number.and_then(|n| release.songs.iter().position(|t| t.position == n && (one_disc || t.disc == mine.disc.unwrap_or(1))));
+    let mut taken = vec![false; release.songs.len()];
+    let mut out: Vec<Option<usize>> = vec![None; songs.len()];
+    for step in 0..3 {
+        for (i, mine) in songs.iter().enumerate() {
+            if out[i].is_some() {
+                continue;
+            }
+            let found = match step {
+                0 => place(mine).filter(|at| !taken[*at] && titled(mine, &release.songs[*at])),
+                1 => {
+                    let length = |at: &usize| release.songs[*at].length.map_or(f64::MAX, |l| (l as f64 / 1000.0 - mine.secs).abs());
+                    (0..release.songs.len()).filter(|at| !taken[*at] && titled(mine, &release.songs[*at])).min_by(|a, b| length(a).total_cmp(&length(b)))
+                }
+                _ => place(mine).filter(|at| !taken[*at] && near(mine, &release.songs[*at])),
+            };
+            if let Some(at) = found {
+                taken[at] = true;
+                out[i] = Some(at);
+            }
+        }
+    }
+    out
+}
+
 /// The last word: the edition's songs' lengths, a rival that is as good (`second`: the next best answer's points),
 /// and the cap on a guess.
 pub fn settle(mut score: Score, mine: &Mine, release: Option<&Release>, second: Option<i32>) -> Score {
@@ -310,5 +348,33 @@ mod tests {
         // Names read from a folder: never sure
         let guessed = settle(Score { points: 95, reasons: vec![] }, &Mine { guessed: true, ..me.clone() }, Some(&fits), None);
         assert_eq!((guessed.points, guessed.reasons.as_slice()), (AUTO - 1, &["guess"][..]));
+    }
+
+    #[test]
+    fn a_song_is_found_by_its_place_checked_by_title_or_length_else_by_its_title() {
+        let song = |disc: u32, position: u32, title: &str, secs: u64| Song { disc, position, title: title.into(), length: Some(secs * 1000), ..Default::default() };
+        let mine = |disc: Option<u32>, number: Option<u32>, title: &str, secs: f64| MySong { disc, number, title: title.into(), secs };
+        let two_discs = Release { songs: vec![song(1, 1, "Dawn", 200), song(1, 2, "Noon", 180), song(2, 1, "Dusk", 240), song(2, 2, "Night", 300)], ..Default::default() };
+        let here = [
+            // By its place, its title alike
+            mine(Some(1), Some(1), "Dawn (Remastered)", 0.0),
+            // By its place, its length alike though its title is another
+            mine(Some(2), Some(1), "Track 3", 241.0),
+            // A number whose song is neither: then by its title, which is on the other disc
+            mine(Some(1), Some(2), "Night", 299.0),
+            // No number: by its title
+            mine(None, None, "noon", 0.0),
+            // Nothing alike
+            mine(None, None, "Hidden track", 60.0),
+        ];
+        assert_eq!(fit(&here, &two_discs), vec![Some(0), Some(2), Some(3), Some(1), None]);
+        // Files with no disc tags, all as long: the second disc's first song is never taken for the first disc's,
+        // whichever comes first
+        let even = Release { songs: two_discs.songs.iter().map(|s| Song { length: Some(200_000), ..s.clone() }).collect(), ..Default::default() };
+        let untagged = [mine(None, Some(1), "Dusk", 200.0), mine(None, Some(1), "Dawn", 200.0), mine(None, Some(2), "Track 2", 200.0)];
+        assert_eq!(fit(&untagged, &even), vec![Some(2), Some(0), Some(1)]);
+        // One disc: a disc number in the tags says nothing; each of the edition's songs is taken once.
+        let one = Release { songs: vec![song(1, 1, "Same", 100), song(1, 2, "Same", 200)], ..Default::default() };
+        assert_eq!(fit(&[mine(Some(3), Some(2), "Same", 0.0), mine(None, None, "Same", 101.0), mine(None, None, "Same", 101.0)], &one), vec![Some(1), Some(0), None]);
     }
 }
