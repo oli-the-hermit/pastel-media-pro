@@ -1,9 +1,9 @@
-import { IconChevronDown, Menu } from '@pastel-studio/react';
+import { buttonClass, IconChevronDown, Menu } from '@pastel-studio/react';
 import { strings } from '../strings';
 
 /**
- * A list's sort: the order in use as plain text with a chevron, which opens a quiet menu of the orders. Not a
- * field: among a page's controls only the search is one (ux.md §6, one shape per kind of control).
+ * A list's sort: the order in use with a chevron on a small button, which opens a menu of the orders (Studio Pro's;
+ * ux.md §6, the restyle). Not a field: among a page's controls only the search is one.
  */
 export function SortMenu<T extends string>({ orders, labels, value, onChange }: {
   orders: readonly T[];
@@ -15,11 +15,11 @@ export function SortMenu<T extends string>({ orders, labels, value, onChange }: 
     <Menu
       align="end"
       ariaLabel={strings.lists.sortedBy(labels[value])}
-      triggerClassName="mp-sort"
+      triggerClassName={buttonClass({ size: 'sm' })}
       trigger={
         <>
           {labels[value]}
-          <IconChevronDown size={16} />
+          <IconChevronDown size={14} />
         </>
       }
       items={orders.map((order) => ({ key: order, label: labels[order], checked: order === value, radio: true, onSelect: () => onChange(order) }))}

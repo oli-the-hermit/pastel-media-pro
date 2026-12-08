@@ -1110,6 +1110,10 @@ body {
   color: var(--ps-text-1);
 }
 
+/* A shelf's toolbar (ux.md §6, the restyle): the search at Studio Pro's width. */
+.mp-toolbar { gap: var(--ps-space-12); }
+.mp-toolbar > .mp-search { flex: 0 1 300px; min-width: 200px; }
+
 /* Songs as a list, on a card like an album's. */
 .mp-songs {
   padding: var(--ps-space-16);

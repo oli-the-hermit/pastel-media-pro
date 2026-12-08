@@ -464,6 +464,7 @@ export const strings = {
     variousArtists: 'Various artists',
     noAlbum: 'Songs without an album',
     viewsLabel: 'Music views',
+    controls: 'Music controls',
     views: { songs: 'Songs', albums: 'Albums', artists: 'Artists' },
     search: 'Search songs, albums, artists',
     /** The headings in the search's suggestions. */

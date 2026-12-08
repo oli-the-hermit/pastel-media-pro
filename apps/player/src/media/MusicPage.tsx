@@ -1,7 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes } from 'react';
 import {
-  AlbumPage, Button, Combobox, EmptyState, FilterChips, IconInfo, IconLayers, IconMusic, IconPlay, IconSearch, IconShuffle, IconUser, IconWarning, LabelsProvider,
-  TextButton, TitleGrid, TitleTile, TrackList,
+  AlbumPage, BrowseLayout, Button, Combobox, EmptyState, FilterChips, IconInfo, IconLayers, IconMusic, IconPlay, IconSearch, IconShuffle, IconUser, IconWarning, LabelsProvider,
+  TextButton, TitleGrid, TitleTile, Toolbar, ToolbarSpacer, TrackList,
   type ComboboxOption, type MenuItem,
 } from '@pastel-studio/react';
 import { useNotify } from '../shell/notify';
@@ -88,7 +88,8 @@ export function AlbumsGrid({ albums, onOpen }: { albums: AlbumEntry[]; onOpen: (
  * Songs as a list: their number in it, title and artist, album, when they were added, length. The whole list is
  * handed over: the design system's TrackList draws only the rows near the screen once there are many.
  */
-export function SongsList({ songs, label }: { songs: LibTrack[]; label: string }) {
+/** The songs as a list; `bare` inside a card that is already there (a shelf's content card), else on a card of its own. */
+export function SongsList({ songs, label, bare = false }: { songs: LibTrack[]; label: string; bare?: boolean }) {
   const playback = usePlayback();
   const addTo = useAddToPlaylist();
   const queueThem = useQueueActions();
@@ -105,7 +106,7 @@ export function SongsList({ songs, label }: { songs: LibTrack[]; label: string }
     [songs],
   );
   return (
-    <div className="mp-songs">
+    <div className={bare ? undefined : 'mp-songs'}>
       <TrackList
         tracks={tracks}
         ariaLabel={label}
@@ -395,10 +396,16 @@ export function MusicPage({ library }: { library: Library }) {
   }
 
   const count = view === 'songs' ? songs.length : view === 'albums' ? albums.length : artists.length;
+  // A shelf (ux.md §6, the restyle): every control in the toolbar card, the covers or the songs in the content card.
   return (
-    <div className="mp-page">
-      <div className="mp-page-controls">
-        <div className="mp-page-head">
+    <BrowseLayout
+      label={strings.music.views[view]}
+      toolbar={
+        <Toolbar label={strings.music.controls} className="mp-toolbar">
+          <FilterChips options={VIEW_OPTIONS} value={view} onChange={setView} ariaLabel={strings.music.viewsLabel} />
+          <ToolbarSpacer />
+          {view !== 'songs' ? <TileSizeSlider /> : undefined}
+          <SortMenu orders={MUSIC_SORTS} labels={strings.music.sorts} value={sort} onChange={(value) => setSorts({ ...sorts, [view]: value })} />
           <Combobox
             variant="search"
             className="mp-search"
@@ -409,19 +416,13 @@ export function MusicPage({ library }: { library: Library }) {
             placeholder={strings.music.search}
           />
           <AddButtons preset="music" icons />
-        </div>
-        <div className="mp-page-head">
-          <FilterChips options={VIEW_OPTIONS} value={view} onChange={setView} ariaLabel={strings.music.viewsLabel} />
-          <div className="mp-page-tail">
-            {view !== 'songs' ? <TileSizeSlider /> : undefined}
-            <SortMenu orders={MUSIC_SORTS} labels={strings.music.sorts} value={sort} onChange={(value) => setSorts({ ...sorts, [view]: value })} />
-          </div>
-        </div>
-      </div>
+        </Toolbar>
+      }
+    >
       {count === 0 ? (
         <EmptyState>{strings.music.nothingFound(query.trim())}</EmptyState>
       ) : view === 'songs' ? (
-        <SongsList songs={songs} label={strings.music.views.songs} />
+        <SongsList songs={songs} label={strings.music.views.songs} bare />
       ) : view === 'albums' ? (
         <AlbumsGrid albums={albums} onOpen={(id) => open({ kind: 'album', id })} />
       ) : (
@@ -439,6 +440,6 @@ export function MusicPage({ library }: { library: Library }) {
           ))}
         </TitleGrid>
       )}
-    </div>
+    </BrowseLayout>
   );
 }
