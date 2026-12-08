@@ -294,6 +294,15 @@ export const strings = {
     startEngine: (checked: string, asked: string, started: string, loaded: string, picture: string, shown: string) =>
       `engine: checks ${checked}, asked ${asked}, file begun ${started}, headers read ${loaded}, picture set up ${picture}, first frame ${shown}`,
     wakes: (count: number, slowest: string) => `Files touched before Play (to wake their disk): ${count}; slowest ${slowest} ms`,
+    work: (lanes: number, whilePlaying: number) => `Work behind the pages: ${lanes} at once, ${whilePlaying} of what can wait while a video plays`,
+    workKind: (name: string, count: number, each: string, slowest: string, waited: string) =>
+      `  ${name}: ${count} done, ${each} ms each, slowest ${slowest} ms; waited ${waited} s in all`,
+    workKinds: {
+      frames: 'pictures taken from videos',
+      scrub: 'timeline frames of the playing video',
+      tech: 'files read for what is in them',
+      import: 'import, a batch of files',
+    } as Record<string, string>,
     pictures: (count: number, median: string, most: string, slowest: string, busiest: number) =>
       `Pictures in the window: ${count}; half under ${median} ms, 95% under ${most} ms, slowest ${slowest} ms; most in one second ${busiest}`,
     picturesServed: (count: number, small: number, sheets: number, missing: number, mb: string, each: string, slowest: string) =>

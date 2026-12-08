@@ -1,5 +1,6 @@
 //! What is in every video file (picture, HDR, audio, subtitles), read once in the background and kept (`file_tech`), so
-//! titles can say it and be found by it. One file at a time, behind everything else, and not while something plays.
+//! titles can say it and be found by it. One file at a time, behind everything else (`work.rs`: held back while a
+//! video plays).
 
 use crate::db::Db;
 use crate::details::{self, Details};
@@ -104,10 +105,11 @@ fn work(app: &AppHandle) {
     }
     let Ok(mpv) = crate::engine::reading_engine(app) else { return };
     let (mut read, mut announced) = (0usize, Instant::now());
+    let lanes = app.state::<crate::work::Scheduler>();
     while let Some((id, path, mtime)) = next(&conn) {
-        while crate::engine::is_playing(app) {
-            std::thread::sleep(Duration::from_secs(5));
-        }
+        // Behind everything else, held back while a video plays, one reader on a spinning disk.
+        let place = crate::work::disk::place_of(&path);
+        let _lane = lanes.take("tech", crate::work::Urgency::Later, place.as_ref());
         let mut d = Details::default();
         // A drive that is not connected: its files are read another time.
         if !std::path::Path::new(&path).is_file() {

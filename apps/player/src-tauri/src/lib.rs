@@ -52,6 +52,7 @@ pub mod tv;
 mod versions;
 mod wake;
 mod watchlists;
+pub mod work;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -116,6 +117,9 @@ pub fn run() {
             if let Ok(dir) = app.path().app_data_dir() {
                 app.state::<db::Db>().set_path(dir.join("library.db"));
             }
+            // One budget for the work behind the pages: frames, the timeline's sheets, what is in a file, imports.
+            let handle = app.handle().clone();
+            app.manage(work::Scheduler::new(work::Budget::of_this_machine(), move || engine::playing(&handle)));
             // A debug build checked from a browser: no window, an engine that shows nothing; the page's IPC comes over localhost.
             #[cfg(debug_assertions)]
             if bridge::start(app.handle()) {

@@ -2,8 +2,11 @@
 //! picture per episode. A second, windowless engine (`engine::mpv`, `Output::Images`) writes a frame; this module
 //! picks the liveliest of a few, makes it small once and keeps it in the image cache as a `frame`.
 //!
-//! One file at a time, on a thread of its own, behind everything else: what a page is showing is asked for first
-//! (`frames_want`), the rest of the library follows. Art found later (beside the files, online) takes a frame's place.
+//! A few files at a time, each on a worker with an engine of its own, as many as `work.rs` has lanes (four engines
+//! made a backdrop 2.8 times as fast as one; decoded by the processor: for one frame of a file the graphics card was
+//! three to four times slower, its setup costs more than the frame). What a page is showing is asked for first
+//! (`frames_want`) and never waits behind the rest; the rest of the library follows, held back while a video
+//! plays. Art found later (beside the files, online) takes a frame's place.
 
 use crate::db::{self, Db};
 use crate::library::{self, Library};
@@ -11,7 +14,7 @@ use image::RgbImage;
 use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
@@ -39,7 +42,26 @@ pub struct Frames {
     queue: Mutex<VecDeque<(Job, bool)>>,
     known: Mutex<HashSet<Job>>,
     wake: Condvar,
-    started: AtomicBool,
+    /// How many workers run, each with an engine of its own: as many as the budget has lanes, at most.
+    workers: AtomicUsize,
+    /// Pictures made since the pages last heard, and the asked ones being made now.
+    made: AtomicUsize,
+    asked_making: AtomicUsize,
+    announced: Mutex<Option<Instant>>,
+}
+
+impl Job {
+    fn file(&self) -> i64 {
+        match self {
+            Job::Backdrop(id) | Job::Still(id) | Job::Show(_, id) => *id,
+        }
+    }
+}
+
+/// Puts a job that could not get its lane back where it was: behind what a page asked for, before the rest.
+fn put_back(queue: &mut VecDeque<(Job, bool)>, job: Job) {
+    let at = queue.iter().take_while(|(_, asked)| *asked).count();
+    queue.insert(at, (job, false));
 }
 
 fn file_id(video_id: &str) -> Option<i64> {
@@ -143,11 +165,22 @@ fn push(app: &AppHandle, jobs: Vec<Job>, asked: bool) {
             }
         }
     }
-    if !state.started.swap(true, Ordering::SeqCst) {
+    // As many workers as there are jobs, up to the lanes; read after the jobs are in (a worker that found the queue
+    // empty has gone by then, see `worker`).
+    let lanes = app.try_state::<crate::work::Scheduler>().map_or(1, |s| s.budget().lanes);
+    let waiting = state.queue.lock().unwrap().len();
+    while state.workers.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| (n < lanes.min(waiting)).then_some(n + 1)).is_ok() {
         let app = app.clone();
-        std::thread::Builder::new().name("frames".into()).spawn(move || worker(app)).ok();
+        if std::thread::Builder::new().name("frames".into()).spawn(move || worker(app)).is_err() {
+            state.workers.fetch_sub(1, Ordering::SeqCst);
+            break;
+        }
     }
-    state.wake.notify_one();
+    state.wake.notify_all();
+    // A worker that waits for its lane with a job that can wait gives it up for what a page asked.
+    if let Some(s) = app.try_state::<crate::work::Scheduler>() {
+        s.nudge();
+    }
 }
 
 /// Called with each library the pages are given: what it still lacks is queued, behind everything else.
@@ -203,9 +236,14 @@ pub fn frames_want(app: AppHandle, paths: Vec<String>, show: Option<String>) -> 
     Ok(())
 }
 
-/// Tells the pages that pictures were made: the library is read again (the songs' covers are kept). The cache is
-/// kept under its limit on the way.
+/// Tells the pages that pictures were made, if any were since they last heard: the library is read again (the songs'
+/// covers are kept). The cache is kept under its limit on the way.
 fn announce(app: &AppHandle) {
+    let state = app.state::<Frames>();
+    if state.made.swap(0, Ordering::SeqCst) == 0 {
+        return;
+    }
+    *state.announced.lock().unwrap() = Some(Instant::now());
     if let Ok(conn) = app.state::<Db>().conn() {
         crate::cache::tidy(&conn, &images_dir(app));
     }
@@ -222,16 +260,20 @@ fn images_dir(app: &AppHandle) -> PathBuf {
 #[cfg(not(windows))]
 fn worker(_app: AppHandle) {}
 
+/// One of the workers: takes the next job, waits for a lane (`work.rs`: what a page asked for goes first, the rest
+/// waits behind other work and while a video plays), makes it with an engine of its own. After a while with
+/// nothing to do it lets its engine go and ends.
 #[cfg(windows)]
 fn worker(app: AppHandle) {
     use crate::engine::mpv::Mpv;
-    let cache = images_dir(&app);
-    let tmp = app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir()).join("frames-tmp");
-    let _ = std::fs::create_dir_all(&tmp);
+    use crate::work::{Scheduler, Urgency};
     let state = app.state::<Frames>();
+    let lanes = app.state::<Scheduler>();
+    let cache = images_dir(&app);
+    // A folder per engine: each writes its own pictures.
+    let base = app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir());
+    let tmp = (0..).map(|n| base.join(format!("frames-tmp-{n}"))).find(|d| std::fs::create_dir(d).is_ok()).unwrap_or_else(|| base.join("frames-tmp"));
     let mut engine: Option<Mpv> = None;
-    let mut made = 0usize;
-    let mut announced = Instant::now();
     loop {
         let (job, asked) = {
             let mut queue = state.queue.lock().unwrap();
@@ -239,44 +281,94 @@ fn worker(app: AppHandle) {
                 if let Some(next) = queue.pop_front() {
                     break next;
                 }
-                // Nothing left: the pages hear of what was made, and after a while the engine is let go.
-                if made > 0 {
+                // Nothing left: the pages hear of what was made (unless an asked one is still being made).
+                if state.made.load(Ordering::SeqCst) > 0 && state.asked_making.load(Ordering::SeqCst) == 0 {
                     drop(queue);
                     announce(&app);
-                    made = 0;
-                    announced = Instant::now();
                     queue = state.queue.lock().unwrap();
                     continue;
                 }
                 let (q, timeout) = state.wake.wait_timeout(queue, Duration::from_secs(20)).unwrap();
                 queue = q;
+                // Idle for a while: the worker ends, under the queue's lock so a job pushed now finds it gone.
                 if timeout.timed_out() && queue.is_empty() {
+                    state.workers.fetch_sub(1, Ordering::SeqCst);
+                    drop(queue);
                     if let Some(e) = engine.take() {
                         e.close();
                     }
+                    let _ = std::fs::remove_dir_all(&tmp);
+                    return;
                 }
             }
         };
+        let Ok(Some((path, duration))) = source(&app, job.file()) else {
+            mark_tried(&app, &job);
+            continue;
+        };
+        let place = crate::work::disk::place_of(&path);
+        let urgency = if asked { Urgency::Now } else { Urgency::Later };
+        // A job that can wait is given up for one a page asks for meanwhile, and goes back in the queue.
+        let lane = lanes.take_unless("frames", urgency, place.as_ref(), || !asked && state.queue.lock().unwrap().front().is_some_and(|(_, a)| *a));
+        let Some(lane) = lane else {
+            put_back(&mut state.queue.lock().unwrap(), job);
+            continue;
+        };
+        if asked {
+            state.asked_making.fetch_add(1, Ordering::SeqCst);
+        }
         if engine.is_none() {
             engine = crate::engine::frame_engine(&app, &tmp).ok();
         }
         let Some(mpv) = engine.as_ref() else {
             // No engine (the DLL isn't there): nothing can be made this session.
+            drop(lane);
             state.queue.lock().unwrap().clear();
+            if asked {
+                state.asked_making.fetch_sub(1, Ordering::SeqCst);
+            }
             continue;
         };
-        if make(&app, mpv, &tmp, &cache, &job).unwrap_or(false) {
-            made += 1;
+        if make(&app, mpv, &tmp, &cache, &job, &path, duration).unwrap_or(false) {
+            state.made.fetch_add(1, Ordering::SeqCst);
         }
-        // What a page asked for shows as soon as its last one is made; the rest of the library every so often.
+        drop(lane);
+        let asked_left = if asked { state.asked_making.fetch_sub(1, Ordering::SeqCst) - 1 } else { state.asked_making.load(Ordering::SeqCst) };
+        // What a page asked for shows as soon as the last of it is made; the rest of the library every so often.
         let more_asked = state.queue.lock().unwrap().front().is_some_and(|(_, a)| *a);
-        if made > 0 && ((asked && !more_asked) || announced.elapsed() > ANNOUNCE_EVERY) {
+        let due = state.announced.lock().unwrap().is_none_or(|at| at.elapsed() > ANNOUNCE_EVERY);
+        if (asked && asked_left == 0 && !more_asked) || due {
             announce(&app);
-            made = 0;
-            announced = Instant::now();
         }
         // Behind everything else: a breath between files.
-        std::thread::sleep(Duration::from_millis(if asked { 0 } else { 60 }));
+        if !asked {
+            std::thread::sleep(Duration::from_millis(60));
+        }
+    }
+}
+
+/// A video's file and length, if it is still there to be read.
+#[cfg(windows)]
+fn source(app: &AppHandle, id: i64) -> Result<Option<(String, Option<i64>)>, String> {
+    let db = app.state::<Db>();
+    let conn = db.conn()?;
+    conn.query_row("SELECT f.path, v.duration_ms FROM videos v JOIN files f ON f.id = v.file_id WHERE f.id = ?1 AND f.missing = 0", [id], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()
+        .map_err(|e| e.to_string())
+}
+
+/// Marks a job as asked, with no picture: it is not asked again by itself.
+#[cfg(windows)]
+fn mark_tried(app: &AppHandle, job: &Job) {
+    let db = app.state::<Db>();
+    let Ok(conn) = db.conn() else { return };
+    match job {
+        Job::Show(key, _) => {
+            let _ = conn.execute("INSERT OR REPLACE INTO shows(key, source, fetched_at) VALUES (?1, 'frame', ?2)", params![key, db::now()]);
+        }
+        _ => {
+            let _ = conn.execute("UPDATE videos SET frames_tried = 1 WHERE file_id = ?1", [job.file()]);
+        }
     }
 }
 
@@ -298,20 +390,10 @@ fn best_frame(mpv: &crate::engine::mpv::Mpv, tmp: &Path, path: &str, moments: &[
 
 /// Does one job; whether a picture was made. The file is marked as asked either way.
 #[cfg(windows)]
-fn make(app: &AppHandle, mpv: &crate::engine::mpv::Mpv, tmp: &Path, cache: &Path, job: &Job) -> Result<bool, String> {
-    let id = match job {
-        Job::Backdrop(id) | Job::Still(id) | Job::Show(_, id) => *id,
-    };
-    let row: Option<(String, Option<i64>)> = {
-        let db = app.state::<Db>();
-        let conn = db.conn()?;
-        conn.query_row("SELECT f.path, v.duration_ms FROM videos v JOIN files f ON f.id = v.file_id WHERE f.id = ?1 AND f.missing = 0", [id], |r| Ok((r.get(0)?, r.get(1)?)))
-            .optional()
-            .map_err(|e| e.to_string())?
-    };
-    let Some((path, duration)) = row else { return Ok(false) };
+fn make(app: &AppHandle, mpv: &crate::engine::mpv::Mpv, tmp: &Path, cache: &Path, job: &Job, path: &str, duration: Option<i64>) -> Result<bool, String> {
+    let id = job.file();
     // The engine works without the database held: a frame of a large film takes a moment.
-    let img = if Path::new(&path).is_file() {
+    let img = if Path::new(path).is_file() {
         // A very short video has one moment worth taking.
         let short = duration.is_some_and(|d| d < 60_000);
         match job {
@@ -429,5 +511,75 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(pending(&lib), vec![Job::Show("dark".into(), 11), Job::Backdrop(1), Job::Still(10), Job::Still(12)]);
+    }
+}
+
+/// How fast a film's backdrop is made (Plan 8, Round Q: a change is kept only if these numbers get better).
+#[cfg(all(test, windows))]
+mod measuring {
+    use super::*;
+    use crate::engine::mpv::{Mpv, Output};
+
+    /// The processor time this process has used, in milliseconds (all its threads, mpv's included).
+    fn cpu_ms() -> f64 {
+        use windows_sys::Win32::Foundation::FILETIME;
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+        let zero = || FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+        let (mut a, mut b, mut kernel, mut user) = (zero(), zero(), zero(), zero());
+        unsafe { GetProcessTimes(GetCurrentProcess(), &mut a, &mut b, &mut kernel, &mut user) };
+        let ticks = |t: FILETIME| ((t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64) as f64;
+        (ticks(kernel) + ticks(user)) / 10_000.0
+    }
+
+    /// Films named in `PASTEL_FRAME_FILMS` (paths separated by `|`), each given a backdrop (three moments) the way
+    /// the frame maker does, with mpv's settings in `PASTEL_FRAME_SETUPS` ("label:name=value,name=value;label:…";
+    /// as the app has them when not given) and as many engines at once as `PASTEL_FRAME_LANES` says ("1,2,4").
+    /// Printed: the time for all of them, per film, and the processor time it took.
+    /// `cargo test --release frames::measuring -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn measure() {
+        let dll = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../lib/libmpv-2.dll"));
+        assert!(dll.is_file(), "no libmpv-2.dll in lib/");
+        let films: Vec<String> = std::env::var("PASTEL_FRAME_FILMS").unwrap_or_default().split('|').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect();
+        assert!(!films.is_empty(), "no PASTEL_FRAME_FILMS");
+        let setups: Vec<(String, String)> = std::env::var("PASTEL_FRAME_SETUPS")
+            .unwrap_or_else(|_| "as it is:".into())
+            .split(';')
+            .filter_map(|s| s.split_once(':').map(|(l, o)| (l.to_string(), o.to_string())))
+            .collect();
+        let lanes: Vec<usize> = std::env::var("PASTEL_FRAME_LANES").unwrap_or_else(|_| "1".into()).split(',').filter_map(|n| n.trim().parse().ok()).collect();
+        println!("{} films; {} cores", films.len(), std::thread::available_parallelism().map_or(0, |n| n.get()));
+        println!("{:<34} {:>5} {:>9} {:>9} {:>10} {:>6}", "setup", "lanes", "all (s)", "per film", "cpu (s)", "made");
+        for (label, options) in &setups {
+            std::env::set_var("PASTEL_MPV_OPTS", options);
+            for &n in &lanes {
+                let queue = Mutex::new(films.clone());
+                let made = std::sync::atomic::AtomicUsize::new(0);
+                let (began, cpu) = (Instant::now(), cpu_ms());
+                std::thread::scope(|s| {
+                    for lane in 0..n {
+                        let (queue, made, dll) = (&queue, &made, &dll);
+                        s.spawn(move || {
+                            let tmp = std::env::temp_dir().join(format!("pmp-frames-measure-{}-{lane}", std::process::id()));
+                            std::fs::create_dir_all(&tmp).unwrap();
+                            let m = Mpv::new(dll, Output::Images(&tmp)).expect("the engine starts");
+                            loop {
+                                // Not in `while let`: the lock would be held for the whole frame.
+                                let next = queue.lock().unwrap().pop();
+                                let Some(film) = next else { break };
+                                if best_frame(&m, &tmp, &film, &MOMENTS).is_some() {
+                                    made.fetch_add(1, Ordering::SeqCst);
+                                }
+                            }
+                            m.close();
+                            std::fs::remove_dir_all(tmp).ok();
+                        });
+                    }
+                });
+                let all = began.elapsed().as_secs_f64();
+                println!("{label:<34} {n:>5} {all:>9.2} {:>8.0}ms {:>10.2} {:>3}/{}", all * 1000.0 / films.len() as f64, (cpu_ms() - cpu) / 1000.0, made.load(Ordering::SeqCst), films.len());
+            }
+        }
     }
 }

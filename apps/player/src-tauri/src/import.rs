@@ -124,6 +124,12 @@ pub fn quick_probe(kind: MediaKind, path: &Path) -> Probe {
     }
 }
 
+/// How many files to read at once from where `path` is (`work.rs`); four when that can't be told.
+fn readers_for(app: &AppHandle, path: Option<&str>) -> usize {
+    let kind = path.and_then(crate::work::disk::kind_of).unwrap_or_default();
+    app.try_state::<crate::work::Scheduler>().map_or(4, |s| s.budget().readers(&kind))
+}
+
 /// Runs `f` over `items` on a few threads, keeping the order.
 fn par_map<T: Sync, U: Send>(items: &[T], threads: usize, f: impl Fn(&T) -> U + Sync) -> Vec<U> {
     if items.len() < 2 || threads < 2 {
@@ -200,6 +206,7 @@ fn discover_thread(
     skipped: HashSet<String>,
     stop: Arc<AtomicBool>,
     channel: Channel<DiscoverEvent>,
+    readers: usize,
 ) {
     let started = Instant::now();
     let mut all: Vec<OnDisk> = files;
@@ -248,7 +255,7 @@ fn discover_thread(
         if stop.load(Ordering::Relaxed) {
             return;
         }
-        let facts = par_map(chunk, 4, |&i| {
+        let facts = par_map(chunk, readers, |&i| {
             let p = quick_probe(all[i].kind, &all[i].path);
             Fact { i: i as u32, duration: p.duration, width: p.width, height: p.height }
         });
@@ -764,6 +771,7 @@ fn process(app: &AppHandle, id: i64, place: Option<&Place>, files: Vec<OnDisk>) 
     });
     let mut out = Outcome::default();
     let mut last = Instant::now() - Duration::from_secs(1);
+    let readers = readers_for(app, files.first().map(|f| path_string(&f.path)).as_deref());
     for chunk in files.chunks(24) {
         if stopped(app, id) {
             break;
@@ -774,7 +782,11 @@ fn process(app: &AppHandle, id: i64, place: Option<&Place>, files: Vec<OnDisk>) 
                 last = Instant::now();
             }
         }
-        let read: Vec<(&OnDisk, Result<Record, String>)> = chunk.iter().zip(par_map(chunk, 4, |f| read_file(f, root.as_deref(), &cache, &counts))).collect();
+        // The person asked for it: it goes before the pictures that can wait, and keeps them off its disk.
+        let lanes = app.state::<crate::work::Scheduler>();
+        let lane = lanes.take("import", crate::work::Urgency::Now, chunk.first().and_then(|f| crate::work::disk::place_of(&path_string(&f.path))).as_ref());
+        let read: Vec<(&OnDisk, Result<Record, String>)> = chunk.iter().zip(par_map(chunk, readers, |f| read_file(f, root.as_deref(), &cache, &counts))).collect();
+        drop(lane);
         let mut failed = vec![];
         let (mut added, mut updated) = (0, 0);
         {
@@ -1075,11 +1087,14 @@ pub fn import_discover(
     drop(conn);
     state.discoveries.lock().unwrap().insert(id, Discovery { stop: stop.clone() });
     let walk_root = root.is_some();
+    // How many files are read at once: a few on a spinning disk, more on a solid-state drive (`work.rs`).
+    let first = root.as_ref().map(|r| path_string(r)).or_else(|| list.first().map(|f| path_string(&f.path)));
+    let readers = readers_for(&app, first.as_deref());
     let app2 = app.clone();
     std::thread::Builder::new()
         .name("discover".into())
         .spawn(move || {
-            discover_thread(list, root, walk_root, known, skipped, stop, on_event);
+            discover_thread(list, root, walk_root, known, skipped, stop, on_event, readers);
             app2.state::<ImportState>().discoveries.lock().unwrap().remove(&id);
         })
         .map_err(|e| e.to_string())?;
