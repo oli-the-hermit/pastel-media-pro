@@ -9,6 +9,8 @@
 // The library shown is the test app's own: Streaming's titles are the stand-in's made-up ones, but Music
 // shows the albums of the test media (media_to_test), real covers and names, which end up in the Figma file.
 
+/* global localStorage -- prepare() runs in the page */
+
 const nav = (label) => async (page) => {
   await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: label, exact: true }).click();
   await page.waitForTimeout(900);
