@@ -5,6 +5,7 @@
  */
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { isDesktop } from '@pastel-studio/desktop';
+import { useLibraryVersion } from './library';
 
 /** A library folder's own switch. */
 export interface PlaceSwitch {
@@ -273,10 +274,11 @@ function useArts(): number {
   );
 }
 
-/** What is known of a title; read again when the library changes, and when pictures of it came. `null` while it is read and when nothing is known. */
+/** What is known of a title; read again when the library changes (a logo or words picked in Edit details too), and when pictures of it came. `null` while it is read and when nothing is known. */
 export function useTitleInfo(kind: TitleKind, key: string | undefined, stamp: unknown): TitleInfo | null {
   const [info, setInfo] = useState<TitleInfo | null>(null);
   const pictures = useArts();
+  const changes = useLibraryVersion();
   useEffect(() => {
     if (!key || !isDesktop()) return;
     let alive = true;
@@ -284,7 +286,7 @@ export function useTitleInfo(kind: TitleKind, key: string | undefined, stamp: un
     return () => {
       alive = false;
     };
-  }, [kind, key, stamp, pictures]);
+  }, [kind, key, stamp, pictures, changes]);
   return info;
 }
 
@@ -302,6 +304,7 @@ export interface EpisodeInfo {
 export function useEpisodeInfo(path: string | undefined, stamp: unknown): EpisodeInfo | null {
   const [info, setInfo] = useState<EpisodeInfo | null>(null);
   const pictures = useArts();
+  const changes = useLibraryVersion();
   useEffect(() => {
     if (!path || !isDesktop()) return;
     let alive = true;
@@ -309,7 +312,7 @@ export function useEpisodeInfo(path: string | undefined, stamp: unknown): Episod
     return () => {
       alive = false;
     };
-  }, [path, stamp, pictures]);
+  }, [path, stamp, pictures, changes]);
   return info;
 }
 

@@ -248,6 +248,20 @@ export function libraryChanged() {
 }
 
 /**
+ * Counts the library's changes. What a title's page reads beside its tile (a logo, a tagline the person wrote) is
+ * read again on each: the title's own object stays the same when its tile did not change (`keepSame`).
+ */
+export function useLibraryVersion(): number {
+  return useSyncExternalStore(
+    (l) => {
+      changed.add(l);
+      return () => changed.delete(l);
+    },
+    () => version,
+  );
+}
+
+/**
  * The library, read the first time `needed` is true (a page that shows it opened) and again whenever the folders
  * change; `null` until it has been read once.
  */
