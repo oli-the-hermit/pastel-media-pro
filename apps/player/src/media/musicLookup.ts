@@ -38,8 +38,45 @@ export interface AlbumInfo {
   editionSongs: number | null;
   /** How many of its songs are here. */
   songs: number;
+  /** Its songs here that are on the edition's track list, with what the list says of them (missing before Round T). */
+  listed?: Listed[];
   /** Albums are looked up, and this one may be. */
   on: boolean;
+}
+
+/** Someone a song credits, and what they did in MusicBrainz's words ("composer", "guitar"); nothing when it says only that they did it. */
+export interface Role {
+  id: string;
+  name: string;
+  what?: string[];
+}
+
+/** A song here as the edition's track list has it. */
+export interface Listed {
+  /** Its id in the library. */
+  track: string;
+  /** Its artists as the track list credits them, by their ids at MusicBrainz. */
+  artists: { id: string; name: string }[];
+  credits: { written?: Role[]; produced?: Role[]; performers?: Role[] };
+}
+
+/** The credits of a song, by heading, the headings it has none for left out: each person once, with what they did. */
+export function creditLines(listed: Listed | undefined): [string, string[]][] {
+  const w = strings.album.credits;
+  const line = (r: Role) => {
+    const what = (r.what ?? []).map((x) => w.roles[x] ?? x);
+    return what.length ? `${r.name} (${what.join(', ')})` : r.name;
+  };
+  const c = listed?.credits ?? {};
+  return (
+    [
+      [w.written, c.written ?? []],
+      [w.produced, c.produced ?? []],
+      [w.performers, c.performers ?? []],
+    ] as [string, Role[]][]
+  )
+    .filter(([, roles]) => roles.length > 0)
+    .map(([heading, roles]) => [heading, roles.map(line)]);
 }
 
 /** One of MusicBrainz's answers to "Find it…". */

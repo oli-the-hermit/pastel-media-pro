@@ -1,12 +1,12 @@
 import { memo, useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes } from 'react';
 import {
-  AlbumPage, Button, Combobox, EmptyState, FilterChips, IconLayers, IconMusic, IconPlay, IconSearch, IconShuffle, IconUser, IconWarning, LabelsProvider,
+  AlbumPage, Button, Combobox, EmptyState, FilterChips, IconInfo, IconLayers, IconMusic, IconPlay, IconSearch, IconShuffle, IconUser, IconWarning, LabelsProvider,
   TextButton, TitleGrid, TitleTile, TrackList,
   type ComboboxOption, type MenuItem,
 } from '@pastel-studio/react';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
-import { AlbumMatchDialog, EditionDialog, type AlbumTarget, type EditionTarget } from './AlbumDialogs';
+import { AlbumMatchDialog, CreditsDialog, EditionDialog, type AlbumTarget, type CreditsTarget, type EditionTarget } from './AlbumDialogs';
 import { useHistory } from './history';
 import { AddButtons } from './LibraryFolders';
 import { useMissing } from './missing';
@@ -16,7 +16,7 @@ import {
   MUSIC_SORTS, MUSIC_VIEWS, asLibAlbum, buildMusic, searchMusic, sortAlbums, sortArtists, sortSongs, suggestMusic,
   type AlbumEntry, type ArtistEntry, type MusicSort, type MusicView,
 } from './music';
-import { albumLookOk, firstOf, kindOf, lookupFailure, reasonsOf, searchOf, useAlbumInfo, type AlbumInfo } from './musicLookup';
+import { albumLookOk, creditLines, firstOf, kindOf, lookupFailure, reasonsOf, searchOf, useAlbumInfo, type AlbumInfo } from './musicLookup';
 import { usePlayback } from './playback';
 import { useAddToPlaylist } from './PlaylistActions';
 import { useQueueActions } from './QueueActions';
@@ -167,6 +167,7 @@ export function OpenAlbum({ album, backLabel, onBack }: { album: AlbumEntry; bac
   const info = useAlbumInfo(album.lookup, useLibraryChanges());
   const [finding, setFinding] = useState<AlbumTarget | null>(null);
   const [editing, setEditing] = useState<EditionTarget | null>(null);
+  const [crediting, setCrediting] = useState<CreditsTarget | null>(null);
   const [seen, setSeen] = useState(false);
   const playback = usePlayback();
   const addTo = useAddToPlaylist();
@@ -249,13 +250,20 @@ export function OpenAlbum({ album, backLabel, onBack }: { album: AlbumEntry; bac
           rowActions={(t) => {
             const song = tracks.find((x) => x.id === t.id);
             if (song?.missing) return missing.menu({ path: song.path, name: song.title });
-            return song ? [...queueThem([song]), ...addTo([song.path])] : [];
+            // "Credits…" only for a song MusicBrainz credits someone for, on the edition its album was taken for.
+            const listed = matched ? info?.listed?.find((l) => l.track === t.id) : undefined;
+            const credits: MenuItem[] =
+              listed && creditLines(listed).length > 0
+                ? [{ key: 'credits', label: strings.album.credits.open, icon: <IconInfo size={16} />, onSelect: () => setCrediting({ title: song?.title ?? t.title, listed }) }]
+                : [];
+            return song ? [...queueThem([song]), ...addTo([song.path]), ...credits] : [];
           }}
         />
       </LabelsProvider>
       <AlbumMore info={info} year={album.year} />
       <AlbumMatchDialog target={finding} onClose={() => setFinding(null)} />
       <EditionDialog target={editing} onClose={() => setEditing(null)} />
+      <CreditsDialog target={crediting} onClose={() => setCrediting(null)} />
     </div>
   );
 }

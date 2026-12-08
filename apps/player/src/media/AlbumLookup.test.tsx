@@ -215,6 +215,44 @@ describe('An album’s page, with what was found of it online', () => {
     await waitFor(() => expect(asked('music_set_edition')).toEqual([{ key: KEY, release: 'e2' }]));
   });
 
+  it('shows a song’s credits from its row menu, only for a song MusicBrainz credits someone for', async () => {
+    const joni = { id: 'j', name: 'Joni Mitchell' };
+    info = {
+      ...FOUND,
+      look: false,
+      listed: [
+        { track: 't1', artists: [joni], credits: { written: [{ ...joni, what: ['composer', 'lyricist'] }], produced: [joni], performers: [{ ...joni, what: ['vocals', 'piano'] }, { id: 's', name: 'Stephen Stills', what: ['bass guitar'] }] } },
+        { track: 't2', artists: [joni], credits: {} },
+      ],
+    };
+    const user = await open();
+    const rowMenu = async (title: string) => {
+      await user.click(await screen.findByRole('button', { name: defaultLabels.trackActions.replace('{title}', title) }));
+      return screen.getAllByRole('menuitem').map((i) => i.textContent);
+    };
+    await waitFor(() => expect(kind()).toBe(a.kinds.Live));
+    expect(await rowMenu('Song 2')).not.toContain(a.credits.open);
+    await user.keyboard('{Escape}');
+    expect(await rowMenu('Song 1')).toContain(a.credits.open);
+    await user.click(screen.getByRole('menuitem', { name: a.credits.open }));
+    const dialog = await screen.findByRole('dialog', { name: a.credits.title('Song 1') });
+    const lines = [...dialog.querySelectorAll('.mp-details > div')].map((d) => [...d.children].map((c) => c.textContent));
+    expect(lines).toEqual([
+      [a.credits.written, 'Joni Mitchell (music, lyrics)'],
+      [a.credits.produced, 'Joni Mitchell'],
+      [a.credits.performers, 'Joni Mitchell (vocals, piano)', 'Stephen Stills (bass guitar)'],
+    ]);
+    // The one at its foot (the dialog's own corner has one too)
+    await user.click(within(dialog).getAllByRole('button', { name: a.credits.close }).at(-1)!);
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: a.credits.title('Song 1') })).toBeNull());
+  });
+
+  it('heads each disc of an album of several', async () => {
+    const two = [song(1), song(2), { ...song(3), number: 1, disc: 2 }].map((t, i) => (i < 2 ? { ...t, disc: 1 } : t));
+    await open({ ...LIBRARY, tracks: two });
+    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual([defaultLabels.disc.replace('{disc}', '1'), defaultLabels.disc.replace('{disc}', '2')]);
+  });
+
   it('offers to find an album nothing was found for, and nothing while the lookup is off', async () => {
     info = { ...NOTHING, state: 'none', on: true };
     const user = await open();

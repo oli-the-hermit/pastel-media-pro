@@ -564,7 +564,8 @@ export function toAlbum(a: LibAlbum, tracks: LibTrack[], cover?: string, more?: 
     kind: 'Album',
     year: a.year ?? undefined,
     cover,
-    tracks: tracks.map((t) => toTrack(t, cover)),
+    // Its discs, each under its heading when there are several (a list of songs from many albums has none).
+    tracks: tracks.map((t) => ({ ...toTrack(t, cover), disc: t.disc ?? undefined })),
     // What was found of it online: its kind, its label, the day it first came out.
     ...more,
   };
