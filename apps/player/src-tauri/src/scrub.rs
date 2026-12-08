@@ -328,7 +328,11 @@ fn worker(app: AppHandle) {
         };
         // Another video started: this one's frames wait for the next time it plays.
         let go_on = || state.wanted.lock().unwrap().is_none();
+        // The playing video's frames are wanted now: what can wait (other videos' pictures) lets them pass.
+        let lanes = app.state::<crate::work::Scheduler>();
+        let lane = lanes.take("scrub", crate::work::Urgency::Now, crate::work::disk::place_of(&path).as_ref());
         let made = make(mpv, &tmp, &root, &path, &key, EVERY, go_on);
+        drop(lane);
         *state.making.lock().unwrap() = None;
         if made == Made::Frames {
             trim(&root, CAP_MB * 1024 * 1024, &key);

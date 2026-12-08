@@ -144,9 +144,10 @@ pub(crate) mod mpv {
                     opt(k, v);
                 }
                 if matches!(output, Output::Images(_)) {
-                    // One frame of each file, decoded in software (a frame on the graphics card can't be written
-                    // out), from the nearest key frame (any frame near the asked moment will do), then the file ends.
-                    // Two decoding threads: it works behind everything else.
+                    // One frame of each file, from the nearest key frame (any frame near the asked moment will do),
+                    // then the file ends. Decoded in software: for one frame the graphics card was three to four
+                    // times slower and cost more processor time, its setup per file being the larger part
+                    // (frames.rs' `measuring`, Round Q). Two decoding threads; several engines run side by side.
                     for (k, v) in [("frames", "1"), ("hwdec", "no"), ("hr-seek", "no"), ("keep-open", "no"), ("aid", "no"), ("sid", "no"), ("vd-lavc-threads", "2")] {
                         opt(k, v);
                     }
@@ -611,6 +612,17 @@ pub(crate) fn is_playing(app: &AppHandle) -> bool {
     let engine = app.state::<Engine>();
     let guard = engine.mpv.lock().unwrap();
     guard.as_ref().is_some_and(|m| m.get("idle-active").as_deref() == Some("no") && m.get("pause").as_deref() == Some("no"))
+}
+
+/// Whether a video plays now, on any system (the work behind the pages is held back while one does: `work.rs`).
+pub(crate) fn playing(app: &AppHandle) -> bool {
+    #[cfg(windows)]
+    return is_playing(app);
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+        false
+    }
 }
 
 /// An engine that shows and plays nothing, to read what is in a file.

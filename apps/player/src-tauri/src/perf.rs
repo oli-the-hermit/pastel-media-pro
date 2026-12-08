@@ -80,7 +80,7 @@ impl Marks {
         let clock = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64() * 1000.0).unwrap_or(0.0);
         self.starts.push_back(Start {
             begun,
-            root: root_of(path),
+            root: crate::work::disk::root_of(path),
             at: (clock - checked).round(),
             checked,
             asked: None,
@@ -144,24 +144,6 @@ impl Marks {
             (s.codec, s.width, s.height, s.hwdec) = (codec, width, height, hwdec);
         }
     }
-}
-
-/// "D:" for a file on a drive, "\\server\share" for one on a network path, nothing for anything else.
-fn root_of(path: &str) -> String {
-    let p = path.trim_start_matches(r"\\?\");
-    let p = p.strip_prefix(r"UNC\").map(|rest| format!(r"\\{rest}")).unwrap_or_else(|| p.to_string());
-    if let Some(rest) = p.strip_prefix(r"\\") {
-        let mut parts = rest.split('\\');
-        return match (parts.next(), parts.next()) {
-            (Some(server), Some(share)) if !server.is_empty() => format!(r"\\{server}\{share}"),
-            _ => String::new(),
-        };
-    }
-    let b = p.as_bytes();
-    if b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' {
-        return p[..2].to_uppercase();
-    }
-    String::new()
 }
 
 /// How the pictures were served through the window's address for them.
@@ -272,7 +254,7 @@ pub fn perf_report(app: AppHandle) -> Value {
     {
         let mut drives = perf.drives.lock().unwrap();
         for s in &mut starts {
-            s.drive = drives.entry(s.root.clone()).or_insert_with(|| drive::kind(&s.root)).clone();
+            s.drive = drives.entry(s.root.clone()).or_insert_with(|| crate::work::disk::kind(&s.root)).clone();
         }
     }
     let (asks, kept) = *perf.asks.lock().unwrap();
@@ -288,10 +270,23 @@ pub fn perf_report(app: AppHandle) -> Value {
         "libraryKept": kept,
         "wakes": wakes,
         "wakeSlowestMs": slowest_wake,
+        "work": work(&app),
     })
 }
 
-/// What kind of place a drive is, and how much memory the computer has.
+/// The work behind the pages (`work.rs`): its lanes and, by kind, what was done since the start.
+fn work(app: &AppHandle) -> Value {
+    let Some(s) = app.try_state::<crate::work::Scheduler>() else { return Value::Null };
+    let b = s.budget();
+    let kinds: Vec<Value> = s
+        .tallies()
+        .into_iter()
+        .map(|(kind, t)| json!({ "kind": kind, "count": t.count, "totalMs": t.total_ms.round(), "slowestMs": t.slowest_ms.round(), "waitedMs": t.waited_ms.round() }))
+        .collect();
+    json!({ "lanes": b.lanes, "whilePlaying": b.while_playing, "kinds": kinds })
+}
+
+/// How much memory the computer has.
 mod drive {
     #[cfg(windows)]
     pub fn memory_mb() -> u64 {
@@ -307,101 +302,6 @@ mod drive {
     #[cfg(not(windows))]
     pub fn memory_mb() -> u64 {
         0
-    }
-
-    /// "ssd", "hard disk", "usb ssd", "usb hard disk", "usb drive", "network", "removable", "disc", "disk" (a
-    /// drive that would not say more), or "unknown".
-    #[cfg(windows)]
-    pub fn kind(root: &str) -> String {
-        use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
-        if root.starts_with(r"\\") {
-            return "network".into();
-        }
-        if root.len() != 2 {
-            return "unknown".into();
-        }
-        let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
-        // DRIVE_REMOVABLE 2, DRIVE_FIXED 3, DRIVE_REMOTE 4, DRIVE_CDROM 5, DRIVE_RAMDISK 6
-        match unsafe { GetDriveTypeW(wide(&format!(r"{root}\")).as_ptr()) } {
-            4 => return "network".into(),
-            5 => return "disc".into(),
-            2 | 3 => {}
-            _ => return "unknown".into(),
-        }
-        let (usb, seeks) = device(&wide(&format!(r"\\.\{root}")));
-        match (usb, seeks) {
-            (Some(true), Some(true)) => "usb hard disk",
-            (Some(true), Some(false)) => "usb ssd",
-            (Some(true), None) => "usb drive",
-            (_, Some(true)) => "hard disk",
-            (_, Some(false)) => "ssd",
-            _ => "disk",
-        }
-        .into()
-    }
-
-    #[cfg(not(windows))]
-    pub fn kind(_root: &str) -> String {
-        "unknown".into()
-    }
-
-    /// Asks the volume's device two things, with no right to read it: whether it sits on USB, and whether seeking
-    /// costs it time (a spinning disk). Either may go unanswered.
-    #[cfg(windows)]
-    fn device(volume: &[u16]) -> (Option<bool>, Option<bool>) {
-        use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
-        use windows_sys::Win32::Storage::FileSystem::{CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING};
-        use windows_sys::Win32::System::IO::DeviceIoControl;
-        // winioctl.h: IOCTL_STORAGE_QUERY_PROPERTY, and the two properties asked for.
-        const QUERY_PROPERTY: u32 = 0x002D_1400;
-        const DEVICE_PROPERTY: u32 = 0;
-        const SEEK_PENALTY_PROPERTY: u32 = 7;
-        const BUS_USB: u32 = 7;
-        #[repr(C)]
-        struct Query {
-            property: u32,
-            query_type: u32,
-            more: [u8; 4],
-        }
-        // STORAGE_DEVICE_DESCRIPTOR up to its BusType (offset 28), and DEVICE_SEEK_PENALTY_DESCRIPTOR.
-        #[repr(C)]
-        struct Device {
-            version: u32,
-            size: u32,
-            device_type: u8,
-            modifier: u8,
-            removable: u8,
-            queueing: u8,
-            vendor: u32,
-            product: u32,
-            revision: u32,
-            serial: u32,
-            bus: u32,
-            rest: [u8; 480],
-        }
-        #[repr(C)]
-        struct Seek {
-            version: u32,
-            size: u32,
-            penalty: u8,
-        }
-        unsafe {
-            let h = CreateFileW(volume.as_ptr(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, std::ptr::null(), OPEN_EXISTING, 0, std::ptr::null_mut());
-            if h == INVALID_HANDLE_VALUE {
-                return (None, None);
-            }
-            let ask = |property: u32, out: *mut std::ffi::c_void, size: usize| {
-                let query = Query { property, query_type: 0, more: [0; 4] };
-                let mut got = 0u32;
-                DeviceIoControl(h, QUERY_PROPERTY, &query as *const Query as *const _, std::mem::size_of::<Query>() as u32, out, size as u32, &mut got, std::ptr::null_mut()) != 0
-            };
-            let mut d: Device = std::mem::zeroed();
-            let usb = ask(DEVICE_PROPERTY, &mut d as *mut Device as *mut _, std::mem::size_of::<Device>()).then_some(d.bus == BUS_USB);
-            let mut s: Seek = std::mem::zeroed();
-            let seeks = ask(SEEK_PENALTY_PROPERTY, &mut s as *mut Seek as *mut _, std::mem::size_of::<Seek>()).then_some(s.penalty != 0);
-            CloseHandle(h);
-            (usb, seeks)
-        }
     }
 }
 
@@ -454,15 +354,6 @@ mod tests {
     }
 
     #[test]
-    fn a_files_place_is_its_drive_or_its_share_never_its_folder() {
-        assert_eq!(root_of(r"d:\films\a.mkv"), "D:");
-        assert_eq!(root_of(r"\\?\E:\a.mkv"), "E:");
-        assert_eq!(root_of(r"\\nas\media\films\a.mkv"), r"\\nas\media");
-        assert_eq!(root_of(r"\\?\UNC\nas\media\a.mkv"), r"\\nas\media");
-        assert_eq!(root_of("a.mkv"), "");
-    }
-
-    #[test]
     fn a_report_names_no_file() {
         let m = begun();
         let text = serde_json::to_string(m.starts.back().unwrap()).unwrap();
@@ -474,11 +365,11 @@ mod tests {
     #[test]
     fn this_computers_drives_answer() {
         for root in ["C:", "D:"] {
-            let kind = drive::kind(root);
+            let kind = crate::work::disk::kind(root);
             println!("{root} is: {kind}");
             assert!(!kind.is_empty());
         }
-        assert_eq!(drive::kind(r"\\nas\media"), "network");
+        assert_eq!(crate::work::disk::kind(r"\\nas\media"), "network");
         assert!(drive::memory_mb() > 0);
     }
 }

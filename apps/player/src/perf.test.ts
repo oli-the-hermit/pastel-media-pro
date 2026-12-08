@@ -110,6 +110,14 @@ describe('the report', () => {
         wakes: 12,
         wakeSlowestMs: 6400,
         pictures: { count: 842, small: 800, sheets: 2, missing: 1, bytes: 61 * 1024 * 1024, totalMs: 1684, slowestMs: 210 },
+        work: {
+          lanes: 4,
+          whilePlaying: 1,
+          kinds: [
+            { kind: 'frames', count: 120, totalMs: 36_000, slowestMs: 1900, waitedMs: 4500 },
+            { kind: 'tech', count: 0, totalMs: 0, slowestMs: 0, waitedMs: 0 },
+          ],
+        },
       }),
       new Date('2026-12-05T14:02:00Z'),
     );
@@ -119,7 +127,12 @@ describe('the report', () => {
     expect(text).toContain('Library: 1243 films and series, 40 songs; asked 7 times (4 answered from memory); last read 142 ms in the window, 61 ms from the database; 2.5 MB as text');
     expect(text).toContain('Pictures served: 842 (800 small, 2 timeline sheets, 1 not there), 61.0 MB; 2.0 ms each, slowest 210 ms');
     expect(text).toContain('Files touched before Play (to wake their disk): 12; slowest 6400 ms');
+    expect(text).toContain('Work behind the pages: 4 at once, 1 of what can wait while a video plays');
+    expect(text).toContain('  pictures taken from videos: 120 done, 300 ms each, slowest 1900 ms; waited 4.5 s in all');
+    expect(text).toContain('  files read for what is in them: 0 done, 0 ms each');
     expect(text).toContain('Scrolling: 0.0 s, 0 frames; 0% over 25 ms');
+    // An engine from before Round Q says nothing of its work.
+    expect(reportText(engine({}))).not.toContain('Work behind the pages');
   });
 
   it('counts the frames while something scrolls, and a stop of a second or more apart from them', () => {

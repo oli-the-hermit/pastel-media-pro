@@ -57,6 +57,8 @@ export interface EngineReport {
   /** Files touched before they were played, so that their disk is awake (wake.rs), and the slowest of them. */
   wakes: number;
   wakeSlowestMs: number;
+  /** The work behind the pages (work.rs): how many pieces run at once and, by kind, what was done. */
+  work?: { lanes: number; whilePlaying: number; kinds: { kind: string; count: number; totalMs: number; slowestMs: number; waitedMs: number }[] } | null;
 }
 
 export interface Pad {
@@ -299,6 +301,12 @@ export function reportText(engine: EngineReport | null, at = new Date()): string
   }
 
   if (engine) lines.push(t.wakes(engine.wakes ?? 0, round(engine.wakeSlowestMs)));
+  if (engine?.work) {
+    lines.push(t.work(engine.work.lanes, engine.work.whilePlaying));
+    for (const k of engine.work.kinds) {
+      lines.push(t.workKind(t.workKinds[k.kind] ?? k.kind, k.count, k.count ? round(k.totalMs / k.count) : '0', round(k.slowestMs), (k.waitedMs / 1000).toFixed(1)));
+    }
+  }
 
   lines.push(t.pictures(state.pictureCount, round(share(state.pictures, 0.5)), round(share(state.pictures, 0.95)), round(share(state.pictures, 1)), state.busiest));
   if (engine) {
