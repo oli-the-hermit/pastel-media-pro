@@ -10,7 +10,7 @@ import { testMedia } from './test-media';
 const linked = fileURLToPath(new URL('../../node_modules/@pastel-studio/react', import.meta.url));
 const designSystem = fs.existsSync(linked) ? path.resolve(fs.realpathSync(linked), '..', '..') : fileURLToPath(new URL('../../../pastel-studio-theme', import.meta.url));
 
-export default defineConfig({
+export default defineConfig(({ command, mode }) => ({
   // Relative asset paths, so the bundled UI loads inside the Tauri window.
   base: './',
   // testMedia: the dev server's test library for the web version (dev only).
@@ -25,4 +25,7 @@ export default defineConfig({
     proxy: { '/__bridge': { target: `http://127.0.0.1:${process.env.PASTEL_BRIDGE_PORT ?? 3399}`, rewrite: (p) => p.replace(/^\/__bridge/, '') } },
   },
   build: { outDir: 'dist', emptyOutDir: true, target: 'es2022' },
-});
+  // The "Project status" page (src/status): on the dev server and in `vite build --mode project-status` (the test
+  // build, tauri.test.conf.json); an empty string everywhere else, so a release bundle leaves its code out.
+  define: { 'import.meta.env.VITE_PROJECT_STATUS': JSON.stringify(command === 'serve' || mode === 'project-status' ? '1' : '') },
+}));

@@ -1,0 +1,400 @@
+/* "Project status", a page of the test build only (ProjectStatusPage.tsx). In its own chunk with the page. */
+
+.mp-status-muted {
+  color: var(--ps-text-3);
+  font-size: var(--ps-font-size-sm);
+}
+
+/* The status board. */
+.mp-status-board {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-20);
+  min-width: 0;
+}
+.mp-status-headline {
+  margin: 0;
+  font-size: var(--ps-font-size-2xl);
+  font-weight: var(--ps-font-weight-bold);
+  line-height: var(--ps-leading-tight);
+  letter-spacing: var(--ps-tracking-tight);
+}
+.mp-status-lede {
+  margin: 0;
+  max-width: var(--ps-measure);
+  color: var(--ps-text-2);
+  line-height: var(--ps-leading-normal);
+}
+.mp-status-chips {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: var(--ps-space-12);
+}
+.mp-status-chip {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-4);
+}
+.mp-status-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: var(--ps-space-16);
+  align-items: start;
+}
+@media (width < 1200px) {
+  .mp-status-columns { grid-template-columns: minmax(0, 1fr); }
+}
+.mp-status-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-16);
+  min-width: 0;
+}
+.mp-status-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-12);
+  min-width: 0;
+}
+.mp-status-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-12);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.mp-status-list > li {
+  display: flex;
+  align-items: baseline;
+  gap: var(--ps-space-12);
+  line-height: var(--ps-leading-normal);
+}
+.mp-status-list > li > .mp-status-tone { flex: none; min-width: 84px; }
+.mp-status-numbered,
+.mp-status-bullets {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-8);
+  margin: 0;
+  padding-inline-start: var(--ps-space-20);
+  line-height: var(--ps-leading-normal);
+}
+
+/* A state's mark: merged and done green, in review the accent, open and planned quiet. */
+.mp-status-tone {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--ps-space-2) var(--ps-space-8);
+  border-radius: var(--ps-radius-pill);
+  background: var(--ps-surface-3);
+  color: var(--ps-text-2);
+  font-size: var(--ps-font-size-xs);
+  font-weight: var(--ps-font-weight-semibold);
+  white-space: nowrap;
+}
+.mp-status-tone--merged,
+.mp-status-tone--done {
+  background: var(--ps-success-container);
+  color: var(--ps-text-1);
+}
+.mp-status-tone--review {
+  background: var(--ps-accent-container);
+  color: var(--ps-on-accent-container);
+}
+.mp-status-tone--open {
+  background: var(--ps-warning-container);
+  color: var(--ps-text-1);
+}
+
+/* The roadmap: now, next, later side by side. */
+.mp-status-road {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--ps-space-16);
+  align-items: start;
+}
+@media (width < 1100px) {
+  .mp-status-road { grid-template-columns: minmax(0, 1fr); }
+}
+.mp-status-road--now { box-shadow: inset 0 var(--ps-space-4) 0 var(--ps-accent); }
+
+/* The timeline. */
+.mp-gantt {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-16);
+  min-width: 0;
+}
+.mp-gantt-grid {
+  display: grid;
+  grid-template-columns: 180px minmax(0, 1fr);
+  row-gap: var(--ps-space-8);
+  overflow-x: auto;
+}
+.mp-gantt-row { display: contents; }
+.mp-gantt-lane {
+  display: flex;
+  align-items: center;
+  padding-inline-end: var(--ps-space-12);
+  color: var(--ps-text-2);
+  font-size: var(--ps-font-size-sm);
+  font-weight: var(--ps-font-weight-semibold);
+}
+.mp-gantt-scale {
+  position: relative;
+  min-width: 720px;
+  height: var(--ps-space-20);
+}
+.mp-gantt-tick,
+.mp-gantt-today-label {
+  position: absolute;
+  top: 0;
+  color: var(--ps-text-3);
+  font-size: var(--ps-font-size-xs);
+  white-space: nowrap;
+}
+.mp-gantt-today-label {
+  translate: -50% 0;
+  color: var(--ps-danger);
+  font-weight: var(--ps-font-weight-semibold);
+}
+.mp-gantt-track {
+  position: relative;
+  min-width: 720px;
+  height: var(--ps-space-40);
+  border-radius: var(--ps-radius-sm);
+  background: var(--ps-surface-2);
+}
+.mp-gantt-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--ps-hairline);
+}
+.mp-gantt-today {
+  position: absolute;
+  top: calc(var(--ps-space-8) * -1);
+  bottom: calc(var(--ps-space-8) * -1);
+  width: 2px;
+  background: var(--ps-danger);
+  z-index: 1;
+}
+.mp-gantt-bar {
+  --mp-lane: var(--ps-text-3);
+  position: absolute;
+  top: var(--ps-space-4);
+  bottom: var(--ps-space-4);
+  display: flex;
+  align-items: center;
+  min-width: 6px;
+  padding: 0 var(--ps-space-6);
+  overflow: hidden;
+  border-radius: var(--ps-radius-xs);
+  font-size: var(--ps-font-size-xs);
+  font-weight: var(--ps-font-weight-semibold);
+  white-space: nowrap;
+}
+.mp-gantt-bar > span { overflow: hidden; text-overflow: ellipsis; }
+/* The lanes' colours by name, as status.json gives them, on the theme's roles. */
+.mp-gantt-c--lilac { --mp-lane: var(--ps-accent); }
+.mp-gantt-c--pink { --mp-lane: var(--ps-danger); }
+.mp-gantt-c--blue { --mp-lane: var(--ps-live); }
+.mp-gantt-c--mint { --mp-lane: var(--ps-success); }
+.mp-gantt-c--peach { --mp-lane: var(--ps-warning); }
+/* Done: full; in review: full, striped; planned: a tint with an outline. */
+.mp-gantt-bar--done {
+  background: var(--mp-lane);
+  color: var(--ps-on-accent);
+}
+.mp-gantt-bar--review {
+  background-color: var(--mp-lane);
+  background-image: repeating-linear-gradient(135deg, transparent 0 8px, color-mix(in srgb, var(--ps-surface-1) 30%, transparent) 8px 16px);
+  color: var(--ps-on-accent);
+}
+.mp-gantt-bar--plan {
+  background: color-mix(in srgb, var(--mp-lane) 22%, transparent);
+  border: 1px solid var(--mp-lane);
+  color: var(--ps-text-1);
+}
+.mp-gantt-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ps-space-8);
+}
+.mp-gantt-swatch {
+  --mp-lane: var(--ps-text-3);
+  display: inline-block;
+  width: 14px;
+  height: 10px;
+  margin-inline-end: var(--ps-space-6);
+  border-radius: var(--ps-radius-2xs);
+}
+.mp-gantt-note {
+  margin: 0;
+  max-width: var(--ps-measure);
+  line-height: var(--ps-leading-normal);
+}
+
+/* The notes: the index on the left, the note on the right; each scrolls on its own. */
+.mp-docs {
+  display: grid;
+  grid-template-columns: minmax(260px, 340px) minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+}
+.mp-docs-index {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-12);
+  min-height: 0;
+  padding: var(--ps-space-12);
+  border-inline-end: 1px solid var(--ps-hairline);
+}
+.mp-docs-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-16);
+  min-height: 0;
+  overflow-y: auto;
+}
+.mp-docs-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-2);
+}
+.mp-docs-group-name {
+  margin: 0;
+  padding: 0 var(--ps-space-8);
+  color: var(--ps-text-3);
+  font-size: var(--ps-font-size-xs);
+  font-weight: var(--ps-font-weight-semibold);
+  letter-spacing: var(--ps-tracking-caps);
+  text-transform: uppercase;
+}
+.mp-docs-row--open { background: var(--ps-row-hover); }
+.mp-docs-reader {
+  min-height: 0;
+  overflow-y: auto;
+}
+.mp-docs-article {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-12);
+  padding: var(--ps-space-16) var(--ps-space-24) var(--ps-space-40);
+}
+.mp-docs-head {
+  position: sticky;
+  top: calc(var(--ps-space-16) * -1);
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ps-space-12);
+  padding: var(--ps-space-8) 0;
+  background: var(--ps-surface-1);
+}
+.mp-docs-hits {
+  display: flex;
+  align-items: center;
+  gap: var(--ps-space-4);
+}
+
+/* A note, as markdown.ts renders it. */
+.mp-md {
+  max-width: 920px;
+  color: var(--ps-text-1);
+  line-height: var(--ps-leading-normal);
+  overflow-wrap: anywhere;
+}
+.mp-md > :first-child { margin-top: 0; }
+.mp-md h1,
+.mp-md h2,
+.mp-md h3,
+.mp-md h4,
+.mp-md h5,
+.mp-md h6 {
+  margin: var(--ps-space-24) 0 var(--ps-space-8);
+  line-height: var(--ps-leading-tight);
+  font-weight: var(--ps-font-weight-bold);
+}
+.mp-md h1 { font-size: var(--ps-font-size-2xl); }
+.mp-md h2 { font-size: var(--ps-font-size-xl); }
+.mp-md h3 { font-size: var(--ps-font-size-lg); }
+.mp-md h4,
+.mp-md h5,
+.mp-md h6 { font-size: var(--ps-font-size-md); }
+.mp-md p,
+.mp-md ul,
+.mp-md ol,
+.mp-md blockquote,
+.mp-md pre,
+.mp-md .mp-md-table { margin: 0 0 var(--ps-space-12); }
+.mp-md ul,
+.mp-md ol { padding-inline-start: var(--ps-space-24); }
+.mp-md li + li { margin-top: var(--ps-space-4); }
+.mp-md li > ul,
+.mp-md li > ol { margin: var(--ps-space-4) 0 0; }
+.mp-md a {
+  color: var(--ps-accent-text);
+  text-decoration: underline;
+}
+.mp-md code {
+  padding: 0 var(--ps-space-4);
+  border-radius: var(--ps-radius-xs);
+  background: var(--ps-surface-3);
+  font-family: var(--ps-font-family-mono);
+  font-size: var(--ps-font-size-sm);
+}
+.mp-md pre {
+  padding: var(--ps-space-12);
+  overflow-x: auto;
+  border-radius: var(--ps-radius-md);
+  background: var(--ps-surface-2);
+}
+.mp-md pre > code {
+  padding: 0;
+  background: transparent;
+}
+.mp-md blockquote {
+  padding: var(--ps-space-4) var(--ps-space-16);
+  border-inline-start: 3px solid var(--ps-accent);
+  color: var(--ps-text-2);
+}
+.mp-md hr {
+  margin: var(--ps-space-20) 0;
+  border: 0;
+  border-top: 1px solid var(--ps-hairline);
+}
+.mp-md-table { overflow-x: auto; }
+.mp-md-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--ps-font-size-sm);
+}
+.mp-md-table th,
+.mp-md-table td {
+  padding: var(--ps-space-6) var(--ps-space-8);
+  border-bottom: 1px solid var(--ps-hairline);
+  text-align: start;
+  vertical-align: top;
+}
+.mp-md-table th {
+  color: var(--ps-text-2);
+  font-weight: var(--ps-font-weight-semibold);
+}
+.mp-md-hit {
+  border-radius: var(--ps-radius-2xs);
+  background: var(--ps-warning-container);
+  color: var(--ps-text-1);
+}
+.mp-md-hit--current {
+  background: var(--ps-warning);
+  color: var(--ps-text-1);
+}
+/* A table column's alignment (inline styles would break the window's CSP). */
+.mp-md-table .mp-md-left { text-align: left; }
+.mp-md-table .mp-md-center { text-align: center; }
+.mp-md-table .mp-md-right { text-align: right; }

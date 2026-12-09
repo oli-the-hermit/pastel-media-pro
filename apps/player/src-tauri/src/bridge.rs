@@ -282,6 +282,9 @@ fn dispatch(app: &AppHandle, queue: &Arc<Queue>, cmd: &str, args: &Value) -> Res
         "nsfw_mark" => to_value(block(crate::privacy::nsfw_mark(app.clone(), arg(args, "items")?, arg(args, "nsfw")?))?),
         // The window itself isn't part of the bridge; its engine shows nothing and makes no sound.
         _ if cmd.starts_with("plugin:") => Ok(Value::Null),
+        "dev_docs_list" => to_value(block(crate::dev_docs::dev_docs_list())?),
+        "dev_docs_read" => to_value(block(crate::dev_docs::dev_docs_read(arg(args, "name")?))?),
+        "dev_docs_status" => to_value(block(crate::dev_docs::dev_docs_status())?),
         _ => Err(format!("{cmd} isn't available in the browser bridge")),
     }
 }
