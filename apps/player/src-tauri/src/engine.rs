@@ -131,6 +131,9 @@ pub(crate) mod mpv {
                     ("osd-level", "0"),
                     // A song's embedded cover would otherwise be drawn as a picture behind the page.
                     ("audio-display", "no"),
+                    // Everything that is not the picture is pure black: the bars, and the window while nothing plays.
+                    ("background", "color"),
+                    ("background-color", "#000000"),
                     ("force-window", "no"),
                     ("input-default-bindings", "no"),
                     ("input-vo-keyboard", "no"),
@@ -969,6 +972,8 @@ pub async fn engine_status(engine: State<'_, Engine>) -> Result<Value, String> {
             "width": g("width"), "height": g("height"), "osdWidth": g("osd-width"), "osdHeight": g("osd-height"),
             // The picture as it is shown (aspect and rotation applied), and whether its window is up with a frame in it.
             "dwidth": g("dwidth"), "dheight": g("dheight"), "voReady": g("vo-configured"), "frame": g("estimated-frame-number"),
+            // What is drawn where there is no picture (the bars): pure black (Round W).
+            "background": g("background"), "backgroundColor": g("background-color"),
         }))
     }
     #[cfg(not(windows))]
@@ -1051,6 +1056,21 @@ mod tests {
     }
     fn pos(m: &Mpv) -> Option<f64> {
         m.get("time-pos")?.parse().ok()
+    }
+
+    /// Everything that is not the picture is pure black, whatever the theme (Round W).
+    #[test]
+    fn the_bars_beside_the_picture_are_pure_black() {
+        let dll = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../lib/libmpv-2.dll"));
+        if !dll.is_file() {
+            eprintln!("skipped: no libmpv-2.dll in lib/");
+            return;
+        }
+        let m = Mpv::new(&dll, Output::Nothing).expect("the engine starts without a window");
+        assert_eq!(m.get("background").as_deref(), Some("color"));
+        // mpv reads a colour back with its alpha first: #AARRGGBB.
+        let color = m.get("background-color").unwrap_or_default().to_uppercase();
+        assert!(color == "#000000" || color == "#FF000000", "the backdrop is black, was {color}");
     }
 
     /// The real engine, with no window and no sound. Skipped where the DLL isn't (it is not in the repository).

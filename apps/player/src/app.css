@@ -21,11 +21,22 @@ body {
   height: 100%;
   min-height: 0;
 }
-/* With the picture up, the player's middle is a hole onto it. Around the player the page stays solid: a shadow of
-   the page's colour covers everything outside its rounded edge, so only the picture and its bars show through. */
+/* Everything in the player that is not the picture is pure black, as in any streaming app: the bars beside the
+   picture, the player while a video loads or between two, and the whole window in full screen. Black in every theme
+   (no theme token is black: the theme's backdrop is a grey, which stays for posters and tiles elsewhere). No hairline
+   where the picture ends: on black there is nothing to tell it from. The controls keep their look. */
+:root {
+  --mp-video-black: black;
+}
+.mp-video {
+  --ps-media-backdrop: var(--mp-video-black);
+  --ps-media-frame: transparent;
+}
 .mp-video.has-picture {
   --ps-media-backdrop: transparent;
 }
+/* With the picture up, the player's middle is a hole onto it. Around the player the page stays solid: a shadow of
+   the page's colour covers everything outside its rounded edge, so only the picture and its bars show through. */
 .mp-video.has-picture > .mp-video-player {
   box-shadow: 0 0 0 100vmax var(--ps-bg);
 }
@@ -97,8 +108,8 @@ body {
   display: none;
   position: fixed;
   object-fit: contain;
-  /* The bars beside the picture are the player's backdrop, as the desktop engine paints them. */
-  background: var(--ps-media-backdrop);
+  /* The bars beside the picture are black, as the desktop engine paints them (the player's own backdrop, above). */
+  background: var(--mp-video-black);
 }
 
 .mp-web-video.is-shown {
