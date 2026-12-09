@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  Combobox, EmptyState, FilterChips, FilterMenu, FilterToggle, IconButton, IconChevronDown, IconFileVideo, IconLayers, IconMonitor, IconTag, IconUser, IconWarning, MediaRow, Menu, SegmentedControl,
-  TextButton, type ComboboxOption,
+  BrowseLayout, Combobox, EmptyState, FilterChips, FilterMenu, FilterToggle, IconButton, IconChevronDown, IconFileVideo, IconLayers, IconMonitor, IconTag, IconUser, IconWarning, MediaRow, Menu,
+  SegmentedControl, TextButton, Toolbar, ToolbarGroup, type ComboboxOption,
 } from '@pastel-studio/react';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
@@ -82,10 +82,11 @@ function LookButton() {
 
 /**
  * Streaming (D15): films, series and clips. Its sections are Home (a banner and rows of suggestions) and the three
- * shelves. Controls as on every media page (ux.md §6): the sections, a segmented control, above; the search, a
- * field across the page, with Add a folder / Add files as bare icons at its end; and on a shelf, what was watched
- * as chips, then Saved and a chip per filter, with the sort, a quiet menu, at the end. How a shelf was narrowed
- * is kept between visits, like its sort. Movies and Series have their categories as tabs under the sections. The search looks through all three shelves: on Home it lists
+ * shelves. Home is a showcase: the sections, then the search with Add a folder / Add files as bare icons at its end,
+ * over its banner and rows. A shelf is in two cards (ux.md §6, the restyle): the toolbar card holds the sections and
+ * the categories (or the kinds of clip) as tabs, then what was watched as chips, Saved and a chip per filter, the
+ * tile size, the sort, the search and what acts on the library; the content card holds the tiles. How a shelf was
+ * narrowed is kept between visits, like its sort. The search looks through all three shelves: on Home it lists
  * what it finds of each (and the episodes it finds by their own name), on a shelf it narrows that shelf.
  */
 export function StreamingPage({ library }: { library: Library | null }) {
@@ -343,59 +344,86 @@ export function StreamingPage({ library }: { library: Library | null }) {
     content = all === 0 ? <EmptyState>{strings.streaming.views[section].empty}</EmptyState> : count === 0 ? nothing : grid;
   }
 
-  return (
-    <div className="mp-streaming">
-      <div className="mp-page-controls">
-        <div className="mp-page-head">
-          <SegmentedControl
-            options={SECTIONS}
-            value={section}
-            onChange={(to) => {
-              // A selection is of one shelf.
-              selecting.stop();
-              setSection(to);
-            }}
-            ariaLabel={strings.streaming.viewsLabel}
-          />
-        </div>
-        {(section === 'movies' || section === 'series') && tabs.length > 0 && (
-          <FilterChips
-            variant="tabs"
-            options={[
-              { value: 'all', label: strings.streaming.allCategories },
-              ...tabs.map((c) => ({ value: c, label: c === 'all' ? strings.streaming.allCategories : strings.streaming.categories[c] })),
-            ]}
-            value={category}
-            onChange={(c: Category) => setView(section, { category: c })}
-            ariaLabel={strings.streaming.categoriesLabel}
-          />
-        )}
-        {section === 'clips' && kinds.length > 0 && (
-          <FilterChips
-            variant="tabs"
-            options={[{ value: 'all', label: strings.clips.all }, ...kinds.map((k) => ({ value: k as string, label: strings.clips.kinds[k] }))]}
-            value={kind}
-            onChange={(k: string) => setView('clips', { category: k })}
-            ariaLabel={strings.clips.kindsLabel}
-          />
-        )}
-        <div className="mp-page-head">
-          <Combobox
-            variant="search"
-            className="mp-search"
-            value={query}
-            onChange={setQuery}
-            suggestions={suggestions}
-            onPick={pick}
-            placeholder={strings.streaming.search}
-          />
-          {section !== 'home' && shown.length > 0 ? <SelectButton selecting={selecting} /> : undefined}
-          <LookButton />
-          <AddButtons preset="movies" icons />
-        </div>
-        {section !== 'home' && (
+  const sections = (
+    <SegmentedControl
+      options={SECTIONS}
+      value={section}
+      onChange={(to) => {
+        // A selection is of one shelf.
+        selecting.stop();
+        setSection(to);
+      }}
+      ariaLabel={strings.streaming.viewsLabel}
+    />
+  );
+  const search = (
+    <Combobox
+      variant="search"
+      className="mp-search"
+      value={query}
+      onChange={setQuery}
+      suggestions={suggestions}
+      onPick={pick}
+      placeholder={strings.streaming.search}
+    />
+  );
+
+  // Home is a showcase (ux.md §6, the restyle): its banner and rows are the page, under the controls as before.
+  if (section === 'home') {
+    return (
+      <div className="mp-streaming">
+        <div className="mp-page-controls">
+          <div className="mp-page-head">{sections}</div>
           <div className="mp-page-head">
-            <div className="mp-filters">
+            {search}
+            <LookButton />
+            <AddButtons preset="movies" icons />
+          </div>
+        </div>
+        {content}
+      </div>
+    );
+  }
+
+  // A shelf: the sections and its categories, then every other control, in the toolbar card; the tiles in the content card.
+  const categories =
+    (section === 'movies' || section === 'series') && tabs.length > 0 ? (
+      <FilterChips
+        variant="tabs"
+        options={[
+          { value: 'all', label: strings.streaming.allCategories },
+          ...tabs.map((c) => ({ value: c, label: c === 'all' ? strings.streaming.allCategories : strings.streaming.categories[c] })),
+        ]}
+        value={category}
+        onChange={(c: Category) => setView(section, { category: c })}
+        ariaLabel={strings.streaming.categoriesLabel}
+      />
+    ) : section === 'clips' && kinds.length > 0 ? (
+      <FilterChips
+        variant="tabs"
+        options={[{ value: 'all', label: strings.clips.all }, ...kinds.map((k) => ({ value: k as string, label: strings.clips.kinds[k] }))]}
+        value={kind}
+        onChange={(k: string) => setView('clips', { category: k })}
+        ariaLabel={strings.clips.kindsLabel}
+      />
+    ) : undefined;
+  return (
+    <>
+      <BrowseLayout
+        label={strings.streaming.views[section].label}
+        toolbar={
+          <div className="mp-toolbar-lines">
+            <div className="mp-toolbar-line">
+              {sections}
+              <div className="mp-toolbar-end">
+                {search}
+                {shown.length > 0 ? <SelectButton selecting={selecting} /> : undefined}
+                <LookButton />
+                <AddButtons preset="movies" icons />
+              </div>
+            </div>
+            {categories}
+            <Toolbar label={strings.streaming.controls} className="mp-toolbar">
               <FilterChips options={WATCH_OPTIONS} value={watch} onChange={setWatch} ariaLabel={strings.streaming.watchLabel} />
               {savedCount > 0 || view.saved ? (
                 <FilterToggle label={strings.browse.saved} count={savedCount} pressed={view.saved} onChange={(on) => setView(section, { saved: on })} />
@@ -414,16 +442,17 @@ export function StreamingPage({ library }: { library: Library | null }) {
                   {strings.browse.clear}
                 </TextButton>
               ) : undefined}
-            </div>
-            <div className="mp-page-tail">
-              <TileSizeSlider />
-              <SortMenu orders={orders} labels={strings.streaming.sorts} value={sort} onChange={(order) => setSorts({ ...sorts, [section]: order })} />
-            </div>
+              <ToolbarGroup className="mp-toolbar-tail">
+                <TileSizeSlider />
+                <SortMenu orders={orders} labels={strings.streaming.sorts} value={sort} onChange={(order) => setSorts({ ...sorts, [section]: order })} />
+              </ToolbarGroup>
+            </Toolbar>
           </div>
-        )}
-      </div>
-      {content}
-      {section !== 'home' ? <SelectionActions selecting={selecting} more={kindMenu} /> : undefined}
-    </div>
+        }
+      >
+        {content}
+      </BrowseLayout>
+      <SelectionActions selecting={selecting} more={kindMenu} />
+    </>
   );
 }

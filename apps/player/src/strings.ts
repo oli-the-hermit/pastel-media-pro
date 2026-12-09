@@ -24,6 +24,7 @@ export const strings = {
   },
   streaming: {
     viewsLabel: 'Streaming views',
+    controls: 'Shelf controls',
     views: {
       home: { label: 'Home', empty: 'What you watched last and what is new in your library will show here.' },
       movies: { label: 'Movies', empty: 'Your films will live here.' },
