@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { IconFileVideo, TextButton, TitleTile, formatDuration } from '@pastel-studio/react';
+import { BrowseLayout, IconFileVideo, TextButton, TitleTile, Toolbar, formatDuration } from '@pastel-studio/react';
 import { strings } from '../strings';
 import type { Play } from './history';
 import { usePosters } from './library';
@@ -41,21 +41,28 @@ export function SagaPage({ saga, history, onOpenFilm, onBack, backLabel }: {
   const length = films.reduce((sum, f) => sum + (f.duration ?? 0), 0);
   const years = films.map((f) => f.year).filter((y): y is number => !!y);
   const span = years.length === 0 ? '' : Math.min(...years) === Math.max(...years) ? String(years[0]) : `${Math.min(...years)} to ${Math.max(...years)}`;
+  // A shelf (ux.md §6, the restyle): Back in the toolbar card; what it is, its name and its films in the content card.
   return (
-    <div className="mp-page">
-      <div>
-        <TextButton onClick={onBack} autoFocus data-back>
-          {backLabel}
-        </TextButton>
+    <BrowseLayout
+      label={saga.name}
+      toolbar={
+        <Toolbar label={strings.sagas.controls} className="mp-toolbar">
+          <TextButton onClick={onBack} autoFocus data-back>
+            {backLabel}
+          </TextButton>
+        </Toolbar>
+      }
+    >
+      <div className="mp-parts">
+        <header className="mp-saga">
+          <p className="mp-saga-kind">{strings.sagas.one}</p>
+          <h2>{saga.name}</h2>
+          <p className="mp-person-facts">
+            {[strings.sagas.films(films.length), span, length > 0 ? formatDuration(length) : '', watched > 0 ? strings.sagas.watched(watched, films.length) : ''].filter(Boolean).join(' · ')}
+          </p>
+        </header>
+        <VideoGrid videos={films} history={history} label={saga.name} onOpen={onOpenFilm} />
       </div>
-      <header className="mp-saga">
-        <p className="mp-saga-kind">{strings.sagas.one}</p>
-        <h2>{saga.name}</h2>
-        <p className="mp-person-facts">
-          {[strings.sagas.films(films.length), span, length > 0 ? formatDuration(length) : '', watched > 0 ? strings.sagas.watched(watched, films.length) : ''].filter(Boolean).join(' · ')}
-        </p>
-      </header>
-      <VideoGrid videos={films} history={history} label={saga.name} onOpen={onOpenFilm} />
-    </div>
+    </BrowseLayout>
   );
 }

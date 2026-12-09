@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import {
   Button, Combobox, ConfirmModal, EmptyState, FilterChips, IconBookmark, IconEdit, IconFileVideo, IconHeart, IconMonitor, IconMusic, IconPlay, IconPlus, IconTrash,
-  IconButton, IconCheck, ListRow, MediaRow, Menu, Modal, SegmentedControl, TextButton, TitleGrid, TitleTile, type ComboboxOption, type MenuItem,
+  BrowseLayout, IconButton, IconCheck, ListRow, MediaRow, Menu, Modal, SegmentedControl, TextButton, TitleGrid, TitleTile, Toolbar, ToolbarSpacer, type ComboboxOption,
+  type MenuItem,
 } from '@pastel-studio/react';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
@@ -278,7 +279,7 @@ function PlayedList({ list, history, onOpen }: { list: Played[]; history: Histor
     else days.push({ day, items: [p] });
   }
   return (
-    <>
+    <div className="mp-parts">
       {days.map((d) => (
         <section key={d.day} className="mp-section" aria-label={d.day}>
           <h3 className="mp-heading-sm">{d.day}</h3>
@@ -294,7 +295,7 @@ function PlayedList({ list, history, onOpen }: { list: Played[]; history: Histor
           <Button onClick={() => setMost(most + PAGE)}>{strings.mine.more}</Button>
         </div>
       ) : undefined}
-    </>
+    </div>
   );
 }
 
@@ -366,27 +367,38 @@ export function LibraryPage({ library }: { library: Library }) {
   if (opened) return <OpenWatchlist key={opened.id} list={opened} shelves={shelves} onOpen={openTitle} onBack={() => setList(null)} />;
 
   const head = (
-    <div className="mp-page-head">
-      <SegmentedControl
-        options={SECTIONS}
-        value={section}
-        onChange={(to) => {
-          keepInSections.current = !!document.activeElement?.closest('[data-mp-sections]');
-          setSection(to);
-        }}
-        ariaLabel={strings.mine.sectionsLabel}
-        data-mp-sections=""
-      />
-    </div>
+    <SegmentedControl
+      options={SECTIONS}
+      value={section}
+      onChange={(to) => {
+        keepInSections.current = !!document.activeElement?.closest('[data-mp-sections]');
+        setSection(to);
+      }}
+      ariaLabel={strings.mine.sectionsLabel}
+      data-mp-sections=""
+    />
   );
-  const page = (controls: ReactNode, content: ReactNode) => (
-    <div className="mp-page">
-      <div className="mp-page-controls">
-        {head}
-        {controls}
-      </div>
+  // Each section is a shelf (ux.md §6, the restyle): in the toolbar card the sections, with what acts on that section
+  // at their end, and its chips under them; the tiles, the rows or the list in the content card.
+  const page = (content: ReactNode, { end, chips }: { end?: ReactNode; chips?: ReactNode } = {}) => (
+    <BrowseLayout
+      label={strings.mine.sections[section]}
+      toolbar={
+        <div className="mp-toolbar-lines">
+          <div className="mp-toolbar-line">
+            {head}
+            {end ? <div className="mp-toolbar-end">{end}</div> : undefined}
+          </div>
+          {chips ? (
+            <Toolbar label={strings.mine.controls} className="mp-toolbar">
+              {chips}
+            </Toolbar>
+          ) : undefined}
+        </div>
+      }
+    >
       {content}
-    </div>
+    </BrowseLayout>
   );
   const titleTile = (t: WatchTitle) =>
     t.film ? (
@@ -426,16 +438,6 @@ export function LibraryPage({ library }: { library: Library }) {
   if (section === 'watchlists') {
     return page(
       watchlists.length > 0 ? (
-        <div className="mp-page-head">
-          <span className="mp-note">{strings.watchlists.count(watchlists.length)}</span>
-          <div className="mp-add mp-add--icons">
-            <IconButton label={strings.watchlists.new} surface={0} onClick={() => dialogs.create()}>
-              <IconPlus size={20} />
-            </IconButton>
-          </div>
-        </div>
-      ) : undefined,
-      watchlists.length > 0 ? (
         <TitleGrid aria-label={strings.mine.sections.watchlists}>{watchlists.map(listTile)}</TitleGrid>
       ) : (
         <EmptyState className="mp-player-empty">
@@ -443,6 +445,17 @@ export function LibraryPage({ library }: { library: Library }) {
           {newList}
         </EmptyState>
       ),
+      {
+        end:
+          watchlists.length > 0 ? (
+            <>
+              <span className="mp-note">{strings.watchlists.count(watchlists.length)}</span>
+              <IconButton label={strings.watchlists.new} surface={0} onClick={() => dialogs.create()}>
+                <IconPlus size={20} />
+              </IconButton>
+            </>
+          ) : undefined,
+      },
     );
   }
   if (section === 'collections' || section === 'labels') {
@@ -451,16 +464,6 @@ export function LibraryPage({ library }: { library: Library }) {
     const make = of ? organise.newCollection : organise.newLabel;
     const word = of ? strings.organise.newCollection : strings.organise.newLabel;
     return page(
-      count > 0 ? (
-        <div className="mp-page-head">
-          <span className="mp-note">{of ? strings.organise.countCollections(count) : strings.organise.countLabels(count)}</span>
-          <div className="mp-add mp-add--icons">
-            <IconButton label={word} surface={0} onClick={make}>
-              <IconPlus size={20} />
-            </IconButton>
-          </div>
-        </div>
-      ) : undefined,
       count > 0 ? (
         <TitleGrid shape="poster" aria-label={strings.mine.sections[section]}>{of ? collections.map(collectionTile) : org.labels.map(labelTile)}</TitleGrid>
       ) : (
@@ -471,13 +474,21 @@ export function LibraryPage({ library }: { library: Library }) {
           </Button>
         </EmptyState>
       ),
+      {
+        end:
+          count > 0 ? (
+            <>
+              <span className="mp-note">{of ? strings.organise.countCollections(count) : strings.organise.countLabels(count)}</span>
+              <IconButton label={word} surface={0} onClick={make}>
+                <IconPlus size={20} />
+              </IconButton>
+            </>
+          ) : undefined,
+      },
     );
   }
   if (section === 'saved') {
     return page(
-      <div className="mp-page-head">
-        <FilterChips options={SAVED} value={savedView} onChange={setSavedView} ariaLabel={strings.mine.sections.saved} />
-      </div>,
       savedView === 'titles' ? (
         titles.length > 0 ? (
           <TitleGrid shape="poster" aria-label={strings.mine.saved.titles}>
@@ -493,26 +504,16 @@ export function LibraryPage({ library }: { library: Library }) {
           <EmptyState>{strings.mine.noAlbums}</EmptyState>
         )
       ) : songs.length > 0 ? (
-        <SongsList songs={songs} label={strings.mine.liked} />
+        <SongsList songs={songs} label={strings.mine.liked} bare />
       ) : (
         <EmptyState>{strings.mine.noSongs}</EmptyState>
       ),
+      { chips: <FilterChips options={SAVED} value={savedView} onChange={setSavedView} ariaLabel={strings.mine.sections.saved} /> },
     );
   }
   if (section === 'history') {
     const rows = historyView === 'songs' ? heard : watched;
     return page(
-      <div className="mp-page-head">
-        <FilterChips options={HISTORY} value={historyView} onChange={setHistoryView} ariaLabel={strings.mine.sections.history} />
-        {historyView !== 'continuing' && (watched.length > 0 || heard.length > 0) ? <TextButton onClick={() => setClearing(true)}>{strings.mine.clear}</TextButton> : undefined}
-        <Modal isOpen={clearing} title={strings.mine.clearTitle} onClose={() => setClearing(false)} dismissible>
-          <ConfirmModal
-            message={strings.mine.clearMessage}
-            onConfirm={() => void clearHistory().catch((e) => notify(strings.playlists.failed(String(e)), 'error'))}
-            onClose={() => setClearing(false)}
-          />
-        </Modal>
-      </div>,
       historyView === 'continuing' ? (
         continuing.length > 0 ? (
           <TitleGrid shape="wide" aria-label={strings.mine.history.continuing}>
@@ -528,6 +529,22 @@ export function LibraryPage({ library }: { library: Library }) {
       ) : (
         <EmptyState>{historyView === 'songs' ? strings.mine.noHeard : strings.mine.noWatched}</EmptyState>
       ),
+      {
+        chips: (
+          <>
+            <FilterChips options={HISTORY} value={historyView} onChange={setHistoryView} ariaLabel={strings.mine.sections.history} />
+            <ToolbarSpacer />
+            {historyView !== 'continuing' && (watched.length > 0 || heard.length > 0) ? <TextButton onClick={() => setClearing(true)}>{strings.mine.clear}</TextButton> : undefined}
+            <Modal isOpen={clearing} title={strings.mine.clearTitle} onClose={() => setClearing(false)} dismissible>
+              <ConfirmModal
+                message={strings.mine.clearMessage}
+                onConfirm={() => void clearHistory().catch((e) => notify(strings.playlists.failed(String(e)), 'error'))}
+                onClose={() => setClearing(false)}
+              />
+            </Modal>
+          </>
+        ),
+      },
     );
   }
 
@@ -537,7 +554,6 @@ export function LibraryPage({ library }: { library: Library }) {
     then?.();
   };
   return page(
-    undefined,
     nothing ? (
       <EmptyState className="mp-player-empty">
         <p>{strings.pages.playlists.empty}</p>

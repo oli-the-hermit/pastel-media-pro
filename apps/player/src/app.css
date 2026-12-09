@@ -592,13 +592,6 @@ body {
   color: var(--ps-text-2);
 }
 
-/* The name of a label's or a collection's page, with what acts on it beside it. */
-.mp-organised-head {
-  display: flex;
-  align-items: center;
-  gap: var(--ps-space-8);
-}
-
 /* A menu among a selection bar's actions: the sort's quiet trigger, in its place in the row. */
 .mp-bar-menu {
   margin-inline-start: 0;
@@ -1051,15 +1044,6 @@ body {
   justify-content: space-between;
   gap: var(--ps-space-12);
 }
-/* What a shelf is narrowed by: the chips that choose one, then a chip for each further filter. They wrap together. */
-.mp-filters {
-  display: flex;
-  flex: 1 1 auto;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--ps-space-8);
-  min-width: 0;
-}
 
 .mp-page-head > .mp-search {
   flex: 1 1 240px;
@@ -1108,6 +1092,42 @@ body {
 .mp-sort.is-active {
   background: var(--ps-surface-2);
   color: var(--ps-text-1);
+}
+
+/* A shelf's toolbar (ux.md §6, the restyle): the search at Studio Pro's width. */
+.mp-toolbar { gap: var(--ps-space-12); }
+.mp-toolbar > .mp-search { flex: 0 1 300px; min-width: 200px; }
+/* A toolbar card in lines (Streaming, the Library): the sections with the search and what acts on the library at
+   their end, then the categories, then the chips with the tile size and the sort at their end. */
+.mp-toolbar-lines {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-12);
+}
+.mp-toolbar-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ps-space-12);
+}
+.mp-toolbar-end {
+  display: flex;
+  align-items: center;
+  gap: var(--ps-space-12);
+  margin-inline-start: auto;
+}
+.mp-toolbar-end > .mp-search { flex: 0 1 300px; width: 300px; min-width: 200px; }
+/* Parts of a shelf's content, each under its own small heading (a day of the history, a label's films and series). */
+.mp-parts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-24);
+  min-width: 0;
+}
+/* The tile size and the sort stay together at the end, also when the chips before them take a line of their own. */
+.mp-toolbar > .mp-toolbar-tail {
+  gap: var(--ps-space-12);
+  margin-inline-start: auto;
 }
 
 /* Songs as a list, on a card like an album's. */

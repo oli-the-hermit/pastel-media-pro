@@ -24,6 +24,7 @@ export const strings = {
   },
   streaming: {
     viewsLabel: 'Streaming views',
+    controls: 'Shelf controls',
     views: {
       home: { label: 'Home', empty: 'What you watched last and what is new in your library will show here.' },
       movies: { label: 'Movies', empty: 'Your films will live here.' },
@@ -90,6 +91,7 @@ export const strings = {
   /** Films that belong together, as TMDB has them: a row on Home, and a page of their own. */
   sagas: {
     one: 'Saga',
+    controls: 'Saga controls',
     row: 'Sagas',
     films: (n: number) => (n === 1 ? '1 film' : `${n} films`),
     watched: (n: number, of: number) => (n === of ? 'All watched' : `${n} of ${of} watched`),
@@ -464,6 +466,7 @@ export const strings = {
     variousArtists: 'Various artists',
     noAlbum: 'Songs without an album',
     viewsLabel: 'Music views',
+    controls: 'Music controls',
     views: { songs: 'Songs', albums: 'Albums', artists: 'Artists' },
     search: 'Search songs, albums, artists',
     /** The headings in the search's suggestions. */
@@ -480,6 +483,7 @@ export const strings = {
   /** The Library page: what a person made and kept. */
   mine: {
     sectionsLabel: 'Library sections',
+    controls: 'Section controls',
     sections: { overview: 'Overview', watchlists: 'Watchlists', collections: 'Collections', labels: 'Labels', playlists: 'Playlists', saved: 'Saved', history: 'History' },
     saved: { titles: 'Films & series', albums: 'Albums', songs: 'Liked songs' },
     history: { continuing: 'Continue watching', videos: 'Watched', songs: 'Listened to' },
@@ -531,6 +535,7 @@ export const strings = {
   },
   /** A person's own labels and collections (as Pastel Studio Pro's). TMDB's film groups are "sagas", not collections. */
   organise: {
+    controls: 'Page controls',
     labels: 'Labels',
     collections: 'Collections',
     label: 'Label',
