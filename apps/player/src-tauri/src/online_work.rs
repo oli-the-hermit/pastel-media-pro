@@ -14,7 +14,7 @@ use crate::tmdb::{Kind, Omdb, Tmdb};
 use rusqlite::{params, Connection};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -168,6 +168,44 @@ pub fn announce(app: &AppHandle) {
     let _ = app.emit("library://changed", ());
 }
 
+/// TMDB's terms: nothing of theirs is kept longer than six months. Checked once the library is first opened, whether
+/// lookups are on or not (data kept while they were on must still go), and once a day after while the app is open.
+pub fn keep_terms(app: &AppHandle) {
+    static STARTED: AtomicBool = AtomicBool::new(false);
+    if STARTED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let app = app.clone();
+    let _ = std::thread::Builder::new().name("tmdb-terms".into()).spawn(move || {
+        let mut last = i64::MIN;
+        loop {
+            let now = crate::db::now();
+            if now.saturating_sub(last) >= lookup::DAY {
+                if let Ok(conn) = app.state::<Db>().another() {
+                    last = now;
+                    if enforce_terms(&conn, &images_dir(&app), now) > 0 {
+                        crate::art::forget(&app);
+                        announce(&app);
+                    }
+                }
+            }
+            // Wall-clock time is checked often: a computer that slept through the day still counts it.
+            std::thread::sleep(Duration::from_secs(3600));
+        }
+    });
+}
+
+/// One check of TMDB's terms: pictures kept before they were dated are dated, what is too old goes, and the
+/// pictures nothing shows any more leave the disk. How many rows went or changed.
+pub(crate) fn enforce_terms(conn: &Connection, cache: &Path, now: i64) -> usize {
+    lookup::date_pictures(conn, cache);
+    let gone = lookup::purge(conn, cache, now);
+    if gone > 0 {
+        crate::cache::sweep(conn, cache);
+    }
+    gone
+}
+
 /// Everything waiting is dropped and may be asked again (a key, a language or a folder's switch changed).
 pub fn start_over(app: &AppHandle) {
     let state = app.state::<Lookups>();
@@ -268,10 +306,6 @@ fn worker(app: AppHandle) {
     let cache = images_dir(&app);
     let http = Http::new();
     let mut conn: Option<Connection> = app.state::<Db>().another().ok();
-    // What TMDB's terms let no one keep goes first.
-    if conn.as_ref().is_some_and(|c| lookup::purge(c, crate::db::now()) > 0) {
-        announce(&app);
-    }
     let mut omdb: Option<Omdb> = None;
     let (mut found, mut misses, mut announced) = (0usize, 0u32, Instant::now());
     loop {

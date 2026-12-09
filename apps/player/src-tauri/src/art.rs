@@ -248,8 +248,8 @@ pub fn fetch(conn: &Connection, cache: &Path, tmdb: &Tmdb, want: &Want) -> Resul
     let size = write(cache, &hash, kind, &bytes, &img, ext).ok_or_else(unreadable)?;
     let stored = |e: rusqlite::Error| Failure::Other(e.to_string());
     conn.execute(
-        "INSERT INTO images(hash, kind, path, w, h, bytes, last_used_at, origin, remote) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'tmdb', ?8)
-         ON CONFLICT(hash) DO UPDATE SET last_used_at = excluded.last_used_at",
+        "INSERT INTO images(hash, kind, path, w, h, bytes, last_used_at, origin, remote, fetched_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'tmdb', ?8, ?7)
+         ON CONFLICT(hash) DO UPDATE SET last_used_at = excluded.last_used_at, fetched_at = excluded.fetched_at",
         params![hash, kind, cache.join(format!("{hash}.{ext}")).to_string_lossy(), img.width(), img.height(), size as i64, db::now(), format!("{}{}", want.role, want.path)],
     )
     .map_err(stored)?;

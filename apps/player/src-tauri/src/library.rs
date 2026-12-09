@@ -410,6 +410,7 @@ pub fn ensure_ready(app: &AppHandle) -> Result<(), String> {
     }
     state.ready.store(true, Ordering::SeqCst);
     refresh_places(app);
+    crate::online_work::keep_terms(app);
     Ok(())
 }
 
