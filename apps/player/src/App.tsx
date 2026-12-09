@@ -40,6 +40,7 @@ const PROFILE = { name: strings.account.defaultName };
 
 // The test build's "Project status" page (shell/pages.tsx): its own chunk, and nothing of it in any other build.
 const ProjectStatus = import.meta.env.VITE_PROJECT_STATUS ? lazy(() => import('./status/ProjectStatusPage')) : null;
+const ProjectLogs = import.meta.env.VITE_PROJECT_STATUS ? lazy(() => import('./status/LogsPage')) : null;
 
 interface PageContentProps {
   page: PageKey;
@@ -50,6 +51,7 @@ interface PageContentProps {
 
 function PageContent({ page, library, onOpenFiles, onLeaveVideo }: PageContentProps) {
   if (page === 'status') return ProjectStatus ? <Suspense fallback={<EmptyState>{strings.library.reading}</EmptyState>}><ProjectStatus /></Suspense> : null;
+  if (page === 'logs') return ProjectLogs ? <Suspense fallback={<EmptyState>{strings.library.reading}</EmptyState>}><ProjectLogs /></Suspense> : null;
   if (page === 'player') return <PlayerPage library={library} onOpenFiles={onOpenFiles} onLeaveVideo={onLeaveVideo} />;
   // Nothing to read yet: the media pages ask for one folder (ux.md, "capture before organising").
   if ((page === 'music' || page === 'streaming') && library && isEmptyLibrary(library)) return <NoFolders preset={page === 'music' ? 'music' : 'movies'} />;
@@ -255,7 +257,7 @@ function Main({ launchedWithFiles }: { launchedWithFiles: boolean }) {
         }
       >
         {pages.map(({ key }) => (
-          <AppShellPage key={key} active={key === page} fill={(key === 'player' && video) || key === 'status'} data-mp-page={key === page ? 'active' : 'idle'} {...(key === 'player' ? {} : arrows)}>
+          <AppShellPage key={key} active={key === page} fill={(key === 'player' && video) || key === 'status' || key === 'logs'} data-mp-page={key === page ? 'active' : 'idle'} {...(key === 'player' ? {} : arrows)}>
             <PageContent page={key} library={library} onOpenFiles={openFiles} onLeaveVideo={leaveVideo} />
           </AppShellPage>
         ))}

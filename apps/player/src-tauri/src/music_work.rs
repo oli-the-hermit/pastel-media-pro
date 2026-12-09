@@ -288,7 +288,13 @@ fn worker(app: AppHandle) {
             continue;
         };
         let ctx = Ctx { conn: db, mb: &mb };
+        let began = Instant::now();
         let outcome = if job.credits_only { music_lookup::credits_again(&ctx, &job.key) } else { music_lookup::album(&ctx, &job.key, &job.mine, &job.ids, job.want_genres) };
+        dev_span!("online", if job.credits_only { "MusicBrainz credits" } else { "MusicBrainz album" }, began, None);
+        #[cfg(debug_assertions)]
+        if let Err(e) = &outcome {
+            dev_log!(Warn, "online", "MusicBrainz lookup of {}: {e:?}", job.key);
+        }
         found += (outcome == Ok(Kept::Whole)) as usize;
         let next = online_work::then(&outcome, &mut misses);
         let current = || state.round.load(Ordering::SeqCst) == round;

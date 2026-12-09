@@ -129,6 +129,16 @@ impl Drop for Permit<'_> {
         t.slowest_ms = t.slowest_ms.max(took);
         t.waited_ms += self.waited.as_secs_f64() * 1000.0;
         drop(s);
+        // The Logs page of a debug build: each piece of work, by its kind.
+        #[cfg(debug_assertions)]
+        {
+            let area = match self.kind {
+                "frames" | "scrub" => "pictures",
+                "import" => "library",
+                _ => "files",
+            };
+            dev_span!(area, self.kind, self.began, None);
+        }
         self.scheduler.turn.notify_all();
     }
 }
