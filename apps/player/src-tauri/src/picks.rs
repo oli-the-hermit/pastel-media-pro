@@ -228,8 +228,8 @@ pub fn keep(conn: &Connection, cache: &Path, role: &str, img: DynamicImage, from
     let hash = h.finalize().to_hex()[..32].to_string();
     let size = art::write(cache, &hash, role, &bytes, &img, ext)?;
     conn.execute(
-        "INSERT INTO images(hash, kind, path, w, h, bytes, last_used_at, origin, remote) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pick', ?8)
-         ON CONFLICT(hash) DO UPDATE SET last_used_at = excluded.last_used_at",
+        "INSERT INTO images(hash, kind, path, w, h, bytes, last_used_at, origin, remote, fetched_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pick', ?8, ?7)
+         ON CONFLICT(hash) DO UPDATE SET last_used_at = excluded.last_used_at, fetched_at = excluded.fetched_at",
         params![hash, role, cache.join(format!("{hash}.{ext}")).to_string_lossy(), img.width(), img.height(), size as i64, db::now(), from],
     )
     .ok()?;
@@ -675,7 +675,7 @@ mod tests {
         let mine = keep(&conn, &cache, "backdrop", picture(64, 36, 90, false), "own", None).unwrap();
         pick(&conn, &cache, None, &lib, &matrix, "backdrop", &Source::Made { hash: mine.hash.clone() }).unwrap();
 
-        assert!(lookup::purge(&conn, db::now() + 190 * lookup::DAY) > 0);
+        assert!(lookup::purge(&conn, &cache, db::now() + 190 * lookup::DAY) > 0);
         let edits = edits::of_files(&conn, &[1]).unwrap();
         assert_eq!((edits["poster"].value.clone(), edits["poster"].source.as_deref(), edits["backdrop"].value.as_ref()), (None, Some("tmdb:/other.jpg"), Some(&mine.hash)));
         conn.execute("UPDATE images SET last_used_at = 1", []).unwrap();

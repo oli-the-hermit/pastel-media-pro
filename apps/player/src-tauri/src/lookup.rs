@@ -47,8 +47,8 @@ pub fn keep_picture(conn: &Connection, cache: &Path, bytes: &[u8], kind: &str, r
     let file = cache.join(format!("{hash}.jpg"));
     let size = crate::art::write(cache, &hash, kind, &jpeg, &img, "jpg")?;
     conn.execute(
-        "INSERT INTO images(hash, kind, path, w, h, bytes, last_used_at, origin, remote) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'tmdb', ?8)
-         ON CONFLICT(hash) DO UPDATE SET last_used_at = excluded.last_used_at, remote = excluded.remote",
+        "INSERT INTO images(hash, kind, path, w, h, bytes, last_used_at, origin, remote, fetched_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'tmdb', ?8, ?7)
+         ON CONFLICT(hash) DO UPDATE SET last_used_at = excluded.last_used_at, remote = excluded.remote, fetched_at = excluded.fetched_at",
         params![hash, kind, file.to_string_lossy(), img.width(), img.height(), size as i64, db::now(), remote],
     )
     .ok()?;
@@ -80,9 +80,11 @@ impl<'a, 'b> Extras<'a, 'b> {
         if self.offline {
             return None;
         }
-        // A refresh finds most pictures here already.
+        // A refresh finds most pictures here already; one near its six months is fetched again (`REFETCH_DAYS`).
         let remote = format!("{size}{path}");
-        let here: Option<String> = self.ctx.conn.query_row("SELECT hash FROM images WHERE remote = ?1 AND kind = ?2", params![remote, kind], |r| r.get(0)).optional().ok().flatten();
+        let fresh = db::now() - REFETCH_DAYS * DAY;
+        let here: Option<String> =
+            self.ctx.conn.query_row("SELECT hash FROM images WHERE remote = ?1 AND kind = ?2 AND fetched_at >= ?3", params![remote, kind, fresh], |r| r.get(0)).optional().ok().flatten();
         if let Some(hash) = here.filter(|h| self.ctx.cache.join(format!("{h}.jpg")).is_file()) {
             let _ = self.ctx.conn.execute("UPDATE images SET last_used_at = ?2 WHERE hash = ?1", params![hash, db::now()]);
             return Some(hash);
@@ -138,6 +140,8 @@ pub const DAY: i64 = 86_400;
 const REFRESH_DAYS: i64 = 30;
 const RUNNING_DAYS: i64 = 7;
 pub const KEEP_DAYS: i64 = 180;
+/// A picture of TMDB's is fetched again on a refresh once it is this old, so it is renewed well before it must go.
+pub const REFETCH_DAYS: i64 = 150;
 
 /// What a lookup came to, as it is written down.
 #[derive(Default)]
@@ -206,11 +210,36 @@ pub fn doc(conn: &Connection, kind: Kind, id: u64) -> Option<Title> {
     serde_json::from_str(&json).ok()
 }
 
-/// Nothing of TMDB's is kept longer than its terms allow: what could not be asked again in six months goes, words and
-/// pictures. Which title it is (the number) stays, so it comes back when TMDB can be asked.
-pub fn purge(conn: &Connection, now: i64) -> usize {
+/// TMDB's pictures, and the person's picks of them, that are as old as TMDB's terms allow (or not dated yet).
+const STALE_PICTURES: &str = "SELECT hash FROM images WHERE (origin = 'tmdb' OR (origin = 'pick' AND remote LIKE 'tmdb:%'))
+       AND (fetched_at IS NULL OR fetched_at < ?1)";
+
+/// Dates TMDB's pictures kept before `images.fetched_at` was: by their file's own time (it was written when the
+/// picture came), else as old as can be. Once for each; how many.
+pub fn date_pictures(conn: &Connection, cache: &Path) -> usize {
+    let undated: Vec<(String, String)> = conn
+        .prepare("SELECT hash, path FROM images WHERE fetched_at IS NULL AND (origin = 'tmdb' OR (origin = 'pick' AND remote LIKE 'tmdb:%'))")
+        .and_then(|mut st| st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map(|m| m.flatten().collect()))
+        .unwrap_or_default();
+    for (hash, path) in &undated {
+        let file = [Path::new(path).to_path_buf(), cache.join(format!("{hash}.jpg")), cache.join(format!("{hash}.png"))].into_iter().find(|f| f.is_file());
+        let at = file
+            .and_then(|f| std::fs::metadata(f).ok())
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_secs() as i64);
+        let _ = conn.execute("UPDATE images SET fetched_at = ?2 WHERE hash = ?1", params![hash, at]);
+    }
+    undated.len()
+}
+
+/// Nothing of TMDB's is kept longer than its terms allow (six months): words that could not be asked again in time
+/// go, and so does any picture of theirs fetched that long ago (a title's, a logo, a face, a person's pick of one),
+/// file and all. Which title it is (the number) stays, and which picture a pick was, so they come back when TMDB can
+/// be asked. How many rows went or changed.
+pub fn purge(conn: &Connection, cache: &Path, now: i64) -> usize {
     let before = now - KEEP_DAYS * DAY;
-    let mut gone = 0;
+    let mut gone = purge_pictures(conn, cache, before);
     for sql in [
         "DELETE FROM credits WHERE EXISTS (SELECT 1 FROM tmdb_docs d WHERE d.kind = credits.kind AND d.id = credits.title AND d.sub = '' AND d.fetched_at < ?1)",
         "DELETE FROM tmdb_docs WHERE fetched_at < ?1",
@@ -229,6 +258,54 @@ pub fn purge(conn: &Connection, now: i64) -> usize {
     }
     let _ = conn.execute("DELETE FROM people WHERE id NOT IN (SELECT person FROM credits)", []);
     gone
+}
+
+/// The pictures part of `purge`: whatever shows a stale picture lets go of it, and its title is asked again (TMDB's
+/// answer brings it back, fetched anew); a pick keeps its source for `picks::restore`; the art of a page comes back
+/// when the page is opened.
+fn purge_pictures(conn: &Connection, cache: &Path, before: i64) -> usize {
+    let stale: Vec<String> = conn
+        .prepare(STALE_PICTURES)
+        .and_then(|mut st| st.query_map([before], |r| r.get::<_, String>(0)).map(|m| m.flatten().collect()))
+        .unwrap_or_default();
+    if stale.is_empty() {
+        return 0;
+    }
+    let ok = conn
+        .execute_batch(&format!(
+            "CREATE TEMP TABLE IF NOT EXISTS stale_pictures(hash TEXT PRIMARY KEY); DELETE FROM temp.stale_pictures;
+             INSERT INTO temp.stale_pictures(hash) {};",
+            STALE_PICTURES.replace("?1", &before.to_string())
+        ))
+        .is_ok();
+    if !ok {
+        return 0;
+    }
+    const S: &str = "SELECT hash FROM temp.stale_pictures";
+    let _ = conn.execute_batch(&format!(
+        "UPDATE lookups SET tried_at = 0 WHERE kind = 'movie' AND state IN ('matched', 'chosen') AND external_id IS NOT NULL
+           AND key IN (SELECT CAST(file_id AS TEXT) FROM videos WHERE poster IN ({S}) OR backdrop IN ({S}) OR still IN ({S}));
+         UPDATE lookups SET tried_at = 0 WHERE kind = 'show' AND state IN ('matched', 'chosen') AND external_id IS NOT NULL
+           AND key IN (SELECT key FROM shows WHERE poster IN ({S}) OR backdrop IN ({S}));
+         UPDATE lookups SET tried_at = 0 WHERE kind = 'movie' AND state IN ('matched', 'chosen') AND external_id IS NOT NULL
+           AND key IN (SELECT CAST(file_id AS TEXT) FROM file_edits WHERE field IN ('poster', 'backdrop', 'logo', 'still') AND value IN ({S}));
+         UPDATE lookups SET tried_at = 0 WHERE kind = 'show' AND state IN ('matched', 'chosen') AND external_id IS NOT NULL
+           AND key IN (SELECT key FROM series_edits WHERE field IN ('poster', 'backdrop', 'logo', 'still') AND value IN ({S}));
+         UPDATE videos SET poster = NULL WHERE poster IN ({S});
+         UPDATE videos SET backdrop = NULL WHERE backdrop IN ({S});
+         UPDATE videos SET still = NULL WHERE still IN ({S});
+         UPDATE shows SET poster = NULL WHERE poster IN ({S});
+         UPDATE shows SET backdrop = NULL WHERE backdrop IN ({S});
+         UPDATE file_edits SET value = NULL WHERE field IN ('poster', 'backdrop', 'logo', 'still') AND value IN ({S});
+         UPDATE series_edits SET value = NULL WHERE field IN ('poster', 'backdrop', 'logo', 'still') AND value IN ({S});
+         DELETE FROM art WHERE hash IN ({S});
+         DELETE FROM images WHERE hash IN ({S});
+         DELETE FROM temp.stale_pictures;"
+    ));
+    for hash in &stale {
+        crate::art::remove(cache, hash);
+    }
+    stale.len()
 }
 
 /// A matched title is asked again, by the id it was matched with: its pictures were lost, or a language changed.
@@ -1109,11 +1186,86 @@ mod tests {
         assert!(row(&conn).2, "the person said it is right");
 
         // Six months on, with no way to ask: TMDB's words and pictures go, the number stays, and it is asked again
-        assert_eq!(purge(&conn, db::now() + 100 * DAY), 0);
-        assert!(purge(&conn, db::now() + 190 * DAY) > 0);
+        assert_eq!(purge(&conn, &cache, db::now() + 100 * DAY), 0);
+        assert!(purge(&conn, &cache, db::now() + 190 * DAY) > 0);
         let left: i64 = conn.query_row("SELECT (SELECT count(*) FROM tmdb_docs) + (SELECT count(*) FROM metadata WHERE source = 'tmdb') + (SELECT count(*) FROM shows WHERE source = 'tmdb')", [], |r| r.get(0)).unwrap();
         assert_eq!(left, 0);
         assert_eq!(state_of(&conn, "show", "dark"), ("matched".into(), Some("tmdb:70523".into()), 0));
+        std::fs::remove_dir_all(cache).ok();
+    }
+
+    fn pictures(conn: &Connection) -> Vec<String> {
+        conn.prepare("SELECT hash FROM images WHERE origin = 'tmdb' ORDER BY hash").unwrap().query_map([], |r| r.get(0)).unwrap().flatten().collect()
+    }
+
+    #[test]
+    fn a_picture_kept_through_refreshes_still_goes_after_six_months_and_is_fetched_anew_before() {
+        let (conn, cache) = library("pictures-age");
+        let fake = services();
+        let http = Http::new();
+        let tmdb = Tmdb { http: &http, base: fake.url.clone(), images: format!("{}/img", fake.url), key: "k".into(), language: "en-US".into() };
+        let ctx = Ctx { conn: &conn, cache: &cache, http: &http, tmdb: &tmdb, omdb: None };
+        assert_eq!(movie(&ctx, 1, "The Matrix", Some(1999)), Ok(Kept::Whole));
+        let kept = pictures(&conn);
+        assert_eq!(kept.len(), 2);
+        let fetched: i64 = conn.query_row("SELECT min(fetched_at) FROM images WHERE origin = 'tmdb'", [], |r| r.get(0)).unwrap();
+        assert!(fetched >= db::now() - 5);
+
+        // The words were refreshed a day ago, but the pictures came 190 days ago: they go, files and all
+        conn.execute("UPDATE images SET fetched_at = ?1 WHERE origin = 'tmdb'", [db::now() - 190 * DAY]).unwrap();
+        assert_eq!(purge(&conn, &cache, db::now()), 2);
+        assert!(pictures(&conn).is_empty());
+        assert!(kept.iter().all(|h| !cache.join(format!("{h}.jpg")).exists()));
+        let (poster, backdrop): (Option<String>, Option<String>) = conn.query_row("SELECT poster, backdrop FROM videos WHERE file_id = 1", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!((poster, backdrop), (None, None));
+        assert_eq!(state_of(&conn, "movie", "1"), ("matched".into(), Some("tmdb:603".into()), 0), "asked again, by its number");
+        let words: i64 = conn.query_row("SELECT count(*) FROM metadata WHERE source = 'tmdb'", [], |r| r.get(0)).unwrap();
+        assert_eq!(words, 1, "words asked a day ago stay");
+
+        // Asked again, they come back dated today
+        assert_eq!(movie(&ctx, 1, "The Matrix", Some(1999)), Ok(Kept::Whole));
+        assert_eq!(pictures(&conn), kept);
+
+        // A refresh reuses a picture fetched lately, and fetches one near its six months again
+        conn.execute("UPDATE images SET fetched_at = ?1 WHERE origin = 'tmdb'", [db::now() - 100 * DAY]).unwrap();
+        let asked = fake.asked().len();
+        assert_eq!(movie(&ctx, 1, "The Matrix", Some(1999)), Ok(Kept::Whole));
+        assert!(!fake.asked()[asked..].iter().any(|a| a.contains("/img/")));
+        conn.execute("UPDATE images SET fetched_at = ?1 WHERE origin = 'tmdb'", [db::now() - 160 * DAY]).unwrap();
+        let asked = fake.asked().len();
+        assert_eq!(movie(&ctx, 1, "The Matrix", Some(1999)), Ok(Kept::Whole));
+        assert_eq!(fake.asked()[asked..].iter().filter(|a| a.contains("/img/")).count(), 2);
+        let oldest: i64 = conn.query_row("SELECT min(fetched_at) FROM images WHERE origin = 'tmdb'", [], |r| r.get(0)).unwrap();
+        assert!(oldest >= db::now() - 5, "fetched anew, the clock starts again");
+        std::fs::remove_dir_all(cache).ok();
+    }
+
+    #[test]
+    fn a_pages_art_goes_after_six_months_and_pictures_from_before_are_dated_by_their_files() {
+        let (conn, cache) = library("art-age");
+        std::fs::write(cache.join("old.png"), b"x").unwrap();
+        std::fs::write(cache.join("new.jpg"), b"x").unwrap();
+        std::fs::write(cache.join("mine.jpg"), b"x").unwrap();
+        conn.execute_batch(
+            "INSERT INTO images(hash, kind, path, w, h, bytes, last_used_at, origin, remote, fetched_at) VALUES
+               ('old', 'logo', '', 1, 1, 1, 1, 'tmdb', 'logo/l.png', NULL),
+               ('new', 'face', '', 1, 1, 1, 1, 'tmdb', 'face/f.jpg', NULL),
+               ('gone', 'full', '', 1, 1, 1, 1, 'tmdb', 'backdrop/g.jpg', NULL),
+               ('mine', 'logo', '', 1, 1, 1, 1, 'pick', 'own', NULL);
+             INSERT INTO art(kind, id, role, hash, tone) VALUES ('movie', 603, 'logo', 'old', 'light'), ('person', 6384, 'face', 'new', NULL), ('movie', 603, 'backdrop', 'gone', NULL);",
+        )
+        .unwrap();
+        // Before they were dated: by the file's time; with no file, as old as can be. A person's own pick has no date to keep.
+        assert_eq!(date_pictures(&conn, &cache), 3);
+        let at = |hash: &str| -> Option<i64> { conn.query_row("SELECT fetched_at FROM images WHERE hash = ?1", [hash], |r| r.get(0)).unwrap() };
+        assert!(at("new").unwrap() >= db::now() - 60);
+        assert_eq!((at("gone"), at("mine")), (Some(0), None));
+        conn.execute("UPDATE images SET fetched_at = ?1 WHERE hash = 'old'", [db::now() - 200 * DAY]).unwrap();
+
+        assert_eq!(purge(&conn, &cache, db::now()), 2);
+        let art: Vec<String> = conn.prepare("SELECT hash FROM art").unwrap().query_map([], |r| r.get(0)).unwrap().flatten().collect();
+        assert_eq!(art, ["new"]);
+        assert!(!cache.join("old.png").exists() && cache.join("new.jpg").exists() && cache.join("mine.jpg").exists());
         std::fs::remove_dir_all(cache).ok();
     }
 

@@ -744,7 +744,7 @@ mod tests {
         assert!(facts(&conn, &lib, None)[0].unread, "its ids are read before it is asked about");
         drop(conn);
         // The library as it was is kept beside it
-        let copy = Connection::open(dir.join("library-before-022.db")).unwrap();
+        let copy = Connection::open(dir.join("library-before-023.db")).unwrap();
         assert_eq!(copy.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 21);
         drop(copy);
         std::fs::remove_dir_all(&dir).ok();
