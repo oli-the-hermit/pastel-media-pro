@@ -91,6 +91,7 @@ export const strings = {
   /** Films that belong together, as TMDB has them: a row on Home, and a page of their own. */
   sagas: {
     one: 'Saga',
+    controls: 'Saga controls',
     row: 'Sagas',
     films: (n: number) => (n === 1 ? '1 film' : `${n} films`),
     watched: (n: number, of: number) => (n === of ? 'All watched' : `${n} of ${of} watched`),
@@ -534,6 +535,7 @@ export const strings = {
   },
   /** A person's own labels and collections (as Pastel Studio Pro's). TMDB's film groups are "sagas", not collections. */
   organise: {
+    controls: 'Page controls',
     labels: 'Labels',
     collections: 'Collections',
     label: 'Label',

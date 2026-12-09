@@ -1,5 +1,7 @@
 import { useMemo, type ButtonHTMLAttributes } from 'react';
-import { EmptyState, IconEdit, IconLayers, IconPin, IconTag, IconTrash, Menu, TextButton, TitleTile, tidyMenuItems, type MenuItem } from '@pastel-studio/react';
+import {
+  BrowseLayout, EmptyState, IconEdit, IconLayers, IconPin, IconTag, IconTrash, Menu, TextButton, TitleTile, Toolbar, ToolbarSpacer, tidyMenuItems, type MenuItem,
+} from '@pastel-studio/react';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
 import type { Play } from './history';
@@ -83,35 +85,44 @@ export function OrganisedPage({ by, shelves, history, onOpenFilm, onOpenSeries, 
     { key: 'clip', count: found.clips.length, grid: <VideoGrid videos={found.clips} history={history} label={strings.streaming.kinds.clip} onOpen={onOpenFilm} selecting={selecting} /> },
   ].filter((p) => p.count > 0) as { key: 'film' | 'series' | 'clip'; count: number; grid: JSX.Element }[];
 
+  // A shelf (ux.md §6, the restyle): Back, then Select and the menu of the label or the collection, in the toolbar
+  // card; what it is, its name and its titles in the content card.
   return (
-    <div className="mp-page">
-      <div>
-        <TextButton onClick={onBack} autoFocus data-back>
-          {backLabel}
-        </TextButton>
-      </div>
-      <header className="mp-saga">
-        <p className="mp-saga-kind">{label !== undefined ? strings.organise.label : strings.organise.collection}</p>
-        <div className="mp-organised-head">
-          <h2>{name}</h2>
-          {listed.length > 0 ? <SelectButton selecting={selecting} /> : undefined}
-          <Menu align="start" ariaLabel={strings.organise.menuOf(name)} items={menu} triggerSurface={0} />
+    <>
+      <BrowseLayout
+        label={name}
+        toolbar={
+          <Toolbar label={strings.organise.controls} className="mp-toolbar">
+            <TextButton onClick={onBack} autoFocus data-back>
+              {backLabel}
+            </TextButton>
+            <ToolbarSpacer />
+            {listed.length > 0 ? <SelectButton selecting={selecting} /> : undefined}
+            <Menu align="end" ariaLabel={strings.organise.menuOf(name)} items={menu} triggerSurface={0} />
+          </Toolbar>
+        }
+      >
+        <div className="mp-parts">
+          <header className="mp-saga">
+            <p className="mp-saga-kind">{label !== undefined ? strings.organise.label : strings.organise.collection}</p>
+            <h2>{name}</h2>
+            <p className="mp-person-facts">{[strings.videos.titles(listed.length), collection?.pinned ? strings.organise.pinned : ''].filter(Boolean).join(' · ')}</p>
+          </header>
+          {listed.length === 0 ? (
+            <EmptyState>{label !== undefined ? strings.organise.emptyLabel : strings.organise.emptyCollection}</EmptyState>
+          ) : parts.length === 1 ? (
+            parts[0].grid
+          ) : (
+            parts.map((p) => (
+              <section key={p.key} className="mp-section" aria-label={strings.streaming.kinds[p.key]}>
+                <h3 className="mp-heading-sm">{strings.streaming.kinds[p.key]}</h3>
+                {p.grid}
+              </section>
+            ))
+          )}
         </div>
-        <p className="mp-person-facts">{[strings.videos.titles(listed.length), collection?.pinned ? strings.organise.pinned : ''].filter(Boolean).join(' · ')}</p>
-      </header>
-      {listed.length === 0 ? (
-        <EmptyState>{label !== undefined ? strings.organise.emptyLabel : strings.organise.emptyCollection}</EmptyState>
-      ) : parts.length === 1 ? (
-        parts[0].grid
-      ) : (
-        parts.map((p) => (
-          <section key={p.key} className="mp-section" aria-label={strings.streaming.kinds[p.key]}>
-            <h3 className="mp-heading-sm">{strings.streaming.kinds[p.key]}</h3>
-            {p.grid}
-          </section>
-        ))
-      )}
+      </BrowseLayout>
       <SelectionActions selecting={selecting} />
-    </div>
+    </>
   );
 }

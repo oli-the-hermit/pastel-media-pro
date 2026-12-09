@@ -592,13 +592,6 @@ body {
   color: var(--ps-text-2);
 }
 
-/* The name of a label's or a collection's page, with what acts on it beside it. */
-.mp-organised-head {
-  display: flex;
-  align-items: center;
-  gap: var(--ps-space-8);
-}
-
 /* A menu among a selection bar's actions: the sort's quiet trigger, in its place in the row. */
 .mp-bar-menu {
   margin-inline-start: 0;
