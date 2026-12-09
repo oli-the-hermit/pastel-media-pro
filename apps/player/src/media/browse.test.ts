@@ -66,7 +66,7 @@ describe('The filters of a shelf', () => {
       { value: '1970', label: strings.browse.decade('1970'), count: 2 },
     ]);
     expect(options.score.map((o) => [o.value, o.count])).toEqual([['8', 3], ['7', 2]]);
-    expect(options.picture.map((o) => [o.label, o.count])).toEqual([['4K', 2], ['Full HD', 2], ['HD', 1], ['SD', 1], ['HDR', 2]]);
+    expect(options.picture.map((o) => [o.label, o.count])).toEqual([['Ultra HD', 2], ['Full HD', 2], ['HD', 1], ['SD', 1], ['High dynamic range', 2]]);
     expect(options.age.map((o) => [o.value, o.count])).toEqual([['PG', 1], ['R', 3]]);
     // With a decade chosen the others count within it; the decade's own counts stay what choosing each would give
     const nineties = filterOptions(FILMS, only({ decade: ['1990'] }));

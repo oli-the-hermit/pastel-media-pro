@@ -10,7 +10,7 @@ export const strings = {
     player: { label: 'Player', empty: 'Drop a song or a video here, or open one.' },
     music: { label: 'Music', empty: 'Your albums, artists and songs will live here.' },
     streaming: { label: 'Streaming', empty: 'Your films, series and clips will live here.' },
-    playlists: { label: 'Library', empty: 'What you save, your lists and what you watched will live here. Start a watchlist, or save a film from its page.' },
+    playlists: { label: 'Library', empty: 'What you save, your playlists and what you watched will live here. Save a film from its page, or like a song.' },
     subtitles: { label: 'Subtitles', empty: 'The subtitles you transcribe and edit will live here.' },
   },
   player: {
@@ -30,16 +30,18 @@ export const strings = {
       movies: { label: 'Movies', empty: 'Your films will live here.' },
       series: { label: 'Series', empty: 'Your series will live here, season by season.' },
       clips: { label: 'Clips', empty: 'Music videos, recordings and other short videos will live here.' },
+      collections: { label: 'Collections', empty: '' },
+      watchlists: { label: 'Watchlists', empty: '' },
     },
     /** The people a search finds. */
     people: 'People',
     search: 'Search films, series, episodes, clips, people',
+    searchCollections: 'Search your collections',
+    searchWatchlists: 'Search your watchlists',
     /** The headings in the search's suggestions, and over what a search finds on Home. */
     kinds: { film: 'Films', series: 'Series', episode: 'Episodes', clip: 'Clips' },
     /** The person's own, found by their names. */
     yours: 'Your labels and collections',
-    watchLabel: 'Show',
-    watch: { all: 'All', unwatched: 'Not watched', progress: 'In progress', watched: 'Watched' },
     /** The tabs of Movies and Series. TMDB pairs some genres of series (the last three). */
     categoriesLabel: 'Category',
     allCategories: 'All',
@@ -78,7 +80,6 @@ export const strings = {
       continuing: 'Continue watching',
       newFilms: 'Recently added films',
       newSeries: 'Recently added series',
-      unwatched: 'Not watched yet',
       saved: 'Saved films & series',
       topFilms: 'Top rated films',
       topSeries: 'Top rated series',
@@ -98,10 +99,12 @@ export const strings = {
   },
   /** What a shelf is narrowed by: one chip each, with a ticked list. */
   browse: {
-    filters: { decade: 'Decade', score: 'Score', picture: 'Picture', age: 'Age rating', channel: 'Channel', label: 'Labels', collection: 'Collections' },
+    filters: { decade: 'Decade', score: 'Score', picture: 'Resolution', age: 'Age rating', channel: 'Channel', label: 'Labels', collection: 'Collections' },
     decade: (start: string) => `${start}s`,
     scores: { '8': '8 and up', '7': '7 to 8', '6': '6 to 7', low: 'Under 6' },
-    pictures: { '4k': '4K', fhd: 'Full HD', hd: 'HD', sd: 'SD', hdr: 'HDR' },
+    pictures: { '4k': 'Ultra HD', fhd: 'Full HD', hd: 'HD', sd: 'SD', hdr: 'High dynamic range' },
+    /** Each resolution's logo, before its words in the Resolution filter. */
+    pictureLogos: { '4k': '4K', fhd: '1080p', hd: '720p', sd: 'SD', hdr: 'HDR' },
     clear: 'Clear',
     clearFilters: 'Clear the filters',
     /** A chip that is on or off: only what was saved. */
@@ -484,7 +487,7 @@ export const strings = {
   mine: {
     sectionsLabel: 'Library sections',
     controls: 'Section controls',
-    sections: { overview: 'Overview', watchlists: 'Watchlists', collections: 'Collections', labels: 'Labels', playlists: 'Playlists', saved: 'Saved', history: 'History' },
+    sections: { overview: 'Overview', labels: 'Labels', playlists: 'Playlists', saved: 'Saved', history: 'History' },
     saved: { titles: 'Films & series', albums: 'Albums', songs: 'Liked songs' },
     history: { continuing: 'Continue watching', videos: 'Watched', songs: 'Listened to' },
     savedTitles: 'Saved films & series',
@@ -521,7 +524,7 @@ export const strings = {
     delete: 'Delete watchlist',
     deleteTitle: 'Delete watchlist',
     deleteMessage: (name: string) => `Delete “${name}”? Its films and series stay in your library.`,
-    all: 'Library',
+    all: 'Watchlists',
     addTo: 'Add to a watchlist',
     add: 'Add films and series: search your library',
     added: (name: string) => `Added to “${name}”.`,

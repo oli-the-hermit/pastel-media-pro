@@ -67,7 +67,8 @@ describe('Streaming', () => {
     expect(within(banner).getByRole('heading', { name: 'Heat' })).toBeTruthy();
     expect(titles(row(home.newFilms))).toEqual(['Heat', 'Ronin']);
     expect(titles(row(home.newSeries))).toEqual(['Dark']);
-    expect(titles(row(home.unwatched))).toEqual(['Dark', 'Ronin', 'Heat']);
+    // No “Not watched yet” row (the user's, 2026-12-09): the Library has what was watched.
+    expect(screen.queryByRole('region', { name: 'Not watched yet' })).toBeNull();
     expect(screen.queryByRole('region', { name: home.continuing })).toBeNull();
   });
 
@@ -87,19 +88,13 @@ describe('Streaming', () => {
     expect(document.activeElement).toBe(within(row(home.banner)).getByRole('button', { name: home.details }));
   });
 
-  it('narrows a shelf by what was watched, and keeps clips on their own shelf', async () => {
+  it('has no chips for what was watched (the Library has that), and keeps clips on their own shelf', async () => {
     recordPlay(heat.path, 900, 10200, false, true);
     recordPlay(ronin.path, 7300, 7300, true, true);
     const user = open();
     await section(user, 'movies');
-    const films = () => titles(screen.getByRole('list', { name: strings.streaming.views.movies.label }));
-    expect(films()).toEqual(['Heat', 'Ronin']);
-    await user.click(screen.getByRole('radio', { name: strings.streaming.watch.progress }));
-    expect(films()).toEqual(['Heat']);
-    await user.click(screen.getByRole('radio', { name: strings.streaming.watch.watched }));
-    expect(films()).toEqual(['Ronin']);
-    await user.click(screen.getByRole('radio', { name: strings.streaming.watch.unwatched }));
-    expect(screen.getByText(strings.streaming.nothingFound(''))).toBeTruthy();
+    expect(titles(screen.getByRole('list', { name: strings.streaming.views.movies.label }))).toEqual(['Heat', 'Ronin']);
+    for (const gone of ['Not watched', 'In progress', 'Watched']) expect(screen.queryByRole('radio', { name: gone })).toBeNull();
 
     await section(user, 'clips');
     expect(titles(screen.getByRole('list', { name: strings.streaming.views.clips.label }))).toEqual(['Coco Jamboo']);
@@ -118,7 +113,8 @@ describe('Streaming', () => {
     const user = open();
     await section(user, 'movies');
     const films = () => titles(screen.getByRole('list', { name: strings.streaming.views.movies.label }));
-    const tick = (name: string) => user.click(screen.getByRole('menuitemcheckbox', { name: new RegExp(`^${name}`) }));
+    // A resolution's row starts with its logo.
+    const tick = (name: string) => user.click(screen.getByRole('menuitemcheckbox', { name: new RegExp(`^(\\S+ ?)?${name}`) }));
     // Both films are of the 1990s and rated R: those two filters have nothing to choose from
     expect(screen.queryByRole('button', { name: strings.browse.filters.decade })).toBeNull();
     expect(screen.queryByRole('button', { name: strings.browse.filters.age })).toBeNull();
@@ -131,7 +127,7 @@ describe('Streaming', () => {
     await tick(strings.browse.pictures.fhd);
     expect(films()).toEqual(['Heat', 'Ronin']);
     await user.keyboard('{Escape}');
-    expect(screen.getByRole('button', { name: `${strings.browse.filters.picture}: 4K, Full HD` })).toBeTruthy();
+    expect(screen.getByRole('button', { name: `${strings.browse.filters.picture}: ${strings.browse.pictures['4k']}, ${strings.browse.pictures.fhd}` })).toBeTruthy();
     // Another filter: both
     await user.click(screen.getByRole('button', { name: strings.browse.filters.score }));
     await tick(strings.browse.scores['8']);
@@ -174,17 +170,15 @@ describe('Streaming', () => {
     await user.click(screen.getByRole('radio', { name: 'Crime' }));
     await user.click(screen.getByRole('button', { name: `${strings.browse.saved} 2` }));
     await user.click(screen.getByRole('button', { name: strings.browse.filters.picture }));
-    await user.click(screen.getByRole('menuitemcheckbox', { name: new RegExp(`^${strings.browse.pictures['4k']}`) }));
+    await user.click(screen.getByRole('menuitemcheckbox', { name: new RegExp(`^${strings.browse.pictureLogos['4k']}${strings.browse.pictures['4k']}`) }));
     await user.keyboard('{Escape}');
-    await user.click(screen.getByRole('radio', { name: strings.streaming.watch.unwatched }));
     user.close();
 
     const again = open();
     await section(again, 'movies');
     expect(screen.getByRole('radio', { name: 'Crime' }).getAttribute('aria-checked')).toBe('true');
     expect(screen.getByRole('button', { name: `${strings.browse.saved} 2` }).getAttribute('aria-pressed')).toBe('true');
-    expect(screen.getByRole('button', { name: `${strings.browse.filters.picture}: 4K` })).toBeTruthy();
-    expect(screen.getByRole('radio', { name: strings.streaming.watch.unwatched }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByRole('button', { name: `${strings.browse.filters.picture}: ${strings.browse.pictures['4k']}` })).toBeTruthy();
     expect(titles(screen.getByRole('list', { name: strings.streaming.views.movies.label }))).toEqual(['Ronin']);
     // The other shelves were not narrowed
     await section(again, 'series');

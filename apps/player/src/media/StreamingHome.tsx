@@ -139,11 +139,6 @@ export function StreamingHome({ shelves, history, hero, onHero, onOpen, onSaga, 
           {kept.map((t) => (t.series ? show('saved')(t.series) : film('saved')(t.film)))}
         </MediaRow>
       )}
-      {home.unwatched.length > 0 && (
-        <MediaRow title={strings.streaming.home.unwatched}>
-          {home.unwatched.map((p) => (p.series ? show('unwatched')(p.series) : film('unwatched')(p.video)))}
-        </MediaRow>
-      )}
       {home.topFilms.length > 0 && (
         <MediaRow title={strings.streaming.home.topFilms} onSeeAll={() => onSeeAll('movies', { sort: 'rating' })}>
           {home.topFilms.map(film('top-films'))}
