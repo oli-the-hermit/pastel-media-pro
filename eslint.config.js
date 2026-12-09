@@ -78,7 +78,7 @@ export default tseslint.config(
   },
   {
     // The dictionary itself and the tests, which read the words back.
-    files: ['apps/*/src/strings.ts', '**/*.test.{ts,tsx}'],
+    files: ['apps/*/src/strings.ts', 'apps/player/src/status/statusStrings.ts', '**/*.test.{ts,tsx}'],
     rules: { 'no-restricted-syntax': ['error', ...NO_RAW_CONTROLS, ...NO_LIBRARY_CLASSES] }
   },
   {

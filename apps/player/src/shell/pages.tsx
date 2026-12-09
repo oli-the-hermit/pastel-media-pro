@@ -1,9 +1,15 @@
 import React from 'react';
-import { IconBookmark, IconCaptions, IconMonitor, IconMusic, IconPlay } from '@pastel-studio/react';
+import { IconBookmark, IconCaptions, IconMonitor, IconMusic, IconPlay, IconStats } from '@pastel-studio/react';
 import { lastPage, type Settings } from '../settings';
 import { strings } from '../strings';
+import { statusStrings } from '../status/statusStrings';
 
-export type PageKey = keyof typeof strings.pages;
+/**
+ * `status`, the project's own notes (src/status), is a page of the test build only: `VITE_PROJECT_STATUS` is set by
+ * `npm run build:status` (tauri.test.conf.json) and the dev server (vite.config.ts), and is empty in every other
+ * build, where the page, its words and its code are left out of the bundle.
+ */
+export type PageKey = keyof typeof strings.pages | 'status';
 
 export interface Page {
   key: PageKey;
@@ -17,7 +23,14 @@ export const PAGES: Page[] = [
   { key: 'streaming', icon: <IconMonitor size={21} /> },
   { key: 'playlists', icon: <IconBookmark size={21} /> },
   { key: 'subtitles', icon: <IconCaptions size={21} /> },
+  ...(import.meta.env.VITE_PROJECT_STATUS ? [{ key: 'status' as const, icon: <IconStats size={21} /> }] : []),
 ];
+
+/** A page's name in the drawer and the top bar. */
+export function pageLabel(key: PageKey): string {
+  if (key === 'status') return import.meta.env.VITE_PROJECT_STATUS ? statusStrings.page : '';
+  return strings.pages[key].label;
+}
 
 /** The pages shown: Streaming only while it's switched on. */
 export function visiblePages(settings: Settings): Page[] {

@@ -3,7 +3,7 @@ import { ImportIndicator } from '../media/import/ImportQueue';
 import { strings } from '../strings';
 import { leaveBigPicture } from './bigPicture';
 import { pageBack } from './pageKeys';
-import type { Page, PageKey } from './pages';
+import { pageLabel, type Page, type PageKey } from './pages';
 
 interface TvBarProps {
   pages: Page[];
@@ -27,7 +27,7 @@ export function TvBar({ pages, page, onSelect, onRootBack, onOpenHelp }: TvBarPr
   return (
     <SectionBar
       label={strings.nav.label}
-      items={pages.map(({ key, icon }) => ({ key, label: strings.pages[key].label, icon }))}
+      items={pages.map(({ key, icon }) => ({ key, label: pageLabel(key), icon }))}
       activeKey={page}
       onSelect={(key) => onSelect(key as PageKey)}
       start={
