@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import {
-  AlbumPage, Button, Combobox, EmptyState, IconButton, IconEdit, IconMusic, IconPlus, IconQueue, IconTrash, TextButton, TitleGrid, TitleTile,
+  AlbumPage, BrowseLayout, Button, Combobox, EmptyState, IconButton, IconEdit, IconMusic, IconPlus, IconQueue, IconTrash, TextButton, TitleGrid, TitleTile,
   type Album, type ComboboxOption,
 } from '@pastel-studio/react';
 import { useNotify } from '../shell/notify';
@@ -183,9 +183,9 @@ function OpenPlaylist({ playlist, library, songs, onBack }: { playlist: Playlist
 }
 
 /**
- * Playlists: the lists of songs a person makes. Controls as on every media page (ux.md §6): the search across the
- * first line with New playlist, a bare icon, at its end; the sort, a quiet menu, at the end of the second. A
- * playlist opens on its own page.
+ * Playlists: the lists of songs a person makes, a shelf in two cards (ux.md §6, the restyle): the sort, the search and
+ * New playlist, a bare icon, in the toolbar card (after the Library's sections, which come as `head`); the playlists
+ * in the content card. A playlist opens on its own page.
  */
 export function PlaylistsPage({ library, head, first, start = null, onStarted }: {
   library: Library;
@@ -234,30 +234,31 @@ export function PlaylistsPage({ library, head, first, start = null, onStarted }:
       </EmptyState>
     );
     return head ? (
-      <div className="mp-page">
-        <div className="mp-page-controls">{head}</div>
+      <BrowseLayout label={strings.mine.sections.playlists} toolbar={<div className="mp-toolbar-line">{head}</div>}>
         {empty}
-      </div>
+      </BrowseLayout>
     ) : (
       empty
     );
   }
+  // A shelf (ux.md §6, the restyle): the Library's sections, with the sort, the search and New playlist at their end,
+  // in the toolbar card; the playlists in the content card.
   return (
-    <div className="mp-page">
-      <div className="mp-page-controls">
-        {head}
-        <div className="mp-page-head">
-          <Combobox variant="search" className="mp-search" value={query} onChange={setQuery} placeholder={strings.playlists.search} />
-          <div className="mp-add mp-add--icons">
+    <BrowseLayout
+      label={strings.mine.sections.playlists}
+      toolbar={
+        <div className="mp-toolbar-line">
+          {head}
+          <div className="mp-toolbar-end">
+            <SortMenu orders={SORTS} labels={strings.playlists.sorts} value={sort} onChange={setSort} />
+            <Combobox variant="search" className="mp-search" value={query} onChange={setQuery} placeholder={strings.playlists.search} />
             <IconButton label={strings.playlists.new} surface={0} onClick={() => dialogs.create()}>
               <IconPlus size={20} />
             </IconButton>
           </div>
         </div>
-        <div className="mp-page-head">
-          <SortMenu orders={SORTS} labels={strings.playlists.sorts} value={sort} onChange={setSort} />
-        </div>
-      </div>
+      }
+    >
       {shown.length === 0 && (query.trim() || !first) ? (
         <EmptyState>{strings.music.nothingFound(query.trim())}</EmptyState>
       ) : (
@@ -268,6 +269,6 @@ export function PlaylistsPage({ library, head, first, start = null, onStarted }:
           ))}
         </TitleGrid>
       )}
-    </div>
+    </BrowseLayout>
   );
 }

@@ -1124,6 +1124,13 @@ body {
   margin-inline-start: auto;
 }
 .mp-toolbar-end > .mp-search { flex: 0 1 300px; width: 300px; min-width: 200px; }
+/* Parts of a shelf's content, each under its own small heading (a day of the history, a label's films and series). */
+.mp-parts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-24);
+  min-width: 0;
+}
 /* The tile size and the sort stay together at the end, also when the chips before them take a line of their own. */
 .mp-toolbar > .mp-toolbar-tail {
   gap: var(--ps-space-12);

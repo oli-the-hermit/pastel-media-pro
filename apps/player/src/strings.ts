@@ -482,6 +482,7 @@ export const strings = {
   /** The Library page: what a person made and kept. */
   mine: {
     sectionsLabel: 'Library sections',
+    controls: 'Section controls',
     sections: { overview: 'Overview', watchlists: 'Watchlists', collections: 'Collections', labels: 'Labels', playlists: 'Playlists', saved: 'Saved', history: 'History' },
     saved: { titles: 'Films & series', albums: 'Albums', songs: 'Liked songs' },
     history: { continuing: 'Continue watching', videos: 'Watched', songs: 'Listened to' },
