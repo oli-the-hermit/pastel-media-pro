@@ -285,6 +285,12 @@ fn dispatch(app: &AppHandle, queue: &Arc<Queue>, cmd: &str, args: &Value) -> Res
         "dev_docs_list" => to_value(block(crate::dev_docs::dev_docs_list())?),
         "dev_docs_read" => to_value(block(crate::dev_docs::dev_docs_read(arg(args, "name")?))?),
         "dev_docs_status" => to_value(block(crate::dev_docs::dev_docs_status())?),
+        "dev_log_since" => to_value(block(crate::dev_log::dev_log_since(arg(args, "after")?))?),
+        "dev_log_clear" => to_value(block(crate::dev_log::dev_log_clear())?),
+        "dev_log_build" => to_value(block(crate::dev_log::dev_log_build())?),
+        "dev_runs_list" => to_value(block(crate::dev_log::dev_runs_list())?),
+        "dev_runs_read" => to_value(block(crate::dev_log::dev_runs_read(arg(args, "name")?))?),
+        "dev_runs_save" => to_value(block(crate::dev_log::dev_runs_save(arg(args, "name")?, arg(args, "run")?))?),
         _ => Err(format!("{cmd} isn't available in the browser bridge")),
     }
 }

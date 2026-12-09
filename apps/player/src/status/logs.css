@@ -1,0 +1,48 @@
+/* "Logs", a page of the test build only (LogsPage.tsx). In its own chunk with the page. */
+
+.mp-logs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-12);
+  min-width: 0;
+}
+.mp-logs-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ps-space-12);
+}
+.mp-logs-select { flex: none; width: 220px; }
+.mp-logs-search { flex: 0 1 300px; min-width: 200px; }
+.mp-logs-name { width: 240px; }
+.mp-logs-table td { font-variant-numeric: tabular-nums; }
+.mp-logs-time {
+  color: var(--ps-text-3);
+  white-space: nowrap;
+}
+.mp-logs-message {
+  font-family: var(--ps-font-family-mono);
+  font-size: var(--ps-font-size-xs);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.mp-logs-level {
+  display: inline-block;
+  padding: 0 var(--ps-space-6);
+  border-radius: var(--ps-radius-pill);
+  background: var(--ps-surface-3);
+  color: var(--ps-text-2);
+  font-size: var(--ps-font-size-xs);
+  font-weight: var(--ps-font-weight-semibold);
+  text-transform: uppercase;
+}
+.mp-logs-level--warn {
+  background: var(--ps-warning-container);
+  color: var(--ps-text-1);
+}
+.mp-logs-level--error {
+  background: var(--ps-danger-container);
+  color: var(--ps-text-1);
+}
+.mp-logs-worse { color: var(--ps-danger); }
+.mp-logs-better { color: var(--ps-success); }

@@ -742,6 +742,12 @@ fn finish(app: &AppHandle, id: i64, result: Result<Outcome, String>) {
         }
     });
     if let Some(v) = &view {
+        dev_end!(format!("import:{id}"), "library", if v.kind == "rescan" { "rescan" } else { "import" }, Some(v.done));
+        if v.errors.is_empty() {
+            dev_log!(Info, "library", "{} {id} {}: {} of {} files, {} added, {} updated, {} missing", v.kind, v.state, v.done, v.total, v.added, v.updated, v.missing);
+        } else {
+            dev_log!(Warn, "library", "{} {id} {}: {} of {} files, {} problems; first: {}", v.kind, v.state, v.done, v.total, v.errors.len(), v.errors[0]);
+        }
         if let Ok(conn) = app.state::<Db>().conn() {
             let _ = conn.execute(
                 "UPDATE import_jobs SET finished_at = ?2, total = ?3, done = ?4, problems = ?5, state = ?6 WHERE id = ?1",
@@ -764,6 +770,7 @@ fn process(app: &AppHandle, id: i64, place: Option<&Place>, files: Vec<OnDisk>) 
     let counts = FolderCounts::default();
     let root = place.map(|p| p.root.clone());
     let total_bytes = files.iter().map(|f| f.size).sum();
+    dev_begin!("import:{id}");
     update(app, id, |v| {
         v.state = "running";
         v.total = files.len() as u64;

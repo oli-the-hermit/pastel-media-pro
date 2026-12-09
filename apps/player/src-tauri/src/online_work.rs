@@ -339,7 +339,13 @@ fn worker(app: AppHandle) {
         }
         let tmdb = Tmdb::new(&http, key, online::language(db));
         let ctx = Ctx { conn: db, cache: &cache, http: &http, tmdb: &tmdb, omdb: omdb.as_ref() };
+        let began = Instant::now();
         let outcome = run(&ctx, &job);
+        dev_span!("online", if matches!(job, Job::Movie { .. }) { "TMDB film" } else { "TMDB series" }, began, None);
+        #[cfg(debug_assertions)]
+        if let Err(e) = &outcome {
+            dev_log!(Warn, "online", "TMDB lookup of {}: {e:?}", job.id());
+        }
         found += matches!(outcome, Ok(Kept::Whole | Kept::Partly)) as usize;
         let next = then(&outcome, &mut misses);
         let current = || state.round.load(Ordering::SeqCst) == round;

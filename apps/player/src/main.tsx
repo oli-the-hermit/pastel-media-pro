@@ -18,6 +18,9 @@ if (import.meta.env.DEV && new URLSearchParams(window.location.search).has('brid
   (await import('./devBridge')).installBridge();
 }
 
+// The test build's Logs page (src/status): what this window sees is kept from the start. Not in other builds.
+if (import.meta.env.VITE_PROJECT_STATUS) (await import('./status/logStore')).installLogCapture();
+
 // The mini player window loads the same bundle at index.html#mini.
 const isMiniWindow = window.location.hash === MINI_WINDOW_HASH;
 
