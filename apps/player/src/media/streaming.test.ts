@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Play } from './history';
 import type { LibSeries, LibVersion, LibVideo } from './library';
 import {
-  buildHome, clipKindsIn, sagasOf, episodesOf, genresOf, keep, nextEpisode, searchEpisodes, searchStreaming, seriesState, shelve, sortSeries, sortVideos, suggestStreaming, videoState, withPeople,
+  buildHome, clipKindsIn, sagasOf, episodesOf, genresOf, nextEpisode, searchEpisodes, searchStreaming, seriesState, shelve, sortSeries, sortVideos, suggestStreaming, videoState, withPeople,
 } from './streaming';
 
 let n = 0;
@@ -122,14 +122,6 @@ describe('what was watched', () => {
     expect(seriesState(dark, new Map([special, e1, e2, e3].map((e, i) => play(e, 3000, i, true))))).toBe('watched');
   });
 
-  it('filters by state', () => {
-    const history = new Map([play(heat, 900, 1), play(ronin, 7000, 2, true)]);
-    const state = (v: LibVideo) => videoState(v, history);
-    expect(keep(shelves.films, 'all', state)).toHaveLength(4);
-    expect(keep(shelves.films, 'progress', state)).toEqual([heat]);
-    expect(keep(shelves.films, 'watched', state)).toEqual([ronin]);
-    expect(keep(shelves.films, 'unwatched', state)).toEqual([quiet, unknown]);
-  });
 });
 
 describe('the episode a series goes on with', () => {
@@ -237,8 +229,6 @@ describe('Home', () => {
     expect(home.continuing).toEqual([]);
     expect(home.newFilms.map((v) => v.title)).toEqual(['Heat', 'Ronin', 'The Quiet Earth']);
     expect(home.newSeries.map((s) => s.title)).toEqual(['Dark', 'Lost']);
-    // The ones that waited longest first; a film without a date before them all
-    expect(home.unwatched.map((p) => p.series?.title ?? p.video.title)).toEqual(['Home video', 'The Quiet Earth', 'Lost', 'Ronin', 'Heat', 'Dark']);
     expect(home.hero).toHaveLength(6);
     expect(home.hero.slice(0, 2).map((p) => [p.reason, p.series?.title ?? p.video.title])).toEqual([
       ['new', 'Dark'],
@@ -260,7 +250,6 @@ describe('Home', () => {
       ['continue', 'Dark'],
       ['continue', 'Heat'],
     ]);
-    expect(home.unwatched.some((p) => p.id === heat.id || p.id === dark.id)).toBe(false);
   });
 
   it('makes a row for a category several films are of, and one for several series', () => {

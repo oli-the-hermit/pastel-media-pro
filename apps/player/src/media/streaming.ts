@@ -9,13 +9,11 @@ import { strings } from '../strings';
 import { byName, firstFew, fold, latestFirst, matcher } from './listing';
 import { filesOf, partsOf, playFor } from './parts';
 
-export type StreamingSection = 'home' | 'movies' | 'series' | 'clips';
-export const STREAMING_SECTIONS: StreamingSection[] = ['home', 'movies', 'series', 'clips'];
+/** Streaming's sections: Home, the three shelves, then the person's own collections and watchlists (ux.md §6, 2026-12-09). */
+export type StreamingSection = 'home' | 'movies' | 'series' | 'clips' | 'collections' | 'watchlists';
+export const STREAMING_SECTIONS: StreamingSection[] = ['home', 'movies', 'series', 'clips', 'collections', 'watchlists'];
 
 export type WatchState = 'unwatched' | 'progress' | 'watched';
-/** The watch filter: everything, or only what is in one state. */
-export type Watch = 'all' | WatchState;
-export const WATCH_FILTERS: Watch[] = ['all', 'unwatched', 'progress', 'watched'];
 
 export type VideoSort = 'added' | 'watched' | 'az' | 'za' | 'year' | 'rating' | 'length';
 /** Films and clips; a series has no year of its own, so it has no Year order, and no length. */
@@ -138,11 +136,6 @@ export function nextEpisode(series: LibSeries, history: History): LibVideo | nul
   if (videoState(episodes[last], history) === 'progress') return episodes[last];
   const open = (e: LibVideo) => videoState(e, history) !== 'watched';
   return episodes.slice(last + 1).find(open) ?? episodes.find(open) ?? episodes[0];
-}
-
-/** Only what is in the state asked for; everything for `all`. */
-export function keep<T>(items: T[], watch: Watch, state: (item: T) => WatchState): T[] {
-  return watch === 'all' ? items : items.filter((item) => state(item) === watch);
 }
 
 /** A category of films or series, or everything. */
@@ -353,7 +346,6 @@ export interface Home {
   newFilms: LibVideo[];
   newSeries: LibSeries[];
   /** Films and series never started: the ones that waited longest first. */
-  unwatched: HomePick[];
   /** The best of the library by score, the best first: none with fewer than two. */
   topFilms: LibVideo[];
   topSeries: LibSeries[];
@@ -458,5 +450,5 @@ export function buildHome(all: Shelves, history: History, hidden: ReadonlyMap<st
   take(continuing, HERO_MAX);
   take(fresh, HERO_MAX);
 
-  return { hero, continuing: continuing.slice(0, ROW_MAX), newFilms, newSeries, unwatched: waiting.slice(0, ROW_MAX), topFilms, topSeries, genres, seriesGenres, sagas: sagasOf(shelves.films).slice(0, ROW_MAX) };
+  return { hero, continuing: continuing.slice(0, ROW_MAX), newFilms, newSeries, topFilms, topSeries, genres, seriesGenres, sagas: sagasOf(shelves.films).slice(0, ROW_MAX) };
 }

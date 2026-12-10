@@ -1127,7 +1127,19 @@ body {
   gap: var(--ps-space-12);
   margin-inline-start: auto;
 }
-.mp-toolbar-end > .mp-search { flex: 0 1 300px; width: 300px; min-width: 200px; }
+/* Streaming's first line (ux.md §6, 2026-12-09): the sections, the search larger (up to 480 px) and in the line's
+   middle, then the sort and the bare icons in two groups at the end. The search is centred on the line once the
+   sections leave room for it; where the line is narrower it takes what is left between them, and wraps last. */
+.mp-toolbar-lines { container-type: inline-size; }
+.mp-toolbar-search { flex: 1 1 160px; min-width: 160px; max-width: 480px; }
+.mp-toolbar-search > .mp-search { width: 100%; }
+@container (min-width: 1120px) {
+  .mp-toolbar-line--centred {
+    display: grid;
+    grid-template-columns: minmax(max-content, 1fr) minmax(240px, 480px) minmax(max-content, 1fr);
+  }
+  .mp-toolbar-line--centred > .mp-toolbar-end { justify-self: end; }
+}
 /* Parts of a shelf's content, each under its own small heading (a day of the history, a label's films and series). */
 .mp-parts {
   display: flex;

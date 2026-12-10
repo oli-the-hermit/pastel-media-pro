@@ -1,14 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import {
-  Button, Combobox, ConfirmModal, EmptyState, FilterChips, IconBookmark, IconEdit, IconFileVideo, IconHeart, IconMonitor, IconMusic, IconPlay, IconPlus, IconTrash,
-  BrowseLayout, IconButton, IconCheck, ListRow, MediaRow, Menu, Modal, SegmentedControl, TextButton, TitleGrid, TitleTile, Toolbar, ToolbarSpacer, type ComboboxOption,
-  type MenuItem,
+  Button, ConfirmModal, EmptyState, FilterChips, IconFileVideo, IconHeart, IconMonitor, IconMusic, IconPlay, IconPlus, IconTrash,
+  BrowseLayout, IconButton, IconCheck, ListRow, MediaRow, Menu, Modal, SegmentedControl, TextButton, TitleGrid, TitleTile, Toolbar, ToolbarSpacer,
 } from '@pastel-studio/react';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
 import { clearHistory, forgetPlays, markPlays, useHistory, type Play } from './history';
-import { usePoster, usePosters, type LibSeries, type LibTrack, type LibVideo, type Library } from './library';
-import { firstFew, matcher } from './listing';
+import { usePoster, type LibSeries, type LibTrack, type LibVideo, type Library } from './library';
 import { titlesWith, useOrganise } from './organise';
 import { OrganisedTile } from './OrganisedPage';
 import { useOrganiseDialogs } from './OrganiseDialogs';
@@ -19,15 +17,14 @@ import { usePlaylists } from './playlists';
 import { usePlayback } from './playback';
 import { useRemembered } from './remember';
 import { albumKey, savedOf, seriesKey, setSaved, useSaved } from './saved';
-import { asVersion, continueWatching, genresOf, hiddenOf, hideKey, shelve, videoName, type HomePick, type Shelves } from './streaming';
+import { asVersion, continueWatching, hiddenOf, hideKey, shelve, videoName, type HomePick } from './streaming';
 import { useTitles } from './useTitles';
 import { leftLabel, SeriesTile, VideoTile } from './VideoPages';
-import { addToWatchlist, itemOfFilm, itemOfSeries, savedTitles, setWatchItems, titlesOf, useWatchlists, type Watchlist, type WatchTitle } from './watchlists';
-import { useWatchlistDialogs } from './WatchlistActions';
+import { savedTitles, type WatchTitle } from './watchlists';
 import { copyPaths, partsOf, playFor } from './parts';
 
 type History = ReadonlyMap<string, Play>;
-type Section = 'overview' | 'watchlists' | 'collections' | 'labels' | 'playlists' | 'saved' | 'history';
+type Section = 'overview' | 'labels' | 'playlists' | 'saved' | 'history';
 const SECTIONS = (Object.keys(strings.mine.sections) as Section[]).map((value) => ({ value, label: strings.mine.sections[value] }));
 type SavedView = keyof typeof strings.mine.saved;
 const SAVED = (Object.keys(strings.mine.saved) as SavedView[]).map((value) => ({ value, label: strings.mine.saved[value] }));
@@ -58,131 +55,6 @@ function ContinueTile({ pick, history, onOpen, ...rest }: { pick: HomePick; hist
       onClick={() => playback.playVideo(pick.video, { source: pick.series && { series: pick.series } })}
       {...rest}
     />
-  );
-}
-
-/** A watchlist as a tile: its name, how many titles, and the posters of its first four. */
-function WatchlistTile({ list, shelves, onOpen, ...rest }: { list: Watchlist; shelves: Shelves; onOpen: () => void } & Pick<ButtonHTMLAttributes<HTMLButtonElement>, 'tabIndex'>) {
-  const titles = useMemo(() => titlesOf(list.items, shelves.films, shelves.series), [list, shelves]);
-  const posters = usePosters(titles.slice(0, 4).map((t) => (t.film ? (t.film.poster ?? t.film.backdrop) : (t.series.poster ?? t.series.backdrop))), 'tile');
-  return (
-    <TitleTile
-      title={list.name}
-      subtitle={strings.videos.titles(titles.length)}
-      images={posters.filter((p): p is string => !!p)}
-      icon={<IconBookmark size={28} />}
-      data-tile-id={`watchlist:${list.id}`}
-      onClick={onOpen}
-      {...rest}
-    />
-  );
-}
-
-const titleName = (t: WatchTitle) => (t.film ? videoName(t.film) : t.series.title || strings.videos.unknownSeries);
-
-/** One title of a list: it opens on its page; its menu moves it or takes it out. */
-function WatchRow({ title, onOpen, menu }: { title: WatchTitle; onOpen: () => void; menu: MenuItem[] }) {
-  const poster = usePoster(title.film ? (title.film.poster ?? title.film.backdrop) : (title.series.poster ?? title.series.backdrop), 'tile');
-  const facts = title.film
-    ? [title.film.year ? String(title.film.year) : '', genresOf(title.film).slice(0, 3).join(', ')]
-    : [title.series.year ? String(title.series.year) : '', strings.videos.episodes(title.series.episodes.length)];
-  return (
-    <div role="listitem" className="mp-episode-row">
-      <ListRow
-        icon={title.film ? <IconFileVideo size={18} /> : <IconMonitor size={18} />}
-        picture={poster ?? null}
-        title={titleName(title)}
-        description={facts.filter(Boolean).join(' · ') || undefined}
-        onClick={onOpen}
-      />
-      <Menu align="end" ariaLabel={strings.videos.episodeMenu(titleName(title))} items={menu} />
-    </div>
-  );
-}
-
-function OpenWatchlist({ list, shelves, onOpen, onBack }: { list: Watchlist; shelves: Shelves; onOpen: (t: WatchTitle) => void; onBack: () => void }) {
-  const dialogs = useWatchlistDialogs();
-  const notify = useNotify();
-  const [query, setQuery] = useState('');
-  const titles = useMemo(() => titlesOf(list.items, shelves.films, shelves.series), [list, shelves]);
-  const failed = (e: unknown) => notify(strings.playlists.failed(String(e)), 'error');
-
-  // Titles that are not in the list yet, for the search that adds them.
-  const found = useMemo<WatchTitle[]>(() => {
-    const match = matcher(query);
-    if (!match) return [];
-    const all: WatchTitle[] = [...shelves.films.map((film): WatchTitle => ({ item: itemOfFilm(film), film })), ...shelves.series.map((series): WatchTitle => ({ item: itemOfSeries(series), series }))];
-    const inside = (t: WatchTitle) => titles.some((x) => (t.film ? x.film?.id === t.film.id : x.series?.id === t.series.id));
-    return firstFew(all.filter((t) => match(titleName(t)) && !inside(t)), query, titleName, 8);
-  }, [query, shelves, titles]);
-  const art = usePosters(useMemo(() => found.map((t) => (t.film ? (t.film.poster ?? t.film.backdrop) : (t.series.poster ?? t.series.backdrop))), [found]), 'tile');
-  const suggestions = found.map((t, i): ComboboxOption => ({
-    id: `${t.item.kind}:${t.item.key}`,
-    label: titleName(t),
-    detail: (t.film?.year ?? t.series?.year) ? String(t.film?.year ?? t.series?.year) : undefined,
-    icon: t.film ? <IconFileVideo size={16} /> : <IconMonitor size={16} />,
-    picture: art[i] ?? null,
-  }));
-  const move = (from: number, to: number) => {
-    // The titles the library does not have right now keep their place: only the ones shown move.
-    const [a, b] = [titles[from].item, titles[to].item];
-    const items = list.items.filter((x) => x !== a);
-    items.splice(list.items.indexOf(b), 0, a);
-    void setWatchItems(list.id, items).catch(failed);
-  };
-  return (
-    <div className="mp-page">
-      <div className="mp-page-head">
-        <TextButton onClick={onBack} autoFocus data-back>
-          {strings.watchlists.all}
-        </TextButton>
-        <Combobox
-          variant="search"
-          className="mp-search"
-          value={query}
-          onChange={setQuery}
-          suggestions={suggestions}
-          onPick={(option) => {
-            const t = found.find((x) => `${x.item.kind}:${x.item.key}` === option.id);
-            setQuery('');
-            if (t) void addToWatchlist(list.id, t.item).catch(failed);
-          }}
-          placeholder={strings.watchlists.add}
-        />
-      </div>
-      <header className="mp-list-head">
-        <div>
-          <h2>{list.name}</h2>
-          <p>{[list.description, strings.videos.titles(titles.length)].filter(Boolean).join(' · ')}</p>
-        </div>
-        <div className="mp-list-tools">
-          <IconButton label={strings.watchlists.rename} surface={0} onClick={() => dialogs.edit(list)}>
-            <IconEdit size={18} />
-          </IconButton>
-          <IconButton label={strings.watchlists.delete} surface={0} onClick={() => dialogs.remove(list)}>
-            <IconTrash size={18} />
-          </IconButton>
-        </div>
-      </header>
-      {titles.length === 0 ? (
-        <p className="mp-note">{strings.watchlists.empty}</p>
-      ) : (
-        <div role="list" className="mp-episodes" aria-label={list.name}>
-          {titles.map((t, i) => (
-            <WatchRow
-              key={`${t.item.kind}:${t.item.key}`}
-              title={t}
-              onOpen={() => onOpen(t)}
-              menu={[
-                ...(i > 0 ? [{ key: 'up', label: strings.watchlists.up, onSelect: () => move(i, i - 1) }] : []),
-                ...(i < titles.length - 1 ? [{ key: 'down', label: strings.watchlists.down, onSelect: () => move(i, i + 1) }] : []),
-                { key: 'remove', label: strings.watchlists.remove, icon: <IconTrash size={16} />, onSelect: () => void setWatchItems(list.id, list.items.filter((x) => x !== t.item)).catch(failed) },
-              ]}
-            />
-          ))}
-        </div>
-      )}
-    </div>
   );
 }
 
@@ -320,14 +192,11 @@ export function LibraryPage({ library }: { library: Library }) {
   const [historyView, setHistoryView] = useRemembered<HistoryView>('pastelmedia_library_history', 'continuing', (v) => HISTORY.some((s) => s.value === v));
   const history = useHistory();
   const saved = useSaved();
-  const watchlists = useWatchlists();
   const playlists = usePlaylists();
-  const dialogs = useWatchlistDialogs();
   const org = useOrganise();
   const organise = useOrganiseDialogs();
   const notify = useNotify();
   const [album, setAlbum] = useState<string | null>(null);
-  const [list, setList] = useState<number | null>(null);
   const [playlist, setPlaylist] = useState<string | null>(null);
   const [clearing, setClearing] = useState(false);
   const shelves = useMemo(() => shelve(library, history), [library, history]);
@@ -347,12 +216,6 @@ export function LibraryPage({ library }: { library: Library }) {
   const watched = useMemo(() => playedOf(library, history, 'videos'), [library, history]);
   const heard = useMemo(() => playedOf(library, history, 'songs'), [library, history]);
 
-  // A list deleted while its page is open: back to the lists.
-  const opened = list === null ? undefined : watchlists.find((w) => w.id === list);
-  useEffect(() => {
-    if (list !== null && !opened) setList(null);
-  }, [list, opened]);
-
   // The tile that opened a title's page gets the focus back when the page closes.
   const openTitle = (t: WatchTitle) => (t.film ? stack.open({ kind: 'video', id: t.film.id }, `saved:${t.film.id}`) : stack.open({ kind: 'series', id: seriesKey(t.series) }, `saved:${t.series.id}`));
   const openPick = (p: HomePick) => stack.open(p.series ? { kind: 'series', id: seriesKey(p.series) } : { kind: 'video', id: p.video.id }, `continue:${p.id}`);
@@ -364,7 +227,6 @@ export function LibraryPage({ library }: { library: Library }) {
   if (stack.view) return <>{stack.view}</>;
   const openAlbum = album === null ? undefined : music.albums.find((a) => a.id === album);
   if (openAlbum) return <OpenAlbum key={openAlbum.id} album={openAlbum} backLabel={strings.pages.playlists.label} onBack={() => setAlbum(null)} />;
-  if (opened) return <OpenWatchlist key={opened.id} list={opened} shelves={shelves} onOpen={openTitle} onBack={() => setList(null)} />;
 
   const head = (
     <SegmentedControl
@@ -406,19 +268,9 @@ export function LibraryPage({ library }: { library: Library }) {
     ) : (
       <SeriesTile key={`s${t.series.id}`} series={t.series} history={history} id={`saved:${t.series.id}`} quick onClick={() => openTitle(t)} />
     );
-  const listTile = (w: Watchlist) => <WatchlistTile key={w.id} list={w} shelves={shelves} onOpen={() => setList(w.id)} />;
-  // The person's own collections, the pinned ones first, and labels: each opens its page over this one.
-  const collections = [...org.collections].sort((a, b) => Number(b.pinned) - Number(a.pinned));
-  const collectionTile = (c: (typeof collections)[number]) => (
-    <OrganisedTile key={c.id} icon="collection" name={c.name} pinned={c.pinned} titles={titlesWith(org, shelves, { collection: c.id })} id={`collection:${c.id}`} onOpen={() => stack.openCollection(c.id)} />
-  );
+  // The person's own labels: each opens its page over this one. (Collections and watchlists are Streaming's since 2026-12-09.)
   const labelTile = (l: (typeof org.labels)[number]) => (
     <OrganisedTile key={l.name} icon="label" name={l.name} titles={titlesWith(org, shelves, { label: l.name })} id={`label:${l.name}`} onOpen={() => stack.openLabel(l.name)} />
-  );
-  const newList = (
-    <Button variant="primary" icon={<IconPlus />} onClick={() => dialogs.create()}>
-      {strings.watchlists.new}
-    </Button>
   );
   const likedTile = (
     <TitleTile
@@ -435,40 +287,16 @@ export function LibraryPage({ library }: { library: Library }) {
   if (section === 'playlists') {
     return <PlaylistsPage library={library} head={head} first={songs.length > 0 ? likedTile : undefined} start={playlist} onStarted={() => setPlaylist(null)} />;
   }
-  if (section === 'watchlists') {
-    return page(
-      watchlists.length > 0 ? (
-        <TitleGrid aria-label={strings.mine.sections.watchlists}>{watchlists.map(listTile)}</TitleGrid>
-      ) : (
-        <EmptyState className="mp-player-empty">
-          <p>{strings.watchlists.none}</p>
-          {newList}
-        </EmptyState>
-      ),
-      {
-        end:
-          watchlists.length > 0 ? (
-            <>
-              <span className="mp-note">{strings.watchlists.count(watchlists.length)}</span>
-              <IconButton label={strings.watchlists.new} surface={0} onClick={() => dialogs.create()}>
-                <IconPlus size={20} />
-              </IconButton>
-            </>
-          ) : undefined,
-      },
-    );
-  }
-  if (section === 'collections' || section === 'labels') {
-    const of = section === 'collections';
-    const count = of ? collections.length : org.labels.length;
-    const make = of ? organise.newCollection : organise.newLabel;
-    const word = of ? strings.organise.newCollection : strings.organise.newLabel;
+  if (section === 'labels') {
+    const count = org.labels.length;
+    const make = organise.newLabel;
+    const word = strings.organise.newLabel;
     return page(
       count > 0 ? (
-        <TitleGrid shape="poster" aria-label={strings.mine.sections[section]}>{of ? collections.map(collectionTile) : org.labels.map(labelTile)}</TitleGrid>
+        <TitleGrid shape="poster" aria-label={strings.mine.sections[section]}>{org.labels.map(labelTile)}</TitleGrid>
       ) : (
         <EmptyState className="mp-player-empty">
-          <p>{of ? strings.organise.noCollections : strings.organise.noLabels}</p>
+          <p>{strings.organise.noLabels}</p>
           <Button variant="primary" icon={<IconPlus />} onClick={make}>
             {word}
           </Button>
@@ -478,7 +306,7 @@ export function LibraryPage({ library }: { library: Library }) {
         end:
           count > 0 ? (
             <>
-              <span className="mp-note">{of ? strings.organise.countCollections(count) : strings.organise.countLabels(count)}</span>
+              <span className="mp-note">{strings.organise.countLabels(count)}</span>
               <IconButton label={word} surface={0} onClick={make}>
                 <IconPlus size={20} />
               </IconButton>
@@ -548,7 +376,7 @@ export function LibraryPage({ library }: { library: Library }) {
     );
   }
 
-  const nothing = continuing.length + watchlists.length + titles.length + playlists.length + albums.length + songs.length === 0;
+  const nothing = continuing.length + org.labels.length + titles.length + playlists.length + albums.length + songs.length === 0;
   const see = (to: Section, then?: () => void) => () => {
     setSection(to);
     then?.();
@@ -557,7 +385,6 @@ export function LibraryPage({ library }: { library: Library }) {
     nothing ? (
       <EmptyState className="mp-player-empty">
         <p>{strings.pages.playlists.empty}</p>
-        {newList}
       </EmptyState>
     ) : (
       <div className="mp-home">
@@ -566,16 +393,6 @@ export function LibraryPage({ library }: { library: Library }) {
             {continuing.slice(0, 12).map((p) => (
               <ContinueTile key={p.id} pick={p} history={history} onOpen={openPick} />
             ))}
-          </MediaRow>
-        ) : undefined}
-        {watchlists.length > 0 ? (
-          <MediaRow title={strings.mine.sections.watchlists} onSeeAll={see('watchlists')}>
-            {watchlists.slice(0, 12).map(listTile)}
-          </MediaRow>
-        ) : undefined}
-        {collections.length > 0 ? (
-          <MediaRow title={strings.mine.sections.collections} onSeeAll={see('collections')}>
-            {collections.slice(0, 12).map(collectionTile)}
           </MediaRow>
         ) : undefined}
         {org.labels.length > 0 ? (

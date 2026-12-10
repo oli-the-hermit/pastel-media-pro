@@ -99,7 +99,7 @@ describe('A file the library can’t find', () => {
     const series: LibSeries = { id: 's1', title: 'Show', episodes };
     expect(nextEpisode(series, new Map())?.episode).toBe(2);
     const home = buildHome(shelve({ movies: [video('Here'), video('Gone', { missing: true })], series: [series] }), new Map());
-    expect(home.unwatched.map((p) => p.video.title)).not.toContain('Gone');
+    expect(home.hero.map((p) => p.video.title)).not.toContain('Gone');
     expect(home.newFilms.map((v) => v.title)).toEqual(['Here']);
     const all = { ...series, episodes: episodes.map((e) => ({ ...e, missing: true })) };
     expect(buildHome(shelve({ movies: [], series: [all] }), new Map()).newSeries).toHaveLength(0);

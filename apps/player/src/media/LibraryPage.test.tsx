@@ -31,14 +31,15 @@ const LIBRARY: Library = {
   albums: [{ id: 'a0', title: 'Low Tide', artist: 'Marta Vey', year: null, trackIds: ['t1'] }],
 };
 
-function open() {
+/** The Library, or Streaming, which has the person's collections and watchlists since 2026-12-09. */
+function open(page: 'library' | 'streaming' = 'library') {
   const user = userEvent.setup();
   render(
     <PlaybackProvider greet={false}>
       <PlaylistDialogs>
         <WatchlistDialogs>
           <OrganiseDialogs>
-            <LibraryPage library={LIBRARY} />
+            {page === 'library' ? <LibraryPage library={LIBRARY} /> : <StreamingPage library={LIBRARY} />}
           </OrganiseDialogs>
         </WatchlistDialogs>
       </PlaylistDialogs>
@@ -48,6 +49,7 @@ function open() {
 }
 type User = ReturnType<typeof open>;
 const section = (user: User, name: keyof typeof strings.mine.sections) => user.click(screen.getByRole('radio', { name: strings.mine.sections[name] }));
+const onStreaming = (user: User, name: 'collections' | 'watchlists') => user.click(screen.getByRole('radio', { name: strings.streaming.views[name].label }));
 const stored = () => JSON.parse(window.localStorage.getItem('pastelmedia_watchlists') ?? '[]') as Watchlist[];
 const rows = () => screen.getAllByRole('listitem').map((r) => r.querySelector('.ps-list-row-title')?.textContent);
 /** A tile's menu is made once the pointer reaches the tile. */
@@ -68,21 +70,28 @@ beforeEach(() => {
 });
 
 describe('The Library', () => {
-  it('starts empty, and makes a watchlist from its dialog', async () => {
-    const user = open();
+  it('starts empty, with no watchlists or collections of its own (they are on Streaming)', () => {
+    open();
     expect(screen.getByText(strings.pages.playlists.empty)).toBeTruthy();
+    expect(screen.queryByRole('radio', { name: 'Watchlists' })).toBeNull();
+    expect(screen.queryByRole('radio', { name: 'Collections' })).toBeNull();
+  });
+
+  it('makes a watchlist on Streaming, from its dialog', async () => {
+    const user = open('streaming');
+    await onStreaming(user, 'watchlists');
+    expect(screen.getByText(strings.watchlists.none)).toBeTruthy();
     await user.click(screen.getByRole('button', { name: strings.watchlists.new }));
     await user.type(within(screen.getByRole('dialog')).getByRole('textbox', { name: strings.playlists.name }), 'Friday horror');
     await user.click(screen.getByRole('button', { name: strings.playlists.create }));
-    await section(user, 'watchlists');
     expect(await screen.findByRole('button', { name: /Friday horror/ })).toBeTruthy();
     expect(stored().map((w) => w.name)).toEqual(['Friday horror']);
   });
 
   it('holds films and series in a watchlist: found, moved and taken out', async () => {
     await createWatchlist('Night', '', [{ kind: 'film', key: 'v1' }, { kind: 'film', key: 'v99' }]);
-    const user = open();
-    await section(user, 'watchlists');
+    const user = open('streaming');
+    await onStreaming(user, 'watchlists');
     await user.click(screen.getByRole('button', { name: /Night/ }));
     // What the library does not have right now is not shown, and stays in the list
     expect(rows()).toEqual(['Heat']);
@@ -145,10 +154,9 @@ describe('The Library', () => {
     expect(document.activeElement).toBe(tile());
   });
 
-  it('has the person’s collections and labels: made, opened, pinned, renamed and deleted here', async () => {
-    await setLabel([{ video: heat }, { series: LIBRARY.series[0] }], 'noir', true);
-    const user = open();
-    await section(user, 'collections');
+  it('has the person’s collections on Streaming: made, opened, pinned, renamed and deleted there', async () => {
+    const user = open('streaming');
+    await onStreaming(user, 'collections');
     // None yet: what they are, and the way to make one
     expect(screen.getByText(strings.organise.noCollections)).toBeTruthy();
     await user.click(screen.getByRole('button', { name: strings.organise.newCollection }));
@@ -175,8 +183,11 @@ describe('The Library', () => {
     await user.click(screen.getByRole('menuitem', { name: strings.organise.delete }));
     await user.click(within(screen.getByRole('dialog', { name: strings.organise.deleteCollection })).getByRole('button', { name: /delete/i }));
     expect(await screen.findByText(strings.organise.noCollections)).toBeTruthy();
+  });
 
-    // A label, with the film and the series that have it
+  it('has the person’s labels, each with the film and the series that have it', async () => {
+    await setLabel([{ video: heat }, { series: LIBRARY.series[0] }], 'noir', true);
+    const user = open();
     await section(user, 'labels');
     const label = screen.getByRole('button', { name: /^noir/ });
     expect(label.textContent).toContain(strings.videos.titles(2));
