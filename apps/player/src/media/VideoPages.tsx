@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import {
-  Button, EpisodeCard, IconBookmark, IconButton, IconCheck, IconCopy, IconExternal, IconFileVideo, IconInfo, IconMonitor, IconPlay, IconPlaylistAdd, IconSearch, IconSettings,
+  Breadcrumb, Button, EpisodeCard, IconBookmark, IconButton, IconCheck, IconCopy, IconExternal, IconFileVideo, IconInfo, IconMonitor, IconPlay, IconPlaylistAdd, IconSearch, IconSettings,
   IconEdit, IconFileImage, IconLayers, IconRefresh, IconTag, IconTrash, IconViewList, IconViewTiles, IconWarning, iconButtonClass, ListRow, MediaBadge, MediaRow, Menu, PersonCard, Select, TextButton, TitleGrid, TitleHeader, TitleTile, formatBytes, formatDuration, formatTime, formatTimeLeft,
   type MenuItem, type TitleTileShape,
 } from '@pastel-studio/react';
@@ -18,6 +18,7 @@ import { DetailsDialog } from './DetailsDialog';
 import { EditDialog, type EditTarget } from './EditDialog';
 import { usePoster, usePosters, wantFrames, type LibSeries, type LibVersion, type LibVideo } from './library';
 import { MatchDialog, type MatchTarget } from './MatchDialog';
+import { PageNav } from './PageNav';
 import type { OrgTitle } from './organise';
 import { useNsfwItem } from './nsfwMenu';
 import { OrganisedChips, useOrganiseDialogs } from './OrganiseDialogs';
@@ -35,7 +36,8 @@ import { RemoveTitle } from './removing';
 import { DoubtNote, VersionsDialog } from './VersionsDialog';
 import { itemOfFilm, itemOfSeries, type WatchItem } from './watchlists';
 import { useWatchlistItems } from './WatchlistActions';
-import { asVersion, genresOf, isClip, leftOf, nextEpisode, seriesProgress, seriesState, videoName, videoState } from './streaming';
+import { asVersion, categoriesIn, categoryName, genresOf, isClip, leftOf, nextEpisode, sagasOf, seriesProgress, seriesState, videoName, videoState } from './streaming';
+import type { ShelfLink } from './useTitles';
 
 type History = ReadonlyMap<string, Play>;
 /** What a tile passes on to its button: a row of Home gives it the tab stop. */
@@ -46,11 +48,13 @@ type TileRest = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'title'>;
  * name and its facts, the synopsis, Play), then what it holds. The pictures and words come from the art and `.nfo`
  * beside the files; a title with no backdrop of its own gets a frame of its video.
  */
-export function TitlePage({ kind, title, named, facts, badges, languages, keep, onVersions, icon, poster, backdrop, overview, rating, match, info, onPerson, onDetails, gear, organised, onLabel, onCollection, play, also, note, notice, onRemove, onBack, backLabel, children }: {
+export function TitlePage({ kind, title, named, path, facts, badges, languages, keep, onVersions, icon, poster, backdrop, overview, rating, match, info, onPerson, onDetails, gear, organised, onLabel, onCollection, play, also, note, notice, onRemove, onBack, backLabel, children }: {
   kind: string;
   title: string;
   /** The name is the person's own (Edit details): TMDB's drawing of the name it had is not shown in its place. */
   named?: boolean;
+  /** Where it belongs, as links under its name: its section, its category, its saga. */
+  path?: ReactNode;
   facts: string[];
   /** After the facts: the picture, HDR, the sound. */
   badges?: string[];
@@ -183,14 +187,11 @@ export function TitlePage({ kind, title, named, facts, badges, languages, keep, 
   const toPlay = remote && !!play;
   return (
     <div className="mp-page">
-      <div>
-        <TextButton onClick={onBack} autoFocus={!toPlay} data-back>
-          {backLabel}
-        </TextButton>
-      </div>
+      <PageNav backLabel={backLabel} onBack={onBack} autoFocus={!toPlay} />
       <TitleHeader
         overline={kind}
         title={title}
+        path={path}
         logo={logo}
         logoInverted={logoInverted}
         facts={facts}
@@ -611,11 +612,61 @@ export function SeriesGrid({ series, history, label, onOpen, selecting }: { seri
   );
 }
 
+/** A place a title belongs to: a shelf of Streaming on one of its categories (or the whole of it), or its saga. */
+type Place = { id: string; label: string; shelf?: { shelf: 'movies' | 'series' | 'clips'; category: string }; saga?: number };
+
+/** A film's places: Movies, its first category, its saga when that has a page (two of its films or more). A clip's: Clips, its kind. */
+export function placesOfVideo(video: LibVideo, films: LibVideo[], sagas = true): Place[] {
+  if (isClip(video)) {
+    const kind = video.clipKind;
+    return [
+      { id: 'shelf', label: strings.streaming.views.clips.label, shelf: { shelf: 'clips', category: 'all' } },
+      ...(kind ? [{ id: 'category', label: strings.clips.kinds[kind], shelf: { shelf: 'clips' as const, category: kind } }] : []),
+    ];
+  }
+  const [category] = categoriesIn([video]);
+  const saga = sagas && video.saga && sagasOf(films).some((s) => s.id === video.saga?.id) ? video.saga : null;
+  return [
+    { id: 'shelf', label: strings.streaming.views.movies.label, shelf: { shelf: 'movies', category: 'all' } },
+    ...(category ? [{ id: 'category', label: categoryName(category), shelf: { shelf: 'movies' as const, category } }] : []),
+    ...(saga ? [{ id: 'saga', label: saga.name, saga: saga.id }] : []),
+  ];
+}
+
+/** A series' places: Series, then its first category. */
+export function placesOfSeries(series: LibSeries): Place[] {
+  const [category] = categoriesIn([series]);
+  return [
+    { id: 'shelf', label: strings.streaming.views.series.label, shelf: { shelf: 'series', category: 'all' } },
+    ...(category ? [{ id: 'category', label: categoryName(category), shelf: { shelf: 'series' as const, category } }] : []),
+  ];
+}
+
+/**
+ * Where a title belongs, as links under its name (ux.md §6, 2026-12-10): "Movies › Horror › Alien". Only the places
+ * that can be opened from here: a title opened from the Library has no shelves to go to, so it shows its saga alone.
+ */
+function Belongs({ places, onShelf, onSaga }: { places: Place[]; onShelf?: ShelfLink; onSaga?: (id: number) => void }) {
+  const open = places.filter((p) => (p.shelf ? !!onShelf : !!onSaga));
+  if (open.length === 0) return null;
+  return (
+    <Breadcrumb
+      label={strings.nav.belongs}
+      items={open}
+      onNavigate={(id) => {
+        const place = open.find((p) => p.id === id);
+        if (place?.shelf) onShelf?.(place.shelf.shelf, place.shelf.category);
+        else if (place?.saga != null) onSaga?.(place.saga);
+      }}
+    />
+  );
+}
+
 /**
  * A film's or a clip's title page. Left part-way, its Play picks up there, with Start over beside it. A film with
  * several files is one title: which of them plays is chosen beside Play.
  */
-export function VideoTitle({ video: title, films = [], onOpen, onPerson, onSaga, onLabel, onCollection, backLabel, onBack, onMarked }: {
+export function VideoTitle({ video: title, films = [], onOpen, onPerson, onSaga, onShelf, onLabel, onCollection, backLabel, onBack, onMarked }: {
   video: LibVideo;
   /** The library's films, for what else belongs with this one. */
   films?: LibVideo[];
@@ -623,6 +674,8 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, onSaga,
   onPerson?: (person: Credit) => void;
   /** Opens the page of the saga the film is of. */
   onSaga?: (id: number) => void;
+  /** Shows a shelf of Streaming on a category: where the links under its name lead. */
+  onShelf?: ShelfLink;
   /** Opens the page of one of its labels, and of one of its collections. */
   onLabel?: (name: string) => void;
   onCollection?: (id: number) => void;
@@ -670,6 +723,7 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, onSaga,
     <TitlePage
       kind={kindName(video)}
       title={videoName(video)}
+      path={<Belongs places={placesOfVideo(title, films, !!onSaga)} onShelf={onShelf} onSaga={onSaga} />}
       named={!!title.said && title.said.title !== title.title}
       facts={movieFacts(video)}
       badges={movieBadges(video)}
@@ -813,7 +867,7 @@ export function seasonsOf(series: LibSeries): number[] {
  * A series' title page: its seasons and episodes, each with what was watched of it. Once the series was started,
  * Play goes on with it (the episode left part-way, or the next one) and the page opens on that episode's season.
  */
-export function SeriesTitle({ series, season: asked, backLabel, onBack, onPerson, onEpisode, onLabel, onCollection }: {
+export function SeriesTitle({ series, season: asked, backLabel, onBack, onPerson, onEpisode, onShelf, onLabel, onCollection }: {
   series: LibSeries;
   /** The season it opens on, when it is come back to from one of its episodes. */
   season?: number;
@@ -822,6 +876,8 @@ export function SeriesTitle({ series, season: asked, backLabel, onBack, onPerson
   onPerson?: (person: Credit) => void;
   /** Opens an episode's own page (ux.md §6); without it, an episode plays. */
   onEpisode?: (episode: LibVideo) => void;
+  /** Shows a shelf of Streaming on a category: where the links under its name lead. */
+  onShelf?: ShelfLink;
   /** Opens the page of one of its labels, and of one of its collections. */
   onLabel?: (name: string) => void;
   onCollection?: (id: number) => void;
@@ -874,6 +930,7 @@ export function SeriesTitle({ series, season: asked, backLabel, onBack, onPerson
     <TitlePage
       kind={strings.videos.series}
       title={series.title || strings.videos.unknownSeries}
+      path={<Belongs places={placesOfSeries(series)} onShelf={onShelf} />}
       named={!!series.said && series.said.title !== series.title}
       facts={[
         series.year ? String(series.year) : '',

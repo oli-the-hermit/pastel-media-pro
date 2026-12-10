@@ -1,11 +1,12 @@
 import { memo, useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes } from 'react';
 import {
   AlbumPage, BrowseLayout, Button, Combobox, EmptyState, FilterChips, IconInfo, IconLayers, IconMusic, IconPlay, IconSearch, IconShuffle, IconUser, IconWarning, LabelsProvider,
-  TextButton, TitleGrid, TitleTile, Toolbar, ToolbarSpacer, TrackList,
+  TitleGrid, TitleTile, Toolbar, ToolbarSpacer, TrackList,
   type ComboboxOption, type MenuItem,
 } from '@pastel-studio/react';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
+import { PageNav } from './PageNav';
 import { AlbumMatchDialog, CreditsDialog, EditionDialog, type AlbumTarget, type CreditsTarget, type EditionTarget } from './AlbumDialogs';
 import { useHistory } from './history';
 import { AddButtons } from './LibraryFolders';
@@ -206,11 +207,7 @@ export function OpenAlbum({ album, backLabel, onBack }: { album: AlbumEntry; bac
       : [];
   return (
     <div className="mp-page">
-      <div>
-        <TextButton onClick={onBack} autoFocus data-back>
-          {backLabel}
-        </TextButton>
-      </div>
+      <PageNav backLabel={backLabel} onBack={onBack} />
       {info?.look && info.found && lookup && !seen ? (
         <div className="mp-look-note" role="note">
           <IconWarning size={18} />
@@ -276,11 +273,7 @@ function OpenArtist({ artist, onOpenAlbum, onBack }: { artist: ArtistEntry; onOp
   const all = useMemo(() => [...albums.flatMap((a) => a.tracks), ...artist.loose], [albums, artist]);
   return (
     <div className="mp-page">
-      <div>
-        <TextButton onClick={onBack} autoFocus data-back>
-          {strings.music.allArtists}
-        </TextButton>
-      </div>
+      <PageNav backLabel={strings.music.allArtists} onBack={onBack} />
       <header className="mp-title">
         <div className="mp-title-poster mp-title-poster--round" aria-hidden="true">
           <IconUser size={48} />

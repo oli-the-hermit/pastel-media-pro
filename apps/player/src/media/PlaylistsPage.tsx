@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import {
-  AlbumPage, BrowseLayout, Button, Combobox, EmptyState, IconButton, IconEdit, IconMusic, IconPlus, IconQueue, IconTrash, TextButton, TitleGrid, TitleTile,
+  AlbumPage, BrowseLayout, Button, Combobox, EmptyState, IconButton, IconEdit, IconMusic, IconPlus, IconQueue, IconTrash, TitleGrid, TitleTile,
   type Album, type ComboboxOption,
 } from '@pastel-studio/react';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
+import { PageNav } from './PageNav';
 import { toTrack, useCovers, type LibTrack, type Library } from './library';
 import { byName, firstFew, matcher, shuffled } from './listing';
 import { useMissing } from './missing';
@@ -130,10 +131,7 @@ function OpenPlaylist({ playlist, library, songs, onBack }: { playlist: Playlist
   const playingHere = playback.current != null && tracks.some((t) => t.id === playback.current?.id);
   return (
     <div className="mp-page">
-      <div className="mp-page-head">
-        <TextButton onClick={onBack} autoFocus data-back>
-          {strings.playlists.all}
-        </TextButton>
+      <PageNav backLabel={strings.playlists.all} onBack={onBack}>
         <Combobox
           variant="search"
           className="mp-search"
@@ -143,7 +141,7 @@ function OpenPlaylist({ playlist, library, songs, onBack }: { playlist: Playlist
           onPick={pick}
           placeholder={strings.playlists.addSongs}
         />
-      </div>
+      </PageNav>
       <AlbumPage
         album={view}
         playing={playingHere && playback.engine.playing}

@@ -1,6 +1,6 @@
 import { renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { pageBack, pageKeyFor, usePageKeys } from './pageKeys';
+import { pageBack, pageForward, pageKeyFor, pageMouseFor, usePageKeys } from './pageKeys';
 import type { KeyLike } from './shortcuts';
 
 afterEach(() => {
@@ -44,6 +44,26 @@ describe('pageKeyFor', () => {
     }
   });
 
+  it('goes back and forward with Alt and an arrow, from a field too, and not in a dialog or a menu', () => {
+    const alt = { altKey: true };
+    expect(pageKeyFor(key('ArrowLeft', document.body, alt))).toBe('back');
+    expect(pageKeyFor(key('ArrowRight', document.body, alt))).toBe('forward');
+    expect(pageKeyFor(key('ArrowLeft', el('<input data-t />'), alt))).toBe('back');
+    expect(pageKeyFor(key('ArrowRight', el('<div role="dialog"><button data-t>OK</button></div>'), alt))).toBeNull();
+    expect(pageKeyFor(key('ArrowLeft', el('<div role="menu"><button role="menuitem" data-t>Rename</button></div>'), alt))).toBeNull();
+    // The arrows alone move the focus, and with Ctrl too they are the system's.
+    expect(pageKeyFor(key('ArrowLeft'))).toBeNull();
+    expect(pageKeyFor(key('ArrowLeft', document.body, { altKey: true, ctrlKey: true }))).toBeNull();
+    expect(pageKeyFor(key('ArrowUp', document.body, alt))).toBeNull();
+  });
+
+  it('reads a mouse’s side buttons as back and forward', () => {
+    expect(pageMouseFor({ button: 3 })).toBe('back');
+    expect(pageMouseFor({ button: 4 })).toBe('forward');
+    expect(pageMouseFor({ button: 0 })).toBeNull();
+    expect(pageMouseFor({ button: 1 })).toBeNull();
+  });
+
   it('leaves the keys with Ctrl, Alt or the Windows key to the system', () => {
     expect(pageKeyFor(key('Backspace', document.body, { ctrlKey: true }))).toBeNull();
     expect(pageKeyFor(key('Escape', document.body, { altKey: true }))).toBeNull();
@@ -67,6 +87,38 @@ describe('usePageKeys', () => {
     expect(press('Backspace', document.getElementById('other')!)).toBe(false);
     expect(back).toHaveBeenCalledTimes(2);
     expect(hidden).not.toHaveBeenCalled();
+  });
+
+  it('goes back and forward with Alt and an arrow, the Forward key and a mouse’s side buttons', () => {
+    const rootBack = vi.fn(() => true);
+    renderHook(() => usePageKeys(rootBack));
+    pages('<button data-back>Alien</button><button data-forward aria-label="Forward"></button>', '<button data-forward id="hidden"></button>');
+    const [back, forward, hidden] = [vi.fn(), vi.fn(), vi.fn()];
+    document.querySelector('[data-mp-page="active"] [data-back]')!.addEventListener('click', back);
+    document.querySelector('[data-mp-page="active"] [data-forward]')!.addEventListener('click', forward);
+    document.getElementById('hidden')!.addEventListener('click', hidden);
+    const alt = (k: string) => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: k, altKey: true, bubbles: true, cancelable: true }));
+    const mouse = (button: number) => document.body.dispatchEvent(new MouseEvent('mouseup', { button, bubbles: true, cancelable: true }));
+    expect(alt('ArrowLeft')).toBe(false);
+    expect(alt('ArrowRight')).toBe(false);
+    expect(press('BrowserForward')).toBe(false);
+    expect(mouse(3)).toBe(false);
+    expect(mouse(4)).toBe(false);
+    // The main button is no way back.
+    expect(mouse(0)).toBe(true);
+    expect(back).toHaveBeenCalledTimes(2);
+    expect(forward).toHaveBeenCalledTimes(3);
+    expect(hidden).not.toHaveBeenCalled();
+    expect(pageForward()).toBe(true);
+
+    // Nothing ahead (no such button, or one that can't be pressed) and nothing to go back to: the keys are left
+    // alone, and Big Picture's menu of a first page stays Esc's.
+    pages('<button data-forward disabled></button>');
+    expect(alt('ArrowRight')).toBe(true);
+    expect(alt('ArrowLeft')).toBe(true);
+    expect(mouse(3)).toBe(true);
+    expect(pageForward()).toBe(false);
+    expect(rootBack).not.toHaveBeenCalled();
   });
 
   it('goes one layer back with a remote’s Back key, wherever the focus is', () => {

@@ -1060,6 +1060,25 @@ body {
   flex: 1 1 240px;
   min-width: 0;
 }
+/* Back and Forward of a page opened over another (ux.md §6, 2026-12-10): a strip at the page's top left that stays
+   while the page scrolls, on a band of the page's background that reaches up over the shell's few pixels above the
+   page, as a shelf's toolbar does (the design system's BrowseLayout). A search that adds to the page follows the pair. */
+.mp-page-nav {
+  position: sticky;
+  top: calc(-1 * var(--ps-space-4));
+  z-index: var(--ps-z-sticky);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ps-space-12);
+  margin-top: calc(-1 * var(--ps-space-4));
+  padding: var(--ps-space-4) 0;
+  background: var(--ps-bg);
+}
+.mp-page-nav > .mp-search {
+  flex: 1 1 240px;
+  min-width: 0;
+}
 .mp-add--icons {
   gap: var(--ps-space-2);
   margin-inline-start: auto;
@@ -1127,11 +1146,19 @@ body {
   gap: var(--ps-space-12);
   margin-inline-start: auto;
 }
+/* The line's start on Streaming: Back and Forward, then the sections. */
+.mp-toolbar-start {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ps-space-8);
+  min-width: 0;
+}
 /* Streaming's first line (ux.md §6, 2026-12-09): the sections, the search larger (up to 480 px) and in the line's
    middle, then the sort and the bare icons in two groups at the end. The search is centred on the line once the
    sections leave room for it; where the line is narrower it takes what is left between them, and wraps last. */
 .mp-toolbar-lines { container-type: inline-size; }
-.mp-toolbar-search { flex: 1 1 160px; min-width: 160px; max-width: 480px; }
+.mp-toolbar-search { flex: 1 1 140px; min-width: 140px; max-width: 480px; }
 .mp-toolbar-search > .mp-search { width: 100%; }
 @container (min-width: 1120px) {
   .mp-toolbar-line--centred {

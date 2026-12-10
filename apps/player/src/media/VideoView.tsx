@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, IconPrevious, IconSkip, IconViewList, isBlockingOverlayOpen, PlayerControl, SheetFrame, VideoPlayer } from '@pastel-studio/react';
 import { isDesktop } from '@pastel-studio/desktop';
 import { isBigPicture, leaveBigPicture, useBigPicture } from '../shell/bigPicture';
-import { pageKeyFor } from '../shell/pageKeys';
+import { pageKeyFor, pageMouseFor } from '../shell/pageKeys';
 import { strings } from '../strings';
 import { engine } from './engine';
 import type { Library } from './library';
@@ -172,16 +172,29 @@ export function VideoView({ library = null, onBack }: VideoViewProps) {
   // itself in a browser), then the list of episodes, then the video, as its Back button.
   const { leftAt } = fullscreen;
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || isBlockingOverlayOpen() || pageKeyFor(e) !== 'back') return;
-      e.preventDefault();
+    const step = () => {
       if (document.fullscreenElement) return void document.exitFullscreen().catch(() => {});
       if (performance.now() - leftAt.current < JUST_LEFT_MS) return;
       if (episodes) setEpisodes(false);
       else leave();
     };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || isBlockingOverlayOpen() || pageKeyFor(e) !== 'back') return;
+      e.preventDefault();
+      step();
+    };
+    // A mouse's back button does the same (ux.md §6, 2026-12-10); forward does nothing in a video.
+    const onMouse = (e: MouseEvent) => {
+      if (e.defaultPrevented || isBlockingOverlayOpen() || pageMouseFor(e) !== 'back') return;
+      e.preventDefault();
+      step();
+    };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('mouseup', onMouse);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('mouseup', onMouse);
+    };
   }, [episodes, leave, leftAt]);
 
   // The list of episodes was put away with the focus in it: the button that opened it has it again.

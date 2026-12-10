@@ -1,8 +1,9 @@
 import { useMemo } from 'react';
-import { BrowseLayout, IconFileVideo, TextButton, TitleTile, Toolbar, formatDuration } from '@pastel-studio/react';
+import { BrowseLayout, IconFileVideo, TitleTile, Toolbar, formatDuration } from '@pastel-studio/react';
 import { strings } from '../strings';
 import type { Play } from './history';
 import { usePosters } from './library';
+import { PageNav } from './PageNav';
 import { videoState, type Saga } from './streaming';
 import { VideoGrid } from './VideoPages';
 import type { LibVideo } from './library';
@@ -47,9 +48,7 @@ export function SagaPage({ saga, history, onOpenFilm, onBack, backLabel }: {
       label={saga.name}
       toolbar={
         <Toolbar label={strings.sagas.controls} className="mp-toolbar">
-          <TextButton onClick={onBack} autoFocus data-back>
-            {backLabel}
-          </TextButton>
+          <PageNav inline backLabel={backLabel} onBack={onBack} />
         </Toolbar>
       }
     >

@@ -9,6 +9,7 @@ import { OrganiseDialogs } from './OrganiseDialogs';
 import { PlaybackProvider } from './playback';
 import { resetSaved, setSaved } from './saved';
 import { StreamingPage } from './StreamingPage';
+import { createWatchlist, resetWatchlists } from './watchlists';
 
 let n = 0;
 const video = (title: string, more: Partial<LibVideo> = {}): LibVideo => ({
@@ -57,7 +58,12 @@ beforeEach(() => {
   resetHistory();
   resetSaved();
   resetOrganise();
+  resetWatchlists();
 });
+
+/** The Back button of the page that shows, and Forward beside it. */
+const back = () => document.querySelector<HTMLButtonElement>('[data-back]')!;
+const forward = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Forward' });
 
 describe('Streaming', () => {
   it('opens on Home: a banner, then what is new and what was never watched', () => {
@@ -299,13 +305,92 @@ describe('Streaming', () => {
     await user.keyboard('{Enter}');
     expect(screen.getByRole('heading', { name: 'Last train' })).toBeTruthy();
 
-    // The saga is under the film: its Back is just Back, and the film's tile has the focus again
-    await user.click(screen.getByRole('button', { name: strings.videos.backTitle }));
+    // The saga is under the film: the film's Back names it, and the film's tile has the focus again
+    expect(back().textContent).toBe('Night Trains');
+    await user.click(back());
     expect(screen.getByRole('heading', { name: 'Night Trains' })).toBeTruthy();
     expect(document.activeElement).toBe(filmTile());
     // Home is under the saga
-    await user.click(screen.getByRole('button', { name: strings.videos.backHome }));
+    expect(back().textContent).toBe(strings.videos.backHome);
+    await user.click(back());
     expect(document.activeElement).toBe(sagaTile());
+  });
+
+  it('goes forward again to the page Back just left, until something new is opened', async () => {
+    const saga = { id: 7, name: 'Night Trains' };
+    const [first, last] = [video('First train', { year: 1971, duration: 6000, saga }), video('Last train', { year: 1975, duration: 6000, saga })];
+    const user = open({ ...LIBRARY, movies: [...LIBRARY.movies, first, last] });
+    const film = (name: RegExp) => within(screen.getByRole('list', { name: 'Night Trains' })).getByRole('button', { name });
+    // Nothing is ahead on a first page, and it has no Back
+    expect(forward().disabled).toBe(true);
+    expect(back()).toBeNull();
+    await user.click(within(row(strings.sagas.row)).getByRole('button', { name: /Night Trains/ }));
+    await user.click(film(/^Last train/));
+    expect(forward().disabled).toBe(true);
+
+    await user.click(back());
+    await user.click(forward());
+    expect(screen.getByRole('heading', { name: 'Last train' })).toBeTruthy();
+    // Back from a page that was returned to is where it was opened
+    await user.click(back());
+    expect(document.activeElement).toBe(film(/^Last train/));
+    // Another film is opened: the one that was ahead is forgotten
+    expect(forward().disabled).toBe(false);
+    await user.click(film(/^First train/));
+    expect(forward().disabled).toBe(true);
+
+    // All the way back to Home, and forward from there
+    await user.click(back());
+    await user.click(back());
+    expect(screen.getByRole('radio', { name: strings.streaming.views.home.label }).getAttribute('aria-checked')).toBe('true');
+    await user.click(forward());
+    expect(screen.getByRole('heading', { name: 'Night Trains' })).toBeTruthy();
+    await user.click(forward());
+    expect(screen.getByRole('heading', { name: 'First train' })).toBeTruthy();
+  });
+
+  it('links a title to where it belongs: the shelf on its category, and Back there returns to the title', async () => {
+    const user = open();
+    await user.click(within(row(home.banner)).getByRole('button', { name: home.details }));
+    const links = within(screen.getByRole('navigation', { name: strings.nav.belongs }));
+    expect(links.getAllByRole('button').map((b) => b.textContent)).toEqual([strings.streaming.views.movies.label, strings.streaming.categories.crime]);
+    await user.click(links.getByRole('button', { name: strings.streaming.categories.crime }));
+
+    // The Movies shelf, on Crime
+    const checked = (name: string) => screen.getByRole('radio', { name }).getAttribute('aria-checked');
+    const shelf = () => titles(screen.getByRole('list', { name: strings.streaming.views.movies.label }));
+    expect(checked(strings.streaming.views.movies.label)).toBe('true');
+    expect(checked(strings.streaming.categories.crime)).toBe('true');
+    expect(shelf()).toEqual(['Heat', 'Ronin']);
+    // Back, a bare chevron here, says where it goes: the title. Its own Back is still Home
+    expect(screen.getByRole('button', { name: strings.nav.backTo('Heat') })).toBe(back());
+    await user.click(back());
+    expect(screen.getByRole('heading', { name: 'Heat' })).toBeTruthy();
+    expect(back().textContent).toBe(strings.videos.backHome);
+    // Forward follows the link again
+    await user.click(forward());
+    expect(shelf()).toEqual(['Heat', 'Ronin']);
+    await user.click(back());
+    await user.click(back());
+    expect(checked(strings.streaming.views.home.label)).toBe('true');
+    expect(back()).toBeNull();
+  });
+
+  it('opens a watchlist as a page like the others: a title opened from it names the list on its Back', async () => {
+    await createWatchlist('Night', '', [{ kind: 'film', key: heat.id }]);
+    const user = open();
+    await user.click(screen.getByRole('radio', { name: strings.streaming.views.watchlists.label }));
+    await user.click(screen.getByRole('button', { name: /Night/ }));
+    expect(back().textContent).toBe(strings.streaming.views.watchlists.label);
+    await user.click(screen.getByRole('button', { name: /^Heat/ }));
+    expect(screen.getByRole('heading', { name: 'Heat' })).toBeTruthy();
+    expect(back().textContent).toBe('Night');
+    // Back at the list, the focus is on the title's row; back at the lists, on the list's tile
+    await user.click(back());
+    expect(screen.getByRole('heading', { name: 'Night' })).toBeTruthy();
+    expect((document.activeElement as HTMLElement).dataset.tileId).toBe(`watch:film:${heat.id}`);
+    await user.click(back());
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: /Night/ }));
   });
 
   it('gives a title a label from its tile’s menu, then narrows the shelf and the search by it, and opens the label’s page', async () => {

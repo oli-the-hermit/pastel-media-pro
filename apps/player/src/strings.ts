@@ -5,6 +5,10 @@ export const strings = {
   },
   nav: {
     label: 'Main',
+    /** Back, where it is a chevron alone: its name says where it goes. */
+    backTo: (name: string) => `Back to ${name}`,
+    /** The links under a title's name: its section, its category, its saga. */
+    belongs: 'Where it belongs',
   },
   pages: {
     player: { label: 'Player', empty: 'Drop a song or a video here, or open one.' },
@@ -217,6 +221,7 @@ export const strings = {
       ['Enter', 'Open or press what has the focus; on a slider or a field the arrows stopped on, go into it (and out of a slider again). On a video itself: play or pause'],
       ['Esc or Backspace', 'Back to the page before; Esc first comes out of a slider or a field. In Big Picture, on a first page: a menu to leave it or to close the app'],
       ['Back (on a remote)', 'One step back: closes a menu or a window, else back to the page before'],
+      ['Alt+←  Alt+→', 'Back to the page before, and forward again to the page you just left. A mouse’s back and forward buttons do the same'],
       ['/', 'Search'],
       ['F11', 'Big Picture, on and off: the app over the whole screen, for a TV and a controller'],
     ],
