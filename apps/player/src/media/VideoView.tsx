@@ -15,16 +15,6 @@ import { EndScreen, EpisodesPanel, UpNext } from './VideoExtras';
 import { shownChapters, SKIP_SHOWN, skipsOf } from './watching';
 import { asPart } from './parts';
 
-/** A CSS color as #rrggbb, for mpv's background (the bars beside the picture). */
-function hex(cssColor: string): string {
-  const c = document.createElement('canvas').getContext('2d');
-  if (!c) return '#000000';
-  c.fillStyle = cssColor;
-  c.fillRect(0, 0, 1, 1);
-  const [r, g, b] = c.getImageData(0, 0, 1, 1).data;
-  return '#' + [r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('');
-}
-
 /** How long the controls stay after the last move or key, as the design system's players. */
 const IDLE_MS = 2600;
 /** How wide a frame is drawn over the timeline (an upright one, how tall): as large as it was made. */
@@ -226,8 +216,6 @@ export function VideoView({ library = null, onBack }: VideoViewProps) {
       const h = window.innerHeight;
       const m = r ? [r.left / w, 1 - r.right / w, r.top / h, 1 - r.bottom / h] : [0, 0, 0, 0];
       ['left', 'right', 'top', 'bottom'].forEach((side, i) => void engine.set(`video-margin-ratio-${side}`, String(Math.max(0, m[i]))).catch(() => {}));
-      // The bars beside the picture are the player's own backdrop: the same solid colour as while it loads.
-      void engine.set('background-color', hex(getComputedStyle(document.documentElement).getPropertyValue('--ps-media-backdrop').trim() || '#000')).catch(() => {});
     };
     apply();
     const ro = new ResizeObserver(apply);
