@@ -15,7 +15,7 @@ use serde_json::Value;
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use crate::online_work::Then;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
@@ -69,7 +69,9 @@ pub fn group_key(id: &str) -> String {
 pub fn search(art: &Art, artist: &str, title: &str) -> Result<Option<Group>, Failure> {
     let query = if artist.is_empty() { format!("releasegroup:\"{}\"", phrase(title)) } else { format!("artist:\"{}\" AND releasegroup:\"{}\"", phrase(artist), phrase(title)) };
     (art.pause)();
-    let answer = art.http.json(&format!("{}/release-group/", art.mb), &[("query", &query), ("fmt", "json"), ("limit", "8")], None)?;
+    let answer = art.http.json(&format!("{}/release-group/", art.mb), &[("query", &query), ("fmt", "json"), ("limit", "8")], None);
+    answered(None);
+    let answer = answer?;
     let groups = answer.get("release-groups").and_then(Value::as_array).cloned().unwrap_or_default();
     let credited = |g: &Value| {
         let credits = g.get("artist-credit").and_then(Value::as_array).cloned().unwrap_or_default();
@@ -83,7 +85,9 @@ pub fn search(art: &Art, artist: &str, title: &str) -> Result<Option<Group>, Fai
 /// A release group's front cover, 500 px, from the Cover Art Archive; nothing when it has none (404).
 pub fn front_cover(art: &Art, mbid: &str) -> Result<Option<Vec<u8>>, Failure> {
     (art.pause)();
-    match art.http.bytes(&format!("{}/release-group/{mbid}/front-500", art.caa)) {
+    let picture = art.http.bytes(&format!("{}/release-group/{mbid}/front-500", art.caa));
+    answered(None);
+    match picture {
         Ok(bytes) => Ok(Some(bytes)),
         Err(Failure::NotFound) => Ok(None),
         Err(e) => Err(e),
@@ -119,17 +123,76 @@ pub fn look_up(conn: &Connection, cache: &Path, art: &Art, artist: &str, title: 
 // ---------------------------------------------------------------------------------------------------------------
 // One clock for everything that asks MusicBrainz: covers and album details together stay under a call a second
 
-static TURN: Mutex<Option<Instant>> = Mutex::new(None);
+/// One request at a time, and the next one `BETWEEN_CALLS` after the last answer: counted from when a request was
+/// sent, two could still reach MusicBrainz less than a second apart (one on a new connection, one on an open
+/// one), and it refuses what comes too fast with a 503.
+struct Clock {
+    /// A request is on its way.
+    busy: bool,
+    /// When the next one may be sent.
+    next: Option<Instant>,
+}
 
-/// Waits until MusicBrainz may be asked again, and takes the turn. Callers wait in line.
-pub fn wait_turn() {
-    let mut last = TURN.lock().unwrap();
-    if let Some(since) = last.map(|at| at.elapsed()) {
-        if since < BETWEEN_CALLS {
-            std::thread::sleep(BETWEEN_CALLS - since);
+static CLOCK: Mutex<Clock> = Mutex::new(Clock { busy: false, next: None });
+static FREE: Condvar = Condvar::new();
+/// How many requests a person is waiting for (a dialog's): they go before the lookups in the background.
+static PEOPLE: AtomicUsize = AtomicUsize::new(0);
+/// A turn that was never given back (a request that ended without `answered`) is taken over after this long:
+/// longer than any request can last (`online::Http`).
+const TURN_LOST: Duration = Duration::from_secs(45);
+
+fn take_turn(person: bool) {
+    let began = Instant::now();
+    let mut clock = CLOCK.lock().unwrap();
+    loop {
+        let lost = began.elapsed() >= TURN_LOST;
+        let wait = match clock.next.and_then(|at| at.checked_duration_since(Instant::now())).filter(|d| !d.is_zero()) {
+            Some(left) => Some(left),
+            None if !lost && (clock.busy || (!person && PEOPLE.load(Ordering::SeqCst) > 0)) => Some(Duration::from_millis(200)),
+            None => None,
+        };
+        match wait {
+            Some(left) => clock = FREE.wait_timeout(clock, left).unwrap().0,
+            None => break,
         }
     }
-    *last = Some(Instant::now());
+    clock.busy = true;
+}
+
+/// Waits until MusicBrainz may be asked again, and takes the turn. Callers wait in line, behind what a person is
+/// waiting for. The turn is given back with `answered`.
+pub fn wait_turn() {
+    take_turn(false);
+}
+
+/// `wait_turn` for what a person is waiting for in a dialog: before the lookups in the background.
+pub fn wait_turn_first() {
+    PEOPLE.fetch_add(1, Ordering::SeqCst);
+    take_turn(true);
+    PEOPLE.fetch_sub(1, Ordering::SeqCst);
+}
+
+/// The request that took the turn has its answer: the next one may go a moment later, or after `hold` when the
+/// service asked to be left alone that long.
+pub fn answered(hold: Option<Duration>) {
+    let mut clock = CLOCK.lock().unwrap();
+    clock.busy = false;
+    clock.next = Some(Instant::now() + hold.unwrap_or_default().max(BETWEEN_CALLS));
+    FREE.notify_all();
+}
+
+/// How long to leave the service alone after an answer that is worth asking for again, and how many times it is
+/// asked again: one that was refused for coming too fast (as long as it says, else a little longer each time) or
+/// met a fault of the service's three times in all; one that timed out or could not be read, twice.
+fn again(failure: &Failure, tried: u32) -> Option<Duration> {
+    let grows = Duration::from_secs(2 * (tried as u64 + 1));
+    match failure {
+        Failure::Busy(said) if tried < 2 => Some(said.map_or(grows, |s| Duration::from_secs(s.clamp(1, 30)))),
+        Failure::Server(_) if tried < 2 => Some(grows),
+        Failure::Offline if tried < 1 => Some(grows),
+        Failure::Other(_) if tried < 1 => Some(grows),
+        _ => None,
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -368,6 +431,7 @@ fn edition_of(v: &Value) -> Option<Edition> {
 }
 
 /// What asks MusicBrainz for albums. `pause` runs before every call: the real one waits its turn (`wait_turn`).
+/// A call that is refused for coming too fast, times out or meets a fault is made again by itself (`again`).
 pub struct Mb<'a> {
     pub http: &'a Http,
     pub base: String,
@@ -379,11 +443,25 @@ impl<'a> Mb<'a> {
         Mb { http, base: online::base("MUSICBRAINZ", "https://musicbrainz.org/ws/2"), pause: &wait_turn }
     }
 
+    /// For what a person is waiting for in a dialog: it goes before the lookups in the background.
+    pub fn first(http: &'a Http) -> Mb<'a> {
+        Mb { pause: &wait_turn_first, ..Mb::new(http) }
+    }
+
     fn ask(&self, path: &str, query: &[(&str, &str)]) -> Result<Value, Failure> {
-        (self.pause)();
         let mut all = query.to_vec();
         all.push(("fmt", "json"));
-        self.http.json(&format!("{}/{path}", self.base), &all, None)
+        let mut tried = 0;
+        loop {
+            (self.pause)();
+            let answer = self.http.json(&format!("{}/{path}", self.base), &all, None);
+            let hold = answer.as_ref().err().and_then(|e| again(e, tried));
+            answered(hold);
+            if hold.is_none() {
+                return answer;
+            }
+            tried += 1;
+        }
     }
 
     /// Albums by their title and, when it is given, their artist; MusicBrainz's best answers first.

@@ -200,9 +200,14 @@ fn with_genres(ctx: &Ctx, mut album: Album, want_genres: bool) -> Result<Album, 
     Ok(album)
 }
 
-/// Keeps an album and the edition taken for it, and writes down how it was found.
+/// Keeps an album and the edition taken for it, and writes down how it was found. A person's own pick is kept even
+/// when its genres could not be asked for: they waited for it, and the genres come when it is brought up to date.
 fn keep(ctx: &Ctx, key: &str, release: &Release, want_genres: bool, n: Note) -> Result<Kept, Failure> {
-    let album = with_genres(ctx, release.album.clone(), want_genres)?;
+    let album = match with_genres(ctx, release.album.clone(), want_genres) {
+        Ok(album) => album,
+        Err(_) if n.state == "chosen" => Album { genres: doc::<Album>(ctx.conn, "group", &release.album.id).map(|a| a.genres).unwrap_or_default(), ..release.album.clone() },
+        Err(e) => return Err(e),
+    };
     keep_doc(ctx.conn, "group", &album.id, &album);
     keep_doc(ctx.conn, "release", &release.edition.id, release);
     note(ctx.conn, key, Note { external: Some(&album.id), edition: Some(&release.edition.id), ..n });
@@ -348,7 +353,17 @@ pub fn credits_again(ctx: &Ctx, key: &str) -> Result<Kept, Failure> {
 
 /// "Find it…": the person picked this album of MusicBrainz's. It is fetched before anything is changed.
 pub fn rematch(ctx: &Ctx, key: &str, mine: &Mine, group: &str, want_genres: bool) -> Result<Kept, Failure> {
-    let release = edition_of(ctx, group, None, mine)?.ok_or(Failure::NotFound)?;
+    // Its editions, when a try a moment ago got as far as them, are not asked for again.
+    let kept = doc::<Vec<Edition>>(ctx.conn, "editions", group).filter(|e| !e.is_empty());
+    let release = match kept.as_deref().and_then(|editions| music_score::pick(mine, editions)) {
+        Some(e) => match ctx.mb.release(&e.id) {
+            Ok(r) => Some(r),
+            Err(Failure::NotFound) => edition_of(ctx, group, None, mine)?,
+            Err(e) => return Err(e),
+        },
+        None => edition_of(ctx, group, None, mine)?,
+    }
+    .ok_or(Failure::NotFound)?;
     choose(ctx.conn, key, Some(group)).map_err(stored)?;
     keep(ctx, key, &release, want_genres, Note { state: "chosen", external: None, edition: None, score: None, reasons: vec![], look: false })
 }
@@ -892,6 +907,35 @@ mod tests {
         assert_eq!((of.state.as_deref(), of.found, of.genres), (Some("removed"), None, vec!["Folk".to_string()]));
         ask_unfound_again(&conn).unwrap();
         assert_eq!(state(&conn, "k").0, "removed");
+    }
+
+    #[test]
+    fn a_refused_request_is_made_again_and_a_pick_is_kept_without_its_genres() {
+        let blue = || group(BLUE, "Blue", joni(), "1971-06-22", "Album", &[]);
+        let genres = format!("/release-group/{BLUE}");
+        let fake = Fake::start(vec![("/release/e1", 503, b"{}".to_vec()), (browse(BLUE).as_str(), 200, body(json!({ "releases": [listed("e1", 10, "1971-06-22")] }))), (genres.as_str(), 503, b"{}".to_vec())]);
+        let (http, conn) = (Http::new(), db::memory());
+        let calls = AtomicUsize::new(0);
+        let pause = || {
+            calls.fetch_add(1, Ordering::SeqCst);
+        };
+        let mb = Mb { http: &http, base: fake.url.clone(), pause: &pause };
+        let ctx = Ctx { conn: &conn, mb: &mb };
+        let me = mine("Joni Mitchell", "Blue", 10);
+        // Refused for coming too fast: asked three times in all, each after its turn, and only then given up
+        assert_eq!(rematch(&ctx, "k", &me, BLUE, true), Err(Failure::Busy(None)));
+        assert_eq!(fake.asked().iter().filter(|a| a.starts_with("/release/e1")).count(), 3);
+        assert_eq!(calls.load(Ordering::SeqCst), 4, "the editions once, the edition three times");
+        assert!(row(&conn, "k").is_none(), "nothing is changed by a pick that could not be fetched");
+        // The next try does not ask for the editions again, and the pick is kept though its genres are refused
+        fake.set("/release/e1", 200, body(release("e1", blue(), 10, 200)));
+        let before = fake.asked().len();
+        assert_eq!(rematch(&ctx, "k", &me, BLUE, true), Ok(Kept::Whole));
+        assert!(fake.asked()[before..].iter().all(|a| !a.starts_with("/release?")), "{:?}", &fake.asked()[before..]);
+        assert_eq!(state(&conn, "k").0, "chosen");
+        assert_eq!(info(&conn, "k", &Own::default()).found.as_deref(), Some("Blue"));
+        // A lookup in the background still waits for its genres
+        assert_eq!(album(&ctx, "other", &me, &TagIds { release: Some("e1".into()), group: None }, true), Err(Failure::Busy(None)));
     }
 
     #[test]

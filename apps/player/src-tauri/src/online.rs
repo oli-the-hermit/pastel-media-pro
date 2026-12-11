@@ -109,6 +109,13 @@ impl Http {
     }
 }
 
+/// The client of what a person asks for in a dialog (a search, a pick): its connection stays open between them,
+/// so the second request does not start with a new one.
+pub fn shared() -> &'static Http {
+    static SHARED: std::sync::OnceLock<Http> = std::sync::OnceLock::new();
+    SHARED.get_or_init(Http::new)
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Keys
 

@@ -466,8 +466,8 @@ pub async fn music_search(app: AppHandle, title: String, artist: String) -> Resu
         return Err(off());
     }
     tauri::async_runtime::spawn_blocking(move || {
-        let http = Http::new();
-        music_lookup::search(&Mb::new(&http), &artist, &title).map_err(|e| e.to_string())
+        let http = crate::online::shared();
+        music_lookup::search(&Mb::first(http), &artist, &title).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -490,8 +490,8 @@ pub async fn music_set_match(app: AppHandle, key: String, external: Option<Strin
         }
         // An album that is never asked about by itself can still be said to be one: by the names it shows.
         let mine = f.mine.unwrap_or(f.shown);
-        let http = Http::new();
-        music_lookup::rematch(&Ctx { conn: &conn, mb: &Mb::new(&http) }, &key, &mine, &group, f.own.genres.is_empty()).map(|_| ()).map_err(|e| e.to_string())
+        let http = crate::online::shared();
+        music_lookup::rematch(&Ctx { conn: &conn, mb: &Mb::first(http) }, &key, &mine, &group, f.own.genres.is_empty()).map(|_| ()).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())??;
@@ -507,8 +507,8 @@ pub async fn music_editions(app: AppHandle, key: String) -> Result<Vec<Edition>,
     let work = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let conn = work.state::<Db>().another()?;
-        let http = Http::new();
-        music_lookup::editions(&Ctx { conn: &conn, mb: &Mb::new(&http) }, &key, switched_on(&conn)).map_err(|e| e.to_string())
+        let http = crate::online::shared();
+        music_lookup::editions(&Ctx { conn: &conn, mb: &Mb::first(http) }, &key, switched_on(&conn)).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -524,8 +524,8 @@ pub async fn music_set_edition(app: AppHandle, key: String, release: Option<Stri
         if !switched_on(&conn) {
             return Err(off());
         }
-        let http = Http::new();
-        music_lookup::set_edition(&Ctx { conn: &conn, mb: &Mb::new(&http) }, &key, &f.mine.unwrap_or(f.shown), release.as_deref()).map_err(|e| e.to_string())
+        let http = crate::online::shared();
+        music_lookup::set_edition(&Ctx { conn: &conn, mb: &Mb::first(http) }, &key, &f.mine.unwrap_or(f.shown), release.as_deref()).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())??;
