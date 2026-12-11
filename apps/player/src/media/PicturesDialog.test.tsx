@@ -125,7 +125,7 @@ describe('Choose pictures', () => {
   });
 
   it('takes an image of the person’s own, chosen at once, and says why one is refused', async () => {
-    const { user, notify } = open({ kind: 'episode', key: 'D:\\Dark\\Dark.S01E01.mkv', name: '1. Secrets' }, [picture('still')]);
+    const { user, notify, onClose } = open({ kind: 'episode', key: 'D:\\Dark\\Dark.S01E01.mkv', name: '1. Secrets' }, [picture('still')]);
     await screen.findByRole('radio', { name: strings.pictures.shownNow });
     // An episode has one picture: nothing to choose between
     expect(screen.queryByRole('radiogroup', { name: strings.pictures.role })).toBeNull();
@@ -134,14 +134,20 @@ describe('Choose pictures', () => {
     expect(calls.open).toHaveBeenCalledWith('still');
     expect(tile(strings.pictures.yours).getAttribute('aria-checked')).toBe('true');
     await user.click(screen.getByRole('button', { name: strings.pictures.choose }));
-    expect(notify).toHaveBeenLastCalledWith(strings.pictures.tooLarge, 'error');
-    // Cancelled in Windows' dialog: nothing changes
+    // Said in the dialog, above its buttons: not a toast
+    expect((await screen.findByRole('alert')).textContent).toBe(strings.pictures.tooLarge);
+    expect(notify).not.toHaveBeenCalled();
+    // Cancelled in Windows' dialog: nothing changes, and the next try clears what was said
     await user.click(screen.getByRole('button', { name: strings.pictures.choose }));
     expect(tiles()).toEqual([strings.pictures.shownNow, strings.pictures.yours]);
+    expect(screen.queryByRole('alert')).toBeNull();
     calls.pick.mockRejectedValueOnce('picture-gone');
     await user.click(save());
     expect(calls.pick).toHaveBeenCalledWith({ kind: 'episode', key: 'D:\\Dark\\Dark.S01E01.mkv' }, 'still', { from: 'made', hash: 'mine' });
-    expect(notify).toHaveBeenLastCalledWith(strings.pictures.gone, 'error');
+    // A save that failed leaves the dialog open and says why
+    expect((await screen.findByRole('alert')).textContent).toBe(strings.pictures.gone);
+    expect(notify).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it('says so when the pictures can’t be read', async () => {

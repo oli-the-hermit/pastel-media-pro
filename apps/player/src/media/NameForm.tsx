@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
-import { Field, FormActions, FormError, ModalForm, TextArea, TextInput } from '@pastel-studio/react';
+import { Field, FormActions, ModalForm, TextArea, TextInput } from '@pastel-studio/react';
 import { strings } from '../strings';
+import { Problem } from './Problem';
 
 /**
  * The one form that gives or changes a name: a playlist's or a watchlist's (with a few words about it), a label's,
@@ -46,7 +47,7 @@ export function NameForm({ name: start = '', description: about, example, maxLen
           <TextArea value={description} onChange={(e) => setDescription(e.target.value)} rows={3} maxLength={500} />
         </Field>
       )}
-      {problem ? <FormError>{problem}</FormError> : undefined}
+      <Problem>{problem}</Problem>
       <FormActions dirty={name !== start || description !== (about ?? '')} onCancel={onCancel} primaryLabel={action} primaryDisabled={busy || !name.trim()} />
     </ModalForm>
   );

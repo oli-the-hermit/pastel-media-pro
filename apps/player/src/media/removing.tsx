@@ -34,7 +34,7 @@ export function useRemove() {
 export function RemoveTitle({ title, onClose }: { title: { name: string; paths: string[] } | null; onClose: () => void }) {
   const remove = useRemove();
   return (
-    <Modal isOpen={title !== null} title={strings.removed.menu} onClose={onClose}>
+    <Modal isOpen={title !== null} title={strings.removed.menu} onClose={onClose} dismissible>
       {title ? (
         <ConfirmModal
           message={`${strings.removed.ask(title.name)} ${strings.removed.askHint(title.paths.length)}`}

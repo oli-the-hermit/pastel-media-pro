@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Button, EmptyState, Field, IconFileVideo, IconMonitor, ListRow, Modal, TextInput } from '@pastel-studio/react';
+import { ActionRow, Button, EmptyState, Field, FormHint, IconFileVideo, IconMonitor, ListRow, Modal, ModalForm, TextInput } from '@pastel-studio/react';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
 import { posterOf, searchTitles, setMatch, type Candidate, type Found, type TitleKind } from './online';
+import { Problem } from './Problem';
 
 /** What "Not the right title?" is asked about: a film (by its file's path) or a series (by its key). */
 export interface MatchTarget {
@@ -56,16 +57,19 @@ export function MatchDialog({ target, onClose }: { target: MatchTarget | null; o
   const [year, setYear] = useState('');
   const [found, setFound] = useState<Found | null>(null);
   const [busy, setBusy] = useState(false);
+  // A search or a pick that failed, said above the buttons until the next try.
+  const [problem, setProblem] = useState('');
   const asked = useRef<Asked>({ query: '', year: null });
   /** Counts the searches: an answer that comes after a newer search was started is let go. */
   const turn = useRef(0);
-  const failed = (e: unknown) => notify(strings.match.failed(String(e)), 'error');
+  const failed = (e: unknown) => setProblem(strings.match.failed(String(e)));
 
   const search = (next: Asked, page = 1) => {
     if (!target || !next.query.trim()) return;
     asked.current = next;
     const mine = ++turn.current;
     setBusy(true);
+    setProblem('');
     void searchTitles(target.kind, next.query, next.year, page)
       .then((answer) => {
         if (mine !== turn.current) return;
@@ -96,6 +100,7 @@ export function MatchDialog({ target, onClose }: { target: MatchTarget | null; o
   const choose = (id: number | null) => {
     if (!target) return;
     setBusy(true);
+    setProblem('');
     const all = async () => {
       for (const key of target.keys ?? [target.key]) await setMatch(target.kind, key, id);
     };
@@ -111,7 +116,7 @@ export function MatchDialog({ target, onClose }: { target: MatchTarget | null; o
   return (
     <Modal isOpen={target !== null} title={strings.match.title} onClose={onClose} dismissible wide>
       {target ? (
-        <div className="mp-form">
+        <ModalForm as="div">
           <form className="mp-match-search" onSubmit={submit}>
             <Field label={strings.match.searchLabel(target.kind)}>
               <TextInput value={query} onChange={(e) => setQuery(e.target.value)} maxLength={300} />
@@ -123,16 +128,16 @@ export function MatchDialog({ target, onClose }: { target: MatchTarget | null; o
               {strings.match.search}
             </Button>
           </form>
-          <p className="mp-match-count">{strings.match.searchHint}</p>
+          <FormHint>{strings.match.searchHint}</FormHint>
           {found === null ? (
             <EmptyState size="sm">{busy ? strings.match.searching : ''}</EmptyState>
           ) : found.results.length === 0 ? (
             <EmptyState size="sm">{nothing}</EmptyState>
           ) : (
             <>
-              <p className="mp-match-count" role="status">
+              <FormHint role="status">
                 {[found.anyYear && asked.current.year ? strings.match.anyYear(asked.current.year) : '', strings.match.found(found.results.length, found.total)].filter(Boolean).join(' ')}
-              </p>
+              </FormHint>
               <div className="mp-match-list">
                 <div role="list" className="mp-match-results" aria-label={strings.match.results}>
                   {found.results.map((c) => (
@@ -151,15 +156,16 @@ export function MatchDialog({ target, onClose }: { target: MatchTarget | null; o
               </div>
             </>
           )}
-          <div className="mp-match-foot">
+          <Problem>{problem}</Problem>
+          <ActionRow>
             <Button disabled={busy} onClick={() => choose(null)}>
               {strings.match.none}
             </Button>
             <Button disabled={busy} onClick={onClose}>
               {strings.match.cancel}
             </Button>
-          </div>
-        </div>
+          </ActionRow>
+        </ModalForm>
       ) : undefined}
     </Modal>
   );

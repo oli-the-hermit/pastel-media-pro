@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Button, EmptyState, Field, FieldLock, FormActions, ListPickerPanel, Modal, Tabs, TextArea, TextInput } from '@pastel-studio/react';
+import { Button, EmptyState, Field, FieldLock, FormActions, FormRow, ListPickerPanel, Modal, ModalForm, Tabs, TextArea, TextInput } from '@pastel-studio/react';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
 import { editGet, editSave, type EditChange, type EditState, type EditWhat } from './corrections';
 import type { LibSeries, LibVideo } from './library';
 import { MarkForm } from './MarkDialog';
 import { categoryName } from './streaming';
+import { Problem } from './Problem';
 
 /** A title to edit, with what it is called (shown under the dialog's name). */
 export interface EditTarget extends EditWhat {
@@ -47,6 +48,8 @@ function EditForm({ target, onClose }: { target: EditTarget; onClose: () => void
   const [held, setHeld] = useState<Record<string, Held>>({});
   const [picked, setPicked] = useState<{ value: string[]; own: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
+  // A save that failed, said above the buttons until the next try.
+  const [problem, setProblem] = useState('');
   const { kind, key } = target;
   useEffect(() => {
     let alive = true;
@@ -97,13 +100,14 @@ function EditForm({ target, onClose }: { target: EditTarget; onClose: () => void
     e.preventDefault();
     if (busy || badYear || changes.length === 0) return;
     setBusy(true);
+    setProblem('');
     void editSave({ kind, key }, changes)
       .then(
         () => {
           notify(strings.edit.saved, 'success');
           onClose();
         },
-        (x) => notify(strings.match.failed(String(x)), 'error'),
+        (x) => setProblem(strings.match.failed(String(x))),
       )
       .finally(() => setBusy(false));
   };
@@ -139,10 +143,9 @@ function EditForm({ target, onClose }: { target: EditTarget; onClose: () => void
   };
 
   return (
-    <form className="mp-form" onSubmit={submit}>
-      <p className="mp-match-count">{target.name}</p>
+    <ModalForm onSubmit={submit}>
       {(kind === 'episode' ? EPISODE_FIELDS : TITLE_FIELDS).map(field)}
-      {kind === 'episode' ? undefined : <div className="mp-mark-numbers">{PAIR.map(field)}</div>}
+      {kind === 'episode' ? undefined : <FormRow>{PAIR.map(field)}</FormRow>}
       {categories && picked ? (
         <Field
           label={strings.edit.categories}
@@ -150,9 +153,10 @@ function EditForm({ target, onClose }: { target: EditTarget; onClose: () => void
           hint={picked.own ? automaticHint(categories.automatic.map(categoryName).join(', ')) : undefined}
           action={<FieldLock own={picked.own} onReset={() => setPicked({ value: categories.automatic, own: false })} disabled={busy} labels={LOCK_WORDS} />}
         >
-          <ListPickerPanel className="mp-series-picker" label={strings.edit.categoriesSearch} options={choices} stateOf={(value) => picked.value.includes(value)} onChange={toggle} />
+          <ListPickerPanel label={strings.edit.categoriesSearch} options={choices} stateOf={(value) => picked.value.includes(value)} onChange={toggle} />
         </Field>
       ) : undefined}
+      <Problem>{problem}</Problem>
       <FormActions
         dirty={changes.length > 0}
         onCancel={onClose}
@@ -166,7 +170,7 @@ function EditForm({ target, onClose }: { target: EditTarget; onClose: () => void
           ) : undefined
         }
       />
-    </form>
+    </ModalForm>
   );
 }
 
@@ -188,7 +192,7 @@ export function EditDialog({ target, onClose, onMarked }: {
   useEffect(() => setTab('details'), [opened]);
   const file = target?.file;
   return (
-    <Modal isOpen={target !== null} title={strings.edit.title} onClose={onClose} wide>
+    <Modal isOpen={target !== null} title={strings.edit.title} description={target?.name} onClose={onClose} wide>
       {!target ? undefined : file ? (
         <Tabs tabs={TABS} value={tab} onChange={(key) => setTab(key as 'details' | 'type')} ariaLabel={strings.edit.title}>
           {tab === 'details' ? (

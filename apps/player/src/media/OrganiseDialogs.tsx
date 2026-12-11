@@ -1,5 +1,5 @@
 import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
-import { Button, Chip, ConfirmModal, IconLayers, IconTag, ListPickerPanel, Modal, TextButton } from '@pastel-studio/react';
+import { ActionRow, Button, Chip, ConfirmModal, IconLayers, IconTag, ListPickerPanel, Modal, ModalForm, TextButton } from '@pastel-studio/react';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
 import { NameForm } from './NameForm';
@@ -9,6 +9,7 @@ import {
   type Collection, type OrgTitle,
 } from './organise';
 import { videoName } from './streaming';
+import { Problem } from './Problem';
 
 /**
  * The dialogs any page can open for a person's labels and collections: the two pickers (for one title or for a
@@ -44,16 +45,24 @@ function useCounts() {
   }, [org]);
 }
 
+/** A tick that could not be kept is said in the picker, above Done, until the next one is tried. */
+function useTrying(): [string, (work: Promise<unknown>) => void] {
+  const [problem, setProblem] = useState('');
+  const trying = (work: Promise<unknown>) => {
+    setProblem('');
+    void work.catch((e) => setProblem(strings.playlists.failed(String(e))));
+  };
+  return [problem, trying];
+}
+
 /** Labels for these titles: a tick is on, off, or part-way when some of them have it. A change is kept at once. */
 function LabelsPicker({ titles, onClose }: { titles: readonly OrgTitle[]; onClose: () => void }) {
   const org = useOrganise();
   const counts = useCounts();
-  const notify = useNotify();
-  const trying = (work: Promise<unknown>) => void work.catch((e) => notify(strings.playlists.failed(String(e)), 'error'));
+  const [problem, trying] = useTrying();
   return (
-    <>
+    <ModalForm as="div">
       <ListPickerPanel
-        className="mp-series-picker"
         autoFocus
         label={strings.organise.findLabel}
         options={org.labels.map((l) => ({ value: l.name, label: l.name, meta: counts.labels.get(l.name.toLocaleLowerCase()) ?? 0 }))}
@@ -62,24 +71,23 @@ function LabelsPicker({ titles, onClose }: { titles: readonly OrgTitle[]; onClos
         onChange={(name, on) => trying(setLabel(titles, name, on))}
         onCreate={(name) => trying(setLabel(titles, name, true))}
       />
-      <div className="mp-files-actions">
+      <Problem>{problem}</Problem>
+      <ActionRow>
         <Button variant="primary" onClick={onClose}>
           {strings.organise.done}
         </Button>
-      </div>
-    </>
+      </ActionRow>
+    </ModalForm>
   );
 }
 
 function CollectionsPicker({ titles, onClose }: { titles: readonly OrgTitle[]; onClose: () => void }) {
   const org = useOrganise();
   const counts = useCounts();
-  const notify = useNotify();
-  const trying = (work: Promise<unknown>) => void work.catch((e) => notify(strings.playlists.failed(String(e)), 'error'));
+  const [problem, trying] = useTrying();
   return (
-    <>
+    <ModalForm as="div">
       <ListPickerPanel
-        className="mp-series-picker"
         autoFocus
         label={strings.organise.findCollection}
         options={org.collections.map((c) => ({ value: String(c.id), label: c.name, meta: counts.collections.get(c.id) ?? 0 }))}
@@ -88,12 +96,13 @@ function CollectionsPicker({ titles, onClose }: { titles: readonly OrgTitle[]; o
         onChange={(id, on) => trying(setInCollection(titles, Number(id), on))}
         onCreate={(name) => trying(createCollection(name).then((made) => setInCollection(titles, made.id, true)))}
       />
-      <div className="mp-files-actions">
+      <Problem>{problem}</Problem>
+      <ActionRow>
         <Button variant="primary" onClick={onClose}>
           {strings.organise.done}
         </Button>
-      </div>
-    </>
+      </ActionRow>
+    </ModalForm>
   );
 }
 

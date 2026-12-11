@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Button, EmptyState, Field, FormActions, IconMusic, ListRow, Modal, Select, TextInput } from '@pastel-studio/react';
+import { ActionRow, Button, EmptyState, FactList, Field, FormActions, FormHint, IconMusic, ListRow, Modal, ModalForm, Select, TextInput } from '@pastel-studio/react';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
 import { albumEditions, creditLines, editionLine, kindOf, lookupFailure, searchAlbums, setAlbumEdition, setAlbumMatch, type AlbumCandidate, type Edition, type Listed } from './musicLookup';
+import { Problem } from './Problem';
 
 /** What "Not the right album?" is asked about: an album, by its key, and what the library calls it now. */
 export interface AlbumTarget {
@@ -27,6 +28,8 @@ export function AlbumMatchDialog({ target, onClose }: { target: AlbumTarget | nu
   const [artist, setArtist] = useState('');
   const [found, setFound] = useState<AlbumCandidate[] | null>(null);
   const [problem, setProblem] = useState('');
+  // A pick that could not be kept, said above the buttons until the next try.
+  const [trouble, setTrouble] = useState('');
   const [busy, setBusy] = useState(false);
   /** Counts the searches: an answer that comes after a newer search was started is let go. */
   const turn = useRef(0);
@@ -54,6 +57,7 @@ export function AlbumMatchDialog({ target, onClose }: { target: AlbumTarget | nu
     setTitle(target.title);
     setArtist(target.artist);
     setFound(null);
+    setTrouble('');
     search(target.title, target.artist);
     // Only when another album is asked about
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -66,13 +70,14 @@ export function AlbumMatchDialog({ target, onClose }: { target: AlbumTarget | nu
   const choose = (group: string | null) => {
     if (!target) return;
     setBusy(true);
+    setTrouble('');
     void setAlbumMatch(target.key, group)
       .then(
         () => {
           notify(group == null ? words.removed : words.saved, 'success');
           onClose();
         },
-        (e) => notify(lookupFailure(e), 'error'),
+        (e) => setTrouble(lookupFailure(e)),
       )
       .finally(() => setBusy(false));
   };
@@ -80,7 +85,7 @@ export function AlbumMatchDialog({ target, onClose }: { target: AlbumTarget | nu
   return (
     <Modal isOpen={target !== null} title={words.title} onClose={onClose} dismissible wide>
       {target ? (
-        <div className="mp-form">
+        <ModalForm as="div">
           <form className="mp-match-search" onSubmit={submit}>
             <Field label={words.albumLabel}>
               <TextInput value={title} onChange={(e) => setTitle(e.target.value)} maxLength={300} />
@@ -92,7 +97,7 @@ export function AlbumMatchDialog({ target, onClose }: { target: AlbumTarget | nu
               {strings.match.search}
             </Button>
           </form>
-          <p className="mp-match-count">{words.hint}</p>
+          <FormHint>{words.hint}</FormHint>
           {problem ? (
             <EmptyState size="sm">{problem}</EmptyState>
           ) : found === null ? (
@@ -101,9 +106,7 @@ export function AlbumMatchDialog({ target, onClose }: { target: AlbumTarget | nu
             <EmptyState size="sm">{words.nothing}</EmptyState>
           ) : (
             <>
-              <p className="mp-match-count" role="status">
-                {words.found(found.length)}
-              </p>
+              <FormHint role="status">{words.found(found.length)}</FormHint>
               <div className="mp-match-list">
                 <div role="list" className="mp-match-results" aria-label={words.results}>
                   {found.map((c) => (
@@ -121,15 +124,16 @@ export function AlbumMatchDialog({ target, onClose }: { target: AlbumTarget | nu
               </div>
             </>
           )}
-          <div className="mp-match-foot">
+          <Problem>{trouble}</Problem>
+          <ActionRow>
             <Button disabled={busy} onClick={() => choose(null)}>
               {strings.match.none}
             </Button>
             <Button disabled={busy} onClick={onClose}>
               {strings.match.cancel}
             </Button>
-          </div>
-        </div>
+          </ActionRow>
+        </ModalForm>
       ) : undefined}
     </Modal>
   );
@@ -147,22 +151,10 @@ export function CreditsDialog({ target, onClose }: { target: CreditsTarget | nul
   return (
     <Modal isOpen={target !== null} title={target ? w.title(target.title) : ''} onClose={onClose} dismissible>
       {target ? (
-        <div className="mp-form">
-          <dl className="mp-details">
-            {creditLines(target.listed).map(([heading, names]) => (
-              <div key={heading}>
-                <dt>{heading}</dt>
-                {names.map((n, i) => (
-                  <dd key={i}>{n}</dd>
-                ))}
-              </div>
-            ))}
-          </dl>
-          <div className="mp-match-foot">
-            <span className="mp-match-count">{w.from}</span>
-            <Button onClick={onClose}>{w.close}</Button>
-          </div>
-        </div>
+        <ModalForm as="div">
+          <FactList facts={creditLines(target.listed).map(([label, value]) => ({ label, value }))} />
+          <FormHint>{w.from}</FormHint>
+        </ModalForm>
       ) : undefined}
     </Modal>
   );
@@ -189,6 +181,8 @@ export function EditionDialog({ target, onClose }: { target: EditionTarget | nul
   const [problem, setProblem] = useState('');
   const [picked, setPicked] = useState(BEST);
   const [busy, setBusy] = useState(false);
+  // A save that failed, said above the buttons until the next try.
+  const [trouble, setTrouble] = useState('');
   const opened = target?.key ?? '';
   const was = target?.own ? (target.edition ?? BEST) : BEST;
   useEffect(() => {
@@ -196,6 +190,7 @@ export function EditionDialog({ target, onClose }: { target: EditionTarget | nul
     let alive = true;
     setEditions(null);
     setProblem('');
+    setTrouble('');
     setPicked(was);
     void albumEditions(target.key).then(
       (all) => alive && setEditions(all),
@@ -211,23 +206,24 @@ export function EditionDialog({ target, onClose }: { target: EditionTarget | nul
   const save = () => {
     if (!target) return;
     setBusy(true);
+    setTrouble('');
     void setAlbumEdition(target.key, picked === BEST ? null : picked)
       .then(
         () => {
           notify(picked === BEST ? w.savedBest : w.saved, 'success');
           onClose();
         },
-        (e) => notify(lookupFailure(e), 'error'),
+        (e) => setTrouble(lookupFailure(e)),
       )
       .finally(() => setBusy(false));
   };
   const inUse = !target?.own && editions?.find((e) => e.id === target?.edition);
 
   return (
-    <Modal isOpen={target !== null} title={w.title} onClose={onClose} dismissible>
+    // A form: Escape does not close it (ux.md §6, the dialogs).
+    <Modal isOpen={target !== null} title={w.title} description={w.about} onClose={onClose}>
       {target ? (
-        <div className="mp-form">
-          <p className="mp-match-count">{w.about}</p>
+        <ModalForm as="div">
           {problem ? (
             <EmptyState size="sm">{problem}</EmptyState>
           ) : editions === null ? (
@@ -245,8 +241,9 @@ export function EditionDialog({ target, onClose }: { target: EditionTarget | nul
               />
             </Field>
           )}
+          <Problem>{trouble}</Problem>
           <FormActions dirty={picked !== was} onCancel={onClose} primaryLabel={w.save} primaryDisabled={busy || !editions || editions.length === 0 || picked === was} onPrimary={save} />
-        </div>
+        </ModalForm>
       ) : undefined}
     </Modal>
   );

@@ -129,6 +129,32 @@ describe('Edit details', () => {
     expect(calls.save).toHaveBeenCalledWith({ kind: 'episode', key: 'D:\\Dark\\Dark.S01E01.mkv' }, [{ field: 'episode_name', value: 'Geheimnisse' }]);
   });
 
+  it('says a failed save in the dialog, which stays open with what was typed', async () => {
+    const { user, notify, onClose } = open(heat, FILM);
+    const tagline = (await screen.findByLabelText(strings.edit.fields.tagline)) as HTMLInputElement;
+    await user.clear(tagline);
+    await user.type(tagline, 'Mine');
+    calls.save.mockRejectedValueOnce('locked');
+    await user.click(save());
+    expect((await screen.findByRole('alert')).textContent).toBe(strings.match.failed('locked'));
+    expect(notify).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(tagline.value).toBe('Mine');
+    // The next try works: nothing is said any more
+    await user.click(save());
+    expect(notify).toHaveBeenCalledWith(strings.edit.saved, 'success');
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it('names the title under the dialog’s own, and Escape does not close a form', async () => {
+    const { user, onClose } = open(heat, FILM);
+    const dialog = await screen.findByRole('dialog', { name: strings.edit.title });
+    expect(dialog.getAttribute('aria-describedby')).toBeTruthy();
+    expect(document.getElementById(dialog.getAttribute('aria-describedby')!)?.textContent).toBe(heat.name);
+    await user.keyboard('{Escape}');
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
   it('says so when the details can’t be read or saved', async () => {
     calls.get.mockRejectedValue('gone');
     render(<EditDialog target={heat} onClose={() => {}} />);

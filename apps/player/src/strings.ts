@@ -866,7 +866,6 @@ export const strings = {
     right: 'It is right',
     leave: 'Leave it',
     find: 'Find it…',
-    close: 'Close',
     unsure: (why: string) => `The app is not sure this is the right title${why ? `: ${why}` : ''}.`,
     reasons: {
       'other-name': 'known by another name',
@@ -956,7 +955,6 @@ export const strings = {
       /** What MusicBrainz says someone did, in its own words; the rest (instruments) are shown as it names them. */
       roles: { composer: 'music', lyricist: 'lyrics', librettist: 'libretto', vocals: 'vocals', instruments: 'instruments', conductor: 'conductor', 'performing orchestra': 'orchestra', 'chorus master': 'chorus master' } as Record<string, string>,
       from: 'From MusicBrainz. Your files are never changed.',
-      close: 'Close',
     },
     look: {
       open: (n: number) => (n === 1 ? '1 album needs a look' : `${n.toLocaleString()} albums need a look`),
@@ -1106,7 +1104,6 @@ export const strings = {
     changed: 'File changed',
     fps: (n: number) => `${n} fps`,
     external: 'in its own file',
-    close: 'Close',
     /** For one of a film's versions. */
   },
   /** The gear on a title page, and Edit details: what is shown of a title, as the person wants it. */

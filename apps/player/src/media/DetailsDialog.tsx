@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Button, EmptyState, Modal, SegmentedControl, formatBytes, formatTime } from '@pastel-studio/react';
+import { EmptyState, FactList, Modal, ModalForm, SegmentedControl, formatBytes, formatTime } from '@pastel-studio/react';
 import { strings } from '../strings';
 import { videoDetails, type Details, type Stream } from './corrections';
 import type { LibVideo } from './library';
@@ -63,7 +63,7 @@ export function DetailsDialog({ video, onClose }: { video: LibVideo | null; onCl
   return (
     <Modal isOpen={video !== null} title={strings.details.title} onClose={onClose} dismissible wide>
       {video ? (
-        <div className="mp-form">
+        <ModalForm as="div">
           {parts ? (
             <SegmentedControl
               options={parts.map((_, i) => ({ value: String(i), label: strings.versions.part(i + 1) }))}
@@ -78,22 +78,9 @@ export function DetailsDialog({ video, onClose }: { video: LibVideo | null; onCl
           ) : details === 'failed' ? (
             <EmptyState size="sm">{strings.details.failed}</EmptyState>
           ) : (
-            <dl className="mp-details">
-              {factsOf(details).map(([name, values]) => (
-                <div key={name}>
-                  <dt>{name}</dt>
-                  {values.map((v, i) => (
-                    <dd key={i}>{v}</dd>
-                  ))}
-                </div>
-              ))}
-            </dl>
+            <FactList facts={factsOf(details).map(([label, value]) => ({ label, value }))} />
           )}
-          <div className="mp-match-foot">
-            <span />
-            <Button onClick={onClose}>{strings.details.close}</Button>
-          </div>
-        </div>
+        </ModalForm>
       ) : undefined}
     </Modal>
   );

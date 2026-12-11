@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes } from 'react';
 import {
-  AlbumPage, BrowseLayout, Button, Combobox, EmptyState, FilterChips, IconInfo, IconLayers, IconMusic, IconPlay, IconSearch, IconShuffle, IconUser, IconWarning, LabelsProvider,
+  AlbumPage, BrowseLayout, Button, Combobox, EmptyState, FilterChips, IconInfo, IconLayers, IconMusic, IconPlay, IconSearch, IconShuffle, IconUser, LabelsProvider, Notice,
   TitleGrid, TitleTile, Toolbar, ToolbarSpacer, TrackList,
   type ComboboxOption, type MenuItem,
 } from '@pastel-studio/react';
@@ -209,18 +209,23 @@ export function OpenAlbum({ album, backLabel, onBack }: { album: AlbumEntry; bac
     <div className="mp-page">
       <PageNav backLabel={backLabel} onBack={onBack} />
       {info?.look && info.found && lookup && !seen ? (
-        <div className="mp-look-note" role="note">
-          <IconWarning size={18} />
-          <span>{strings.album.unsure(strings.album.foundAs(info.found, info.foundArtist), reasonsOf(info.reasons).join(', '))}</span>
-          <Button size="sm" onClick={() => void albumLookOk(lookup).then(() => setSeen(true), (e) => notify(lookupFailure(e), 'error'))}>
-            {strings.look.right}
-          </Button>
-          {info.on ? (
-            <Button size="sm" variant="tonal" onClick={() => setFinding(target)}>
-              {strings.look.find}
-            </Button>
-          ) : undefined}
-        </div>
+        <Notice
+          tone="warning"
+          actions={
+            <>
+              <Button size="sm" onClick={() => void albumLookOk(lookup).then(() => setSeen(true), (e) => notify(lookupFailure(e), 'error'))}>
+                {strings.look.right}
+              </Button>
+              {info.on ? (
+                <Button size="sm" variant="tonal" onClick={() => setFinding(target)}>
+                  {strings.look.find}
+                </Button>
+              ) : undefined}
+            </>
+          }
+        >
+          {strings.album.unsure(strings.album.foundAs(info.found, info.foundArtist), reasonsOf(info.reasons).join(', '))}
+        </Notice>
       ) : undefined}
       <LabelsProvider labels={ALBUM_WORDS}>
         <AlbumPage
