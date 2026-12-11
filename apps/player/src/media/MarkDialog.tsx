@@ -269,6 +269,150 @@ export function MarkForm({ video, series, chosen: picked, episode: asEpisode, na
   );
 }
 
+const KINDS_MANY = (['movie', 'episode', 'clip', 'extra'] as const).map((value) => ({ value, label: strings.mark.kindsMany[value] }));
+
+/**
+ * What a whole series is: the Type tab of Edit details on a series' page (ux.md §6, revision 2026-12-11, afternoon).
+ * What is chosen is said of every file of every episode at once: they are the episodes of this series or of another
+ * one (with the seasons and numbers they have), films of their own, clips, or the extras of a film or a series.
+ */
+export function SeriesMarkForm({ series, onClose, onDone }: {
+  series: LibSeries;
+  onClose: () => void;
+  /** They were said to be something else (the series they joined, if they did). */
+  onDone?: (seriesKey: string | null) => void;
+}) {
+  const notify = useNotify();
+  const library = useLibrary(true);
+  const [kind, setKind] = useState<Said>('episode');
+  const [into, setInto] = useState<Into | null>(series.key ? { key: series.key, name: series.title } : null);
+  const [clipKind, setKindOfClip] = useState<string>('none');
+  const [host, setHost] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  // A save that failed, said above the buttons until the next try.
+  const [problem, setProblem] = useState('');
+
+  // Every file of every episode (its copies and their parts), with the season and number its episode has.
+  const files = useMemo((): MarkedFile[] => series.episodes.flatMap((e) => filesOf(e).map((f) => ({ path: f.path, season: e.season ?? null, episode: e.episode ?? null }))), [series]);
+  const said = useMemo(() => series.episodes.filter((e) => e.marked).flatMap((e) => filesOf(e).map((f) => f.path)), [series]);
+
+  const all = library?.series ?? [];
+  const options = [
+    ...(into && into.key === null ? [{ value: `new:${into.name}`, label: into.name, meta: strings.mark.newSeries }] : []),
+    ...all.filter((s) => s.key).map((s) => ({ value: s.key as string, label: s.title || strings.videos.unknownSeries, meta: strings.videos.episodes(s.episodes.length) })),
+  ];
+  const chosen = into ? (into.key ?? `new:${into.name}`) : null;
+  const pick = (value: string, on: boolean) => {
+    const s = on ? all.find((x) => x.key === value) : undefined;
+    setInto(s ? { key: s.key ?? null, name: s.title } : null);
+  };
+  const create = (name: string) => {
+    const there = all.find((s) => sameName(s.title, name));
+    setInto(there ? { key: there.key ?? null, name: there.title } : { key: null, name });
+  };
+
+  // What extras can belong to: every film of the library, and every other series (by one of its episodes).
+  const hosts = useMemo(
+    () =>
+      [
+        ...(library?.movies ?? []).filter((m) => !isClip(m)).map((m) => ({ value: m.path, label: videoName(m), meta: m.year ? String(m.year) : strings.versions.film })),
+        ...(library?.series ?? [])
+          .filter((s) => s.key && s.key !== series.key && s.episodes.length > 0)
+          .map((s) => ({ value: `${SERIES}${s.key}`, label: s.title || strings.videos.unknownSeries, meta: strings.versions.series })),
+      ].sort((a, b) => a.label.localeCompare(b.label)),
+    [library, series.key],
+  );
+  const hostPath = (picked: string): string | null => (picked.startsWith(SERIES) ? (all.find((s) => s.key === picked.slice(SERIES.length))?.episodes[0]?.path ?? null) : picked);
+
+  // They are this series' episodes already: only something else is a change.
+  const changed = !(kind === 'episode' && !!into && into.key !== null && into.key === series.key);
+  const ready = changed && !(kind === 'episode' && !into) && !(kind === 'extra' && !host);
+
+  const failed = (e: unknown) => setProblem(strings.match.failed(String(e)));
+  const run = (work: Promise<string | null>) => {
+    setBusy(true);
+    setProblem('');
+    void work
+      .then((key) => {
+        notify(strings.mark.saved, 'success');
+        onDone?.(key);
+        onClose();
+      }, failed)
+      .finally(() => setBusy(false));
+  };
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (busy || !ready) return;
+    const paths = files.map((f) => f.path);
+    const alone = paths.map((path) => ({ path, season: null, episode: null }));
+    const work = async (): Promise<string | null> => {
+      if (kind === 'episode') return into ? markVideos(files, { kind, title: into.name, year: null, series: into.key }) : null;
+      if (kind === 'extra') {
+        const of = host ? hostPath(host) : null;
+        if (!of) throw new Error(strings.mark.hostGone);
+        // They leave their series first: an extra is a film's or a series', and is played as a clip.
+        await markVideos(alone, { kind: 'clip', title: null, year: null, series: null });
+        for (const path of paths) await setExtra(path, of);
+        return null;
+      }
+      await markVideos(alone, { kind, title: null, year: null, series: null });
+      // A clip's kind is the person's from here on; "Not said" lets the app say.
+      if (kind === 'clip') await setClipKind(paths, clipKind === 'none' ? null : (clipKind as ClipKind));
+      return null;
+    };
+    run(work());
+  };
+  const back = () =>
+    run(
+      (async () => {
+        for (const path of said) {
+          await unmarkVideo(path);
+          await forgetExtra(path);
+        }
+        return null;
+      })(),
+    );
+
+  return (
+    <ModalForm onSubmit={submit}>
+      <FormHint>{strings.mark.allOf(series.episodes.length)}</FormHint>
+      <SegmentedControl options={KINDS_MANY} value={kind} onChange={setKind} ariaLabel={strings.mark.kindMany} surface={1} />
+      {kind === 'episode' ? (
+        <Field label={strings.mark.series} group hint={strings.mark.seriesKeep}>
+          <ListPickerPanel label={strings.mark.seriesSearch} options={options} stateOf={(value) => value === chosen} onChange={pick} onCreate={create} />
+        </Field>
+      ) : kind === 'extra' ? (
+        <Field label={strings.mark.hostMany} group hint={strings.mark.extrasHint}>
+          <ListPickerPanel label={strings.clips.findFilm} options={hosts} stateOf={(value) => value === host} onChange={(value, on) => setHost(on ? value : null)} />
+        </Field>
+      ) : kind === 'clip' ? (
+        <>
+          <FormHint>{strings.mark.clipsHint}</FormHint>
+          <Field label={strings.clips.kind} labelHint={strings.mark.optional}>
+            <Select value={clipKind} onChange={setKindOfClip} options={CLIP_OPTIONS} ariaLabel={strings.clips.kind} />
+          </Field>
+        </>
+      ) : (
+        <FormHint>{strings.mark.filmsHint}</FormHint>
+      )}
+      <Problem>{problem}</Problem>
+      <FormActions
+        dirty={changed}
+        onCancel={onClose}
+        primaryLabel={strings.mark.save}
+        primaryDisabled={busy || !ready}
+        leading={
+          said.length > 0 ? (
+            <Button disabled={busy} onClick={back}>
+              {strings.mark.backMany}
+            </Button>
+          ) : undefined
+        }
+      />
+    </ModalForm>
+  );
+}
+
 /**
  * What a file is: a film, an episode, a clip or a film's extra, over what its name says. An episode joins one of the
  * library's series or a new one, made here with its name (and a year and a few words, if the person likes); the

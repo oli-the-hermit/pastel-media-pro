@@ -84,7 +84,9 @@ describe('The gear on a title page', () => {
     const user = await open('movies', /Home video/);
     await user.click(await screen.findByRole('button', { name: strings.edit.menu }));
     await user.click(screen.getByRole('menuitem', { name: strings.versions.menu }));
-    const files = await screen.findByRole('dialog', { name: strings.versions.title });
+    // Files is a tab of Edit details: the menu opens the dialog on it
+    const files = await screen.findByRole('dialog', { name: strings.edit.title });
+    expect(within(files).getByRole('tab', { name: strings.edit.tabs.files }).getAttribute('aria-selected')).toBe('true');
     // Each change is kept at once: it ends with Done
     await user.click(within(files).getByRole('button', { name: strings.organise.done }));
     await user.click(screen.getByRole('button', { name: strings.edit.menu }));
@@ -115,7 +117,9 @@ describe('The gear on a title page', () => {
     const user = await open('series', /Dark/);
     await user.click(screen.getByRole('button', { name: strings.videos.episodeMenu(strings.videos.episodeRow(1, 'Secrets')) }));
     await user.click(screen.getByRole('menuitem', { name: strings.versions.menu }));
-    const dialog = await screen.findByRole('dialog', { name: strings.versions.title });
+    const dialog = await screen.findByRole('dialog', { name: strings.edit.title });
+    expect(within(dialog).getAllByRole('tab').map((t) => t.textContent)).toEqual([strings.edit.tabs.details, strings.edit.tabs.type, strings.edit.tabs.files]);
+    expect(within(dialog).getByRole('tab', { name: strings.edit.tabs.files }).getAttribute('aria-selected')).toBe('true');
     expect(within(dialog).getByText(strings.versions.hintEpisodeOne)).toBeTruthy();
     expect(within(dialog).getAllByRole('listitem')).toHaveLength(1);
   });
@@ -124,7 +128,13 @@ describe('The gear on a title page', () => {
     const user = await open('series', /Dark/);
     await user.click(await screen.findByRole('button', { name: strings.edit.menu }));
     expect(items()).toEqual([strings.edit.details, strings.pictures.menu, strings.organise.labelsMenu, strings.organise.collectionsMenu, strings.privacy.markNsfw, strings.removed.menu]);
-    await user.keyboard('{Escape}');
+    // A series' Edit details has the tabs a film's has, but Files: its Type is said of all its episodes
+    await user.click(screen.getByRole('menuitem', { name: strings.edit.details }));
+    const whole = await screen.findByRole('dialog', { name: strings.edit.title });
+    expect(within(whole).getAllByRole('tab').map((t) => t.textContent)).toEqual([strings.edit.tabs.details, strings.edit.tabs.type]);
+    await user.click(within(whole).getByRole('tab', { name: strings.edit.tabs.type }));
+    expect(within(whole).getByRole('radio', { name: strings.mark.kindsMany.episode }).getAttribute('aria-checked')).toBe('true');
+    await user.click(within(whole).getByRole('button', { name: 'Close' }));
     await user.click(screen.getByRole('button', { name: strings.videos.episodeMenu(strings.videos.episodeRow(1, 'Secrets')) }));
     expect(items()).toEqual([strings.mine.markWatched, strings.versions.menu, strings.videos.details, strings.edit.details, strings.pictures.menuOne, strings.privacy.markNsfw]);
     await user.click(screen.getByRole('menuitem', { name: strings.edit.details }));

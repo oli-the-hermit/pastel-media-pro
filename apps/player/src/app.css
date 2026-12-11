@@ -731,6 +731,21 @@ body {
 }
 
 /* A title's files: what each is called, and which to move out. */
+/* Edit details: one height on every tab, so the tabs stay under the pointer when another is chosen, and what a tab
+   holds scrolls inside it (ux.md §6, revision 2026-12-11, afternoon). The 140px are the dialog's own head and edges.
+   The pane keeps a ring's width around what it holds, so a focused button's ring is not cut off. */
+.mp-edit-tabs { height: min(calc(100vh - 2 * var(--ps-space-24) - 140px), 700px); }
+
+.mp-edit-pane {
+  height: calc(100% + 4 * var(--ps-ring-width));
+  margin: calc(-2 * var(--ps-ring-width));
+  /* Its scrollbar sits in the panel's own padding, so what it holds is as wide with it as without. */
+  margin-inline-end: calc(-1 * var(--ps-space-14));
+  padding: calc(2 * var(--ps-ring-width));
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
 .mp-files {
   display: flex;
   flex-direction: column;

@@ -15,7 +15,7 @@ import { copyPaths, filesOf, partsOf, playFor } from './parts';
 import { useWake } from './wake';
 import { QuickMenu, QuickPlay, type OpenAt, type QuickTitle } from './TileQuick';
 import { DetailsDialog } from './DetailsDialog';
-import { EditDialog, type EditTarget } from './EditDialog';
+import { EditDialog, type EditTab, type EditTarget } from './EditDialog';
 import { usePoster, usePosters, wantFrames, type LibSeries, type LibVersion, type LibVideo } from './library';
 import { MatchDialog, type MatchTarget } from './MatchDialog';
 import { PageNav } from './PageNav';
@@ -33,7 +33,7 @@ import { useRemembered } from './remember';
 import { useLatest } from './steady';
 import { filmSaved, isSaved, saveFilm, seriesKey, setSaved, useSaved } from './saved';
 import { RemoveTitle } from './removing';
-import { DoubtNote, VersionsDialog } from './VersionsDialog';
+import { DoubtNote } from './VersionsDialog';
 import { itemOfFilm, itemOfSeries, type WatchItem } from './watchlists';
 import { useWatchlistItems } from './WatchlistActions';
 import { asVersion, categoriesIn, categoryName, genresOf, isClip, leftOf, nextEpisode, sagasOf, seriesProgress, seriesState, videoName, videoState } from './streaming';
@@ -698,7 +698,6 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, onSaga,
   const [details, setDetails] = useState(false);
   const [editing, setEditing] = useState<EditTarget | null>(null);
   const [picturing, setPicturing] = useState<EditTarget | null>(null);
-  const [filing, setFiling] = useState(false);
   const [removing, setRemoving] = useState(false);
   const saved = useSaved();
   const trying = useTrying();
@@ -706,6 +705,8 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, onSaga,
   const versions = title.versions ?? [];
   const version = versions.find((v) => v.path === asked);
   const video = version ? asVersion(title, version) : title;
+  /** Edit details: Type says what the file shown is and where it belongs, Files lists all the title's files. */
+  const edit = (tab?: EditTab) => setEditing({ kind: 'movie', key: title.path, name: videoName(title), file: { video, title }, tab });
   const seen = playFor(video, history);
   const left = resumePoint(seen);
   const watched = seen?.finished ?? false;
@@ -740,7 +741,7 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, onSaga,
         watched,
         onWatched: () => trying(markPlays(copyPaths(video), !watched)),
       }}
-      onVersions={isClip(video) ? undefined : () => setFiling(true)}
+      onVersions={isClip(video) ? undefined : () => edit('files')}
       icon={<IconFileVideo size={48} />}
       poster={video.poster}
       backdrop={video.backdrop}
@@ -787,9 +788,8 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, onSaga,
       onPerson={onPerson}
       onDetails={() => setDetails(true)}
       gear={[
-        ...(isClip(video) ? [] : [{ key: 'files', label: strings.versions.menu, icon: <IconCopy size={16} />, onSelect: () => setFiling(true) }]),
-        // Its second tab, Type, says what the file is (a film, an episode, a clip, an extra) and where it belongs.
-        { key: 'edit', label: strings.edit.details, icon: <IconEdit size={16} />, onSelect: () => setEditing({ kind: 'movie', key: title.path, name: videoName(title), file: { video } }) },
+        ...(isClip(video) ? [] : [{ key: 'files', label: strings.versions.menu, icon: <IconCopy size={16} />, onSelect: () => edit('files') }]),
+        { key: 'edit', label: strings.edit.details, icon: <IconEdit size={16} />, onSelect: () => edit() },
         { key: 'pictures', label: strings.pictures.menu, icon: <IconFileImage size={16} />, onSelect: () => setPicturing({ kind: 'movie', key: title.path, name: videoName(title) }) },
       ]}
       organised={{ video: title }}
@@ -803,7 +803,6 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, onSaga,
       <DetailsDialog video={details ? video : null} onClose={() => setDetails(false)} />
       <EditDialog target={editing} onClose={() => setEditing(null)} onMarked={onMarked} />
       <PicturesDialog target={picturing} onClose={() => setPicturing(null)} />
-      <VersionsDialog film={filing ? title : null} onClose={() => setFiling(false)} />
       <RemoveTitle title={removing ? { name: videoName(title), paths: all } : null} onClose={() => setRemoving(false)} />
       {title.extras?.length ? (
         <MediaRow title={strings.clips.extras} headingLevel={3}>
@@ -872,7 +871,7 @@ export function seasonsOf(series: LibSeries): number[] {
  * A series' title page: its seasons and episodes, each with what was watched of it. Once the series was started,
  * Play goes on with it (the episode left part-way, or the next one) and the page opens on that episode's season.
  */
-export function SeriesTitle({ series, season: asked, backLabel, onBack, onPerson, onEpisode, onShelf, onLabel, onCollection }: {
+export function SeriesTitle({ series, season: asked, backLabel, onBack, onPerson, onEpisode, onShelf, onLabel, onCollection, onMarked }: {
   series: LibSeries;
   /** The season it opens on, when it is come back to from one of its episodes. */
   season?: number;
@@ -886,6 +885,8 @@ export function SeriesTitle({ series, season: asked, backLabel, onBack, onPerson
   /** Opens the page of one of its labels, and of one of its collections. */
   onLabel?: (name: string) => void;
   onCollection?: (id: number) => void;
+  /** All its episodes were said to be something else, in Edit details' Type (the series they joined, if they did). */
+  onMarked?: (seriesKey: string | null) => void;
 }) {
   const playback = usePlayback();
   const history = useHistory();
@@ -893,8 +894,11 @@ export function SeriesTitle({ series, season: asked, backLabel, onBack, onPerson
   const [editing, setEditing] = useState<EditTarget | null>(null);
   const [picturing, setPicturing] = useState<EditTarget | null>(null);
   const [removing, setRemoving] = useState(false);
+  /** An episode's Edit details: its name and description, its type, its files. */
+  const editEpisode = (e: LibVideo, tab?: EditTab) =>
+    setEditing({ kind: 'episode', key: e.path, name: strings.videos.episodeRow(e.episode, e.episodeTitle, e.lastEpisode), file: { video: e, series }, tab });
   /** An episode whose file's details are shown, that is being marked as something else, or whose files are listed. */
-  const [asking, setAsking] = useState<{ about: 'details' | 'files'; episode: LibVideo } | null>(null);
+  const [asking, setAsking] = useState<LibVideo | null>(null);
   const nsfw = useNsfwItem();
   const info = useTitleInfo('show', series.key, series);
   const saved = useSaved();
@@ -967,7 +971,8 @@ export function SeriesTitle({ series, season: asked, backLabel, onBack, onPerson
       gear={
         series.key
           ? [
-              { key: 'edit', label: strings.edit.details, icon: <IconEdit size={16} />, onSelect: () => setEditing({ kind: 'show', key: series.key ?? '', name: series.title }) },
+              // Its second tab, Type, says what all its episodes are.
+              { key: 'edit', label: strings.edit.details, icon: <IconEdit size={16} />, onSelect: () => setEditing({ kind: 'show', key: series.key ?? '', name: series.title, series }) },
               { key: 'pictures', label: strings.pictures.menu, icon: <IconFileImage size={16} />, onSelect: () => setPicturing({ kind: 'show', key: series.key ?? '', name: series.title }) },
             ]
           : undefined
@@ -1038,9 +1043,9 @@ export function SeriesTitle({ series, season: asked, backLabel, onBack, onPerson
                     ariaLabel={strings.videos.episodeMenu(strings.videos.episodeRow(e.episode, e.episodeTitle))}
                     items={[
                       { key: 'watched', label: watched ? strings.mine.markUnwatched : strings.mine.markWatched, icon: <IconCheck size={16} />, onSelect: () => trying(markPlays(copyPaths(e), !watched)) },
-                      { key: 'files', label: strings.versions.menu, icon: <IconCopy size={16} />, onSelect: () => setAsking({ about: 'files', episode: e }) },
-                      { key: 'details', label: strings.videos.details, icon: <IconInfo size={16} />, onSelect: () => setAsking({ about: 'details', episode: e }) },
-                      { key: 'edit', label: strings.edit.details, icon: <IconEdit size={16} />, onSelect: () => setEditing({ kind: 'episode', key: e.path, name: strings.videos.episodeRow(e.episode, e.episodeTitle, e.lastEpisode), file: { video: e, series } }) },
+                      { key: 'files', label: strings.versions.menu, icon: <IconCopy size={16} />, onSelect: () => editEpisode(e, 'files') },
+                      { key: 'details', label: strings.videos.details, icon: <IconInfo size={16} />, onSelect: () => setAsking(e) },
+                      { key: 'edit', label: strings.edit.details, icon: <IconEdit size={16} />, onSelect: () => editEpisode(e) },
                       { key: 'pictures', label: strings.pictures.menuOne, icon: <IconFileImage size={16} />, onSelect: () => setPicturing({ kind: 'episode', key: e.path, name: strings.videos.episodeRow(e.episode, e.episodeTitle, e.lastEpisode) }) },
                       ...[nsfw({ episode: e }, strings.videos.episodeRow(e.episode, e.episodeTitle, e.lastEpisode))].filter((item): item is MenuItem => !!item),
                     ]}
@@ -1060,10 +1065,10 @@ export function SeriesTitle({ series, season: asked, backLabel, onBack, onPerson
         </MediaRow>
       ) : undefined}
       {info ? <Cast info={info} onOpen={onPerson} /> : undefined}
-      <EditDialog target={editing} onClose={() => setEditing(null)} />
+      {/* Only what is said of the whole series leads elsewhere: an episode said to be something else leaves this page as it is. */}
+      <EditDialog target={editing} onClose={() => setEditing(null)} onMarked={editing?.series ? onMarked : undefined} />
       <PicturesDialog target={picturing} onClose={() => setPicturing(null)} />
-      <DetailsDialog video={asking?.about === 'details' ? asking.episode : null} onClose={() => setAsking(null)} />
-      <VersionsDialog film={asking?.about === 'files' ? asking.episode : null} series={series} onClose={() => setAsking(null)} />
+      <DetailsDialog video={asking} onClose={() => setAsking(null)} />
     </TitlePage>
   );
 }

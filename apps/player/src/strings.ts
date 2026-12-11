@@ -1111,8 +1111,8 @@ export const strings = {
     /** The gear's own name, and what it holds. */
     menu: 'Edit',
     details: 'Edit details…',
-    /** Edit details' two tabs, where the title is one file: what is shown of it, and what the file is. */
-    tabs: { details: 'Details', type: 'Type' },
+    /** Edit details' tabs: what is shown of the title, what its file is (a series: all its episodes), and its files. */
+    tabs: { details: 'Details', type: 'Type', files: 'Files' },
     refresh: 'Refresh from TMDB',
     refreshing: 'Asking TMDB again.',
     title: 'Edit details',
@@ -1198,6 +1198,16 @@ export const strings = {
     back: 'As its name says',
     save: 'Save',
     saved: 'Saved.',
+    /** A whole series' Type: what all its episodes are, said at once. */
+    kindMany: 'What these files are',
+    kindsMany: { movie: 'Films', episode: 'Episodes', clip: 'Clips', extra: 'Extras' },
+    allOf: (n: number) => (n === 1 ? 'This is said of the one episode of this series.' : `This is said of all ${n} episodes of this series.`),
+    seriesKeep: 'They keep their seasons and episode numbers.',
+    filmsHint: 'Each episode becomes a film of its own, named as its file is.',
+    clipsHint: 'They leave the series and show on the Clips shelf.',
+    hostMany: 'The film or series they belong to',
+    extrasHint: 'Trailers, making-ofs or deleted scenes: they show on that film’s or series’ page, not on the Clips shelf.',
+    backMany: 'As their names say',
   },
   playback: {
     cantPlay: "We can't play this file",
