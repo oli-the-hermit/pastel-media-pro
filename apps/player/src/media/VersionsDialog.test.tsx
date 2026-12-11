@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NotifyContext } from '../shell/notify';
 import { strings } from '../strings';
 import type { LibPart, LibSeries, LibVersion, LibVideo, Library } from './library';
-import { VersionsDialog } from './VersionsDialog';
+import { EditDialog } from './EditDialog';
 
 const calls = vi.hoisted(() => ({
   parts: vi.fn(), split: vi.fn(), label: vi.fn(), join: vi.fn(), move: vi.fn(), remove: vi.fn(), restore: vi.fn(), apart: vi.fn(),
@@ -55,7 +55,8 @@ function open(video: LibVideo, others: LibVideo[] = []) {
   const close = vi.fn();
   render(
     <NotifyContext.Provider value={notify}>
-      <VersionsDialog film={video} onClose={close} />
+      {/* The Files button of a film's page: Edit details, on its Files tab. */}
+      <EditDialog target={{ kind: 'movie', key: video.path, name: video.title, file: { video }, tab: 'files' }} onClose={close} />
     </NotifyContext.Provider>,
   );
   return { user: userEvent.setup(), notify, close };
@@ -221,7 +222,7 @@ function openEpisode(of: LibVideo, series: LibSeries, films: LibVideo[] = []) {
   const close = vi.fn();
   render(
     <NotifyContext.Provider value={notify}>
-      <VersionsDialog film={of} series={series} onClose={close} />
+      <EditDialog target={{ kind: 'episode', key: of.path, name: of.fileName, file: { video: of, series }, tab: 'files' }} onClose={close} />
     </NotifyContext.Provider>,
   );
   return { user: userEvent.setup(), notify, close };

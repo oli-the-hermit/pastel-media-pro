@@ -206,8 +206,10 @@ export function DoubtNote({ film }: { film: LibVideo }) {
  *
  * With `series`, the title is an episode of it: its copies are the files of the series that say its season and
  * number. A copy is moved, said to be something else, listed on its own (and put back with the others) or removed.
+ *
+ * It is the Files tab of Edit details (`EditDialog`): there is no dialog of its own for it.
  */
-function Files({ film, series, onClose }: { film: LibVideo; series?: LibSeries; onClose: () => void }) {
+export function FilesForm({ film, series, onClose }: { film: LibVideo; series?: LibSeries; onClose: () => void }) {
   const notify = useNotify();
   const remove = useRemove();
   const library = useLibrary(true);
@@ -466,14 +468,5 @@ function Files({ film, series, onClose }: { film: LibVideo; series?: LibSeries; 
         onDone={onClose}
       />
     </ModalForm>
-  );
-}
-
-/** The files of a film, or (with `series`) of an episode of that series. */
-export function VersionsDialog({ film, series, onClose }: { film: LibVideo | null; series?: LibSeries; onClose: () => void }) {
-  return (
-    <Modal isOpen={film !== null} title={strings.versions.title} onClose={onClose} wide>
-      {film ? <Files key={film.id} film={film} series={series} onClose={onClose} /> : undefined}
-    </Modal>
   );
 }

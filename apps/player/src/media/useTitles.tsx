@@ -357,6 +357,9 @@ export function useTitles({ library, shelves, history, backLabel, toShelf }: {
           onShelf={onShelf}
           onLabel={openLabel}
           onCollection={openCollection}
+          // All its episodes joined another series: that one is what is open now. Said to be films, clips or extras:
+          // the series is gone, and the page under this one shows.
+          onMarked={(key) => key && key !== top.id && swap({ kind: 'series', id: key })}
         />
       );
     }
