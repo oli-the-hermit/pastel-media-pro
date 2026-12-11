@@ -101,7 +101,7 @@ function OpenPlaylist({ playlist, library, songs, onBack }: { playlist: Playlist
     const match = matcher(query);
     if (!match) return [];
     const inside = new Set(playlist.paths);
-    const found = library.tracks.filter((t) => !inside.has(t.path) && match(`${t.title} ${t.artist} ${t.album}`));
+    const found = library.tracks.filter((t) => !t.copyOf && !inside.has(t.path) && match(`${t.title} ${t.artist} ${t.album}`));
     return firstFew(found, query, (t) => t.title, 8).map((t) => ({
       id: t.id,
       label: t.title,

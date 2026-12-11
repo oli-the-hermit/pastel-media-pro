@@ -152,6 +152,7 @@ fn describe(path: &Path, id: String) -> Option<Opened> {
                 unplayable: false,
                 added_at: 0,
                 missing: false,
+                ..Default::default()
             });
             Some(Opened::Audio(LibTrack { id, path: shown, ..track }))
         }

@@ -30,6 +30,14 @@ export interface LibTrack {
   addedAt?: number;
   /** The file isn't where the library has it ("Can't find this file"). */
   missing?: boolean;
+  /** Its audio's bitrate in kbit/s; absent when not known. */
+  kbps?: number;
+  /** It keeps every bit (FLAC, WAV, Apple Lossless…). */
+  lossless?: boolean;
+  /** The song is in the library more than once and this is not the copy that shows and plays: the id of the one that is. */
+  copyOf?: string;
+  /** How many other copies of it the library holds. */
+  copies?: number;
 }
 
 export interface LibAlbum {
@@ -39,7 +47,10 @@ export interface LibAlbum {
   title: string;
   artist: string;
   year: number | null;
+  /** Its songs that show, in order: one of each. */
   trackIds: string[];
+  /** How many songs the album has, when that is known: more than are here for an album that is not whole. */
+  total?: number | null;
   /** In the browser: the cover's URL on the dev server. */
   cover?: string;
 }

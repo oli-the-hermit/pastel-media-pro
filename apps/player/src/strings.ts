@@ -473,6 +473,12 @@ export const strings = {
     unknownArtist: 'Unknown artist',
     variousArtists: 'Various artists',
     noAlbum: 'Songs without an album',
+    /** On an artist's page: their songs without an album, with those of the albums too little of which is here. */
+    otherSongs: 'Other songs',
+    /** Settings → Library: how much of an album must be here for it to show in Albums. */
+    albumsShown: 'Albums shown',
+    albumsShownHint: 'An album shows in Albums when this much of it is in your library. The songs of the others are in Songs and on their artist’s page, and a search still finds the album.',
+    albumShares: { 0: 'Every album', 25: 'At least a quarter of its songs', 50: 'At least half of its songs', 75: 'At least three quarters of its songs', 100: 'Complete albums only' },
     viewsLabel: 'Music views',
     controls: 'Music controls',
     views: { songs: 'Songs', albums: 'Albums', artists: 'Artists' },
@@ -944,6 +950,19 @@ export const strings = {
       save: 'Save',
       saved: 'Saved. This album keeps the edition you chose.',
       savedBest: 'Saved. The app chooses the edition again.',
+    },
+    /** Under a song of the album's track list that is not in the library: it is greyed out and does not play. */
+    notHere: 'Not in your library',
+    /** A song's "Files…": the song is in the library more than once, and one copy plays. */
+    files: {
+      open: 'Files…',
+      title: (song: string) => `Files: ${song}`,
+      plays: 'Plays',
+      copy: (n: number) => `Copy ${n}`,
+      lossless: 'lossless',
+      kbps: (n: number) => `${n.toLocaleString()} kbps`,
+      missing: 'can’t be found',
+      hint: 'The best copy plays: lossless before lossy, then the higher bitrate. The others stay in your library and are never deleted.',
     },
     /** A song's "Credits…", from the track list of the edition its album was taken for. */
     credits: {

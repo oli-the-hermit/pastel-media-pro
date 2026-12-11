@@ -33,14 +33,31 @@ export interface AlbumEntry {
   lookup?: string;
   /** When its newest song joined the library. */
   addedAt: number;
+  /** How many songs the album has, when that is known. */
+  total: number | null;
+  /**
+   * Too little of it is here for the Albums view (Settings → Library, "Albums shown"): it stays out of Albums and
+   * of its artist's albums, its songs are among the artist's other songs, and a search still finds it.
+   */
+  partial: boolean;
+}
+
+/** How much of an album must be here for it to show in Albums, in percent (`settings.ts`): 0 shows every album. */
+export type AlbumShare = 0 | 25 | 50 | 75 | 100;
+export const ALBUM_SHARES: readonly AlbumShare[] = [0, 25, 50, 75, 100];
+
+/** Whether too little of an album is here. An album whose size is not known is never too little. */
+export function tooLittle(have: number, total: number | null | undefined, share: number): boolean {
+  return share > 0 && !!total && have < total && have * 100 < total * share;
 }
 
 export interface ArtistEntry {
   id: string;
   /** Empty when unknown. */
   name: string;
+  /** Their albums that show (`AlbumEntry.partial` ones are left out). */
   albums: AlbumEntry[];
-  /** Their songs that have no album. */
+  /** Their songs that have no album, and those of the albums that are left out. */
   loose: LibTrack[];
   songs: number;
   addedAt: number;
@@ -52,13 +69,20 @@ export interface MusicIndex {
   artists: ArtistEntry[];
   /** The album a song is in (the no-album entry for a song without one). */
   albumOf: Map<string, AlbumEntry>;
+  /** A song's other copies in the library, which are not listed (`LibTrack.copyOf`), by the id of the one that shows. */
+  copiesOf: Map<string, LibTrack[]>;
 }
 
 const newest = (tracks: LibTrack[]) => tracks.reduce((m, t) => Math.max(m, t.addedAt ?? 0), 0);
 
-/** The library's music as songs, albums (songs without one share a single entry) and artists. */
-export function buildMusic(library: Pick<Library, 'tracks' | 'albums'>): MusicIndex {
+/**
+ * The library's music as songs, albums (songs without one share a single entry) and artists. A song that is in the
+ * library more than once is listed once. `share`: how much of an album must be here for it to show in Albums.
+ */
+export function buildMusic(library: Pick<Library, 'tracks' | 'albums'>, share: number = 0): MusicIndex {
   const byId = new Map(library.tracks.map((t) => [t.id, t]));
+  const copiesOf = new Map<string, LibTrack[]>();
+  for (const t of library.tracks) if (t.copyOf) copiesOf.set(t.copyOf, [...(copiesOf.get(t.copyOf) ?? []), t]);
   const albums: AlbumEntry[] = [];
   const loose: LibTrack[] = [];
   const albumOf = new Map<string, AlbumEntry>();
@@ -69,12 +93,13 @@ export function buildMusic(library: Pick<Library, 'tracks' | 'albums'>): MusicIn
       continue;
     }
     const various = !a.artist && new Set(tracks.map((t) => fold(t.artist))).size > 1;
-    const entry: AlbumEntry = { id: a.id, title: a.title, artist: a.artist, various, year: a.year, tracks, coverId: a.id, lookup: a.key, addedAt: newest(tracks) };
+    const total = a.total ?? null;
+    const entry: AlbumEntry = { id: a.id, title: a.title, artist: a.artist, various, year: a.year, tracks, coverId: a.id, lookup: a.key, addedAt: newest(tracks), total, partial: tooLittle(tracks.length, total, share) };
     albums.push(entry);
     for (const t of tracks) albumOf.set(t.id, entry);
   }
   if (loose.length > 0) {
-    const entry: AlbumEntry = { id: NO_ALBUM, title: '', artist: '', various: true, year: null, tracks: loose, coverId: '', addedAt: newest(loose) };
+    const entry: AlbumEntry = { id: NO_ALBUM, title: '', artist: '', various: true, year: null, tracks: loose, coverId: '', addedAt: newest(loose), total: null, partial: false };
     albums.push(entry);
     for (const t of loose) albumOf.set(t.id, entry);
   }
@@ -96,8 +121,11 @@ export function buildMusic(library: Pick<Library, 'tracks' | 'albums'>): MusicIn
     const names = al.various ? al.tracks.map((t) => t.artist) : [al.artist];
     for (const name of new Map(names.map((n) => [fold(n), n])).values()) {
       const a = artist(name);
-      a.albums.push(al);
-      a.songs += al.various ? al.tracks.filter((t) => fold(t.artist) === fold(name)).length : al.tracks.length;
+      const theirs = al.various ? al.tracks.filter((t) => fold(t.artist) === fold(name)) : al.tracks;
+      // An album that is mostly missing is not among their albums: its songs are among their other songs
+      if (al.partial) a.loose.push(...theirs);
+      else a.albums.push(al);
+      a.songs += theirs.length;
       a.addedAt = Math.max(a.addedAt, al.addedAt);
     }
   }
@@ -107,7 +135,7 @@ export function buildMusic(library: Pick<Library, 'tracks' | 'albums'>): MusicIn
     a.songs += 1;
     a.addedAt = Math.max(a.addedAt, t.addedAt ?? 0);
   }
-  return { songs: library.tracks, albums, artists: [...artists.values()], albumOf };
+  return { songs: library.tracks.filter((t) => !t.copyOf), albums, artists: [...artists.values()], albumOf, copiesOf };
 }
 
 type History = ReadonlyMap<string, Play>;
@@ -144,7 +172,8 @@ export interface MusicResults {
 /** What a search finds: songs by title, artist or album; albums by title or artist; artists by name. An empty search finds everything. */
 export function searchMusic(index: MusicIndex, query: string): MusicResults {
   const match = matcher(query);
-  if (!match) return { songs: index.songs, albums: index.albums, artists: index.artists };
+  // Without a search, the albums that are mostly missing stay out; a search finds them
+  if (!match) return { songs: index.songs, albums: index.albums.filter((a) => !a.partial), artists: index.artists };
   return {
     songs: index.songs.filter((t) => match(`${t.title} ${t.artist} ${t.album}`)),
     albums: index.albums.filter((a) => a.id !== NO_ALBUM && match(`${a.title} ${a.artist} ${a.various ? a.tracks.map((t) => t.artist).join(' ') : ''}`)),

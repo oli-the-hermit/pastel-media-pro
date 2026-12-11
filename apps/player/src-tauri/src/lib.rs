@@ -35,6 +35,7 @@ macro_rules! dev_end {
 }
 
 
+mod albums;
 #[cfg(debug_assertions)]
 mod bridge;
 // The test build's "Project status" page: the project's notes, read from disk (never in a release build).

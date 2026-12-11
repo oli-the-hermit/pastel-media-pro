@@ -264,6 +264,44 @@ describe('An album’s page, with what was found of it online', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: a.credits.title('Song 1') })).toBeNull());
   });
 
+  it('shows the whole track list, the songs that are not here greyed out and only listed', async () => {
+    info = { ...FOUND, look: false, absent: [{ disc: 1, number: 2, title: 'My Old Man', secs: 213, artist: 'Joni Mitchell' }, { disc: 1, number: 5, title: 'Blue', secs: null, artist: '' }] };
+    const two = [song(1), song(3)];
+    await open({ ...LIBRARY, tracks: two, albums: [{ ...BLUE, trackIds: two.map((t) => t.id) }] });
+    await waitFor(() => expect(document.querySelectorAll('.ps-track-list-row.is-unavailable')).toHaveLength(2));
+    const rows = [...document.querySelectorAll('.ps-track-list-row')];
+    expect(rows.map((r) => r.querySelector('.ps-track-info-title')?.textContent)).toEqual(['Song 1', 'My Old Man', 'Song 3', 'Blue']);
+    expect(rows[1].querySelector('.ps-track-info-meta')?.textContent).toBe(a.notHere);
+    // The header says how much of it is here, and the time of what can play (2 songs of 200 s; with the song of 213 s that is not here it would be 10 min)
+    expect(document.querySelector('.ps-album-header-meta')?.textContent).toContain(`${a.part(2, 4)}7 min`);
+    expect(document.querySelector('.mp-album-more')?.textContent ?? '').not.toContain(a.part(2, 4));
+    // No play button, no menu, no heart: there is nothing to do to it
+    expect(rows[1].querySelector('button')).toBeNull();
+    expect(rows[0].querySelectorAll('button').length).toBeGreaterThan(1);
+  });
+
+  it('lists a song’s files when the library holds it more than once', async () => {
+    const best: LibTrack = { ...song(1), copies: 1, lossless: true, kbps: 900 };
+    const copy: LibTrack = { ...song(1), id: 't9', path: '\\\\?\\D:\\Old\\Blue\\01.mp3', kbps: 192, copyOf: 't1' };
+    const user = await open({ ...LIBRARY, tracks: [best, song(2), song(3), copy] });
+    const rowMenu = async (title: string) => {
+      await user.click(await screen.findByRole('button', { name: defaultLabels.trackActions.replace('{title}', title) }));
+      return screen.getAllByRole('menuitem').map((i) => i.textContent);
+    };
+    // The copy is not a song of its own
+    expect(document.querySelectorAll('.ps-track-list-row')).toHaveLength(3);
+    expect(await rowMenu('Song 2')).not.toContain(a.files.open);
+    await user.keyboard('{Escape}');
+    expect(await rowMenu('Song 1')).toContain(a.files.open);
+    await user.click(screen.getByRole('menuitem', { name: a.files.open }));
+    const dialog = await screen.findByRole('dialog', { name: a.files.title('Song 1') });
+    const lines = [...dialog.querySelectorAll('dl > div')].map((d) => [...d.children].map((c) => c.textContent));
+    expect(lines).toEqual([
+      [a.files.plays, `FLAC · ${a.files.lossless}`, 'D:/Music/Blue/01.flac'],
+      [a.files.copy(2), `MP3 · ${a.files.kbps(192)}`, 'D:\\Old\\Blue\\01.mp3'],
+    ]);
+  });
+
   it('heads each disc of an album of several', async () => {
     const two = [song(1), song(2), { ...song(3), number: 1, disc: 2 }].map((t, i) => (i < 2 ? { ...t, disc: 1 } : t));
     await open({ ...LIBRARY, tracks: two });
