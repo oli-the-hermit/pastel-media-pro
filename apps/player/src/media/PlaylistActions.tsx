@@ -1,7 +1,8 @@
-import { createContext, useCallback, useContext, useMemo, useState, type FormEvent, type ReactNode } from 'react';
-import { ConfirmModal, Field, FormActions, IconPlaylistAdd, IconPlus, Modal, TextArea, TextInput, type MenuItem } from '@pastel-studio/react';
+import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
+import { ConfirmModal, IconPlaylistAdd, IconPlus, Modal, type MenuItem } from '@pastel-studio/react';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
+import { NameForm } from './NameForm';
 import { addToPlaylist, createPlaylist, deletePlaylist, updatePlaylist, usePlaylists, type Playlist } from './playlists';
 
 /** The dialogs any page can open: a new playlist (with songs to put in it), a playlist's name, and deleting one. */
@@ -14,28 +15,6 @@ interface Dialogs {
 const Ctx = createContext<Dialogs>({ create: () => {}, edit: () => {}, remove: () => {} });
 
 export const usePlaylistDialogs = () => useContext(Ctx);
-
-/** Name and description, for a new playlist or one being renamed. Cancel shows once something was typed. */
-function PlaylistForm({ playlist, onSubmit, onCancel }: { playlist?: Playlist; onSubmit: (name: string, description: string) => void; onCancel: () => void }) {
-  const [name, setName] = useState(playlist?.name ?? '');
-  const [description, setDescription] = useState(playlist?.description ?? '');
-  const dirty = name !== (playlist?.name ?? '') || description !== (playlist?.description ?? '');
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    if (name.trim()) onSubmit(name, description);
-  };
-  return (
-    <form className="mp-form" onSubmit={submit}>
-      <Field label={strings.playlists.name}>
-        <TextInput value={name} onChange={(e) => setName(e.target.value)} maxLength={120} required />
-      </Field>
-      <Field label={strings.playlists.description} labelHint={strings.playlists.optional}>
-        <TextArea value={description} onChange={(e) => setDescription(e.target.value)} rows={3} maxLength={500} />
-      </Field>
-      <FormActions dirty={dirty} onCancel={onCancel} primaryLabel={playlist ? strings.playlists.save : strings.playlists.create} primaryDisabled={!name.trim()} />
-    </form>
-  );
-}
 
 /** How many of the songs went in, said in a toast. */
 function addedMessage(added: number, name: string): string {
@@ -56,23 +35,30 @@ export function PlaylistDialogs({ children }: { children: ReactNode }) {
     [],
   );
   const failed = (e: unknown) => notify(strings.playlists.failed(String(e)), 'error');
-  const submit = (name: string, description: string) => {
+  // The dialog closes once the playlist is kept; a failure is the form's to say, and it stays open.
+  const submit = async (name: string, description: string) => {
     if (!form) return;
     const { playlist, paths } = form;
-    setForm(null);
-    if (playlist) {
-      void updatePlaylist(playlist.id, name, description).catch(failed);
-      return;
-    }
-    void createPlaylist(name, description, paths).then((made) => {
+    if (playlist) await updatePlaylist(playlist.id, name, description);
+    else {
+      const made = await createPlaylist(name, description, paths);
       if (paths.length > 0) notify(addedMessage(made.paths.length, made.name), 'success');
-    }, failed);
+    }
+    setForm(null);
   };
   return (
     <Ctx.Provider value={dialogs}>
       {children}
       <Modal isOpen={form !== null} title={form?.playlist ? strings.playlists.editTitle : strings.playlists.newTitle} onClose={() => setForm(null)}>
-        {form ? <PlaylistForm playlist={form.playlist} onSubmit={submit} onCancel={() => setForm(null)} /> : undefined}
+        {form ? (
+          <NameForm
+            name={form.playlist?.name}
+            description={form.playlist?.description ?? ''}
+            action={form.playlist ? strings.playlists.save : strings.playlists.create}
+            onSubmit={submit}
+            onCancel={() => setForm(null)}
+          />
+        ) : undefined}
       </Modal>
       <Modal isOpen={removing !== null} title={strings.playlists.deleteTitle} onClose={() => setRemoving(null)} dismissible>
         {removing ? (

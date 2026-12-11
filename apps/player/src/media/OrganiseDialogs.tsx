@@ -1,7 +1,8 @@
-import { createContext, useContext, useMemo, useState, type FormEvent, type ReactNode } from 'react';
-import { Button, Chip, ConfirmModal, Field, FormActions, IconLayers, IconTag, ListPickerPanel, Modal, TextButton, TextInput } from '@pastel-studio/react';
+import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
+import { Button, Chip, ConfirmModal, IconLayers, IconTag, ListPickerPanel, Modal, TextButton } from '@pastel-studio/react';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
+import { NameForm } from './NameForm';
 import {
   collectionsOf, createCollection, createLabel, deleteCollection, deleteLabel, hasLabel, inCollection, labelsOf, recentOf, renameLabel, setInCollection, setLabel, stateAcross, updateCollection,
   useOrganise,
@@ -96,23 +97,6 @@ function CollectionsPicker({ titles, onClose }: { titles: readonly OrgTitle[]; o
   );
 }
 
-/** One field: a name to give, or to change. */
-function NameForm({ start = '', example, action, onSubmit, onCancel }: { start?: string; example?: string; action: string; onSubmit: (name: string) => void; onCancel: () => void }) {
-  const [name, setName] = useState(start);
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    if (name.trim()) onSubmit(name);
-  };
-  return (
-    <form className="mp-form" onSubmit={submit}>
-      <Field label={strings.playlists.name}>
-        <TextInput value={name} onChange={(e) => setName(e.target.value)} placeholder={example} maxLength={80} required autoFocus />
-      </Field>
-      <FormActions dirty={name !== start} onCancel={onCancel} primaryLabel={action} primaryDisabled={!name.trim()} />
-    </form>
-  );
-}
-
 type Naming = { kind: 'label'; label?: string } | { kind: 'collection'; collection?: Collection };
 type Removing = { kind: 'label'; label: string } | { kind: 'collection'; collection: Collection };
 
@@ -136,15 +120,16 @@ export function OrganiseDialogs({ children }: { children: ReactNode }) {
     [],
   );
   // A name another one has is said in words; anything else as it came.
-  const failed = (e: unknown) => notify(e instanceof Error && e.message === 'taken' ? strings.organise.taken : strings.playlists.failed(String(e)), 'error');
+  const why = (e: unknown) => (e instanceof Error && e.message === 'taken' ? strings.organise.taken : strings.playlists.failed(String(e)));
+  const failed = (e: unknown) => notify(why(e), 'error');
 
-  const name = (typed: string) => {
+  // The dialog closes once the name is kept; a failure is the form's to say, and it stays open.
+  const name = async (typed: string) => {
     if (!naming) return;
-    const work =
-      naming.kind === 'label'
-        ? naming.label === undefined ? createLabel(typed) : renameLabel(naming.label, typed)
-        : naming.collection === undefined ? createCollection(typed) : updateCollection(naming.collection.id, { name: typed });
-    void Promise.resolve(work).then(() => setNaming(null), failed);
+    await (naming.kind === 'label'
+      ? naming.label === undefined ? createLabel(typed) : renameLabel(naming.label, typed)
+      : naming.collection === undefined ? createCollection(typed) : updateCollection(naming.collection.id, { name: typed }));
+    setNaming(null);
   };
   const namingTitle = !naming
     ? ''
@@ -168,9 +153,11 @@ export function OrganiseDialogs({ children }: { children: ReactNode }) {
       <Modal isOpen={naming !== null} title={namingTitle} onClose={() => setNaming(null)}>
         {naming ? (
           <NameForm
-            start={naming.kind === 'label' ? naming.label : naming.collection?.name}
+            name={naming.kind === 'label' ? naming.label : naming.collection?.name}
             example={naming.kind === 'label' ? strings.organise.labelExample : strings.organise.collectionExample}
+            maxLength={80}
             action={renaming ? strings.playlists.save : strings.playlists.create}
+            failure={why}
             onSubmit={name}
             onCancel={() => setNaming(null)}
           />
