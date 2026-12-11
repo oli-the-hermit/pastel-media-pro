@@ -1,7 +1,8 @@
-import { createContext, useCallback, useContext, useMemo, useState, type FormEvent, type ReactNode } from 'react';
-import { ConfirmModal, Field, FormActions, IconPlus, Modal, TextArea, TextInput, type MenuItem } from '@pastel-studio/react';
+import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
+import { ConfirmModal, IconPlus, Modal, type MenuItem } from '@pastel-studio/react';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
+import { NameForm } from './NameForm';
 import { addToWatchlist, createWatchlist, deleteWatchlist, setWatchItems, updateWatchlist, useWatchlists, type WatchItem, type Watchlist } from './watchlists';
 
 /** The dialogs any page can open: a new watchlist (with a title to put in it), a watchlist's name, and deleting one. */
@@ -14,27 +15,6 @@ interface Dialogs {
 const Ctx = createContext<Dialogs>({ create: () => {}, edit: () => {}, remove: () => {} });
 export const useWatchlistDialogs = () => useContext(Ctx);
 
-function WatchlistForm({ list, onSubmit, onCancel }: { list?: Watchlist; onSubmit: (name: string, description: string) => void; onCancel: () => void }) {
-  const [name, setName] = useState(list?.name ?? '');
-  const [description, setDescription] = useState(list?.description ?? '');
-  const dirty = name !== (list?.name ?? '') || description !== (list?.description ?? '');
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    if (name.trim()) onSubmit(name, description);
-  };
-  return (
-    <form className="mp-form" onSubmit={submit}>
-      <Field label={strings.playlists.name}>
-        <TextInput value={name} onChange={(e) => setName(e.target.value)} placeholder={list ? undefined : strings.watchlists.example} maxLength={120} required />
-      </Field>
-      <Field label={strings.playlists.description} labelHint={strings.playlists.optional}>
-        <TextArea value={description} onChange={(e) => setDescription(e.target.value)} rows={3} maxLength={500} />
-      </Field>
-      <FormActions dirty={dirty} onCancel={onCancel} primaryLabel={list ? strings.playlists.save : strings.playlists.create} primaryDisabled={!name.trim()} />
-    </form>
-  );
-}
-
 /** Holds the watchlists' dialogs for the whole window, so a title's page anywhere can open them. */
 export function WatchlistDialogs({ children }: { children: ReactNode }) {
   const notify = useNotify();
@@ -42,18 +22,31 @@ export function WatchlistDialogs({ children }: { children: ReactNode }) {
   const [removing, setRemoving] = useState<Watchlist | null>(null);
   const dialogs = useMemo<Dialogs>(() => ({ create: (item) => setForm({ item }), edit: (list) => setForm({ list }), remove: setRemoving }), []);
   const failed = (e: unknown) => notify(strings.playlists.failed(String(e)), 'error');
-  const submit = (name: string, description: string) => {
+  // The dialog closes once the list is kept; a failure is the form's to say, and it stays open.
+  const submit = async (name: string, description: string) => {
     if (!form) return;
     const { list, item } = form;
+    if (list) await updateWatchlist(list.id, name, description);
+    else {
+      const made = await createWatchlist(name, description, item ? [item] : []);
+      if (item) notify(strings.watchlists.added(made.name), 'success');
+    }
     setForm(null);
-    if (list) void updateWatchlist(list.id, name, description).catch(failed);
-    else void createWatchlist(name, description, item ? [item] : []).then((made) => item && notify(strings.watchlists.added(made.name), 'success'), failed);
   };
   return (
     <Ctx.Provider value={dialogs}>
       {children}
       <Modal isOpen={form !== null} title={form?.list ? strings.watchlists.editTitle : strings.watchlists.newTitle} onClose={() => setForm(null)}>
-        {form ? <WatchlistForm list={form.list} onSubmit={submit} onCancel={() => setForm(null)} /> : undefined}
+        {form ? (
+          <NameForm
+            name={form.list?.name}
+            description={form.list?.description ?? ''}
+            example={form.list ? undefined : strings.watchlists.example}
+            action={form.list ? strings.playlists.save : strings.playlists.create}
+            onSubmit={submit}
+            onCancel={() => setForm(null)}
+          />
+        ) : undefined}
       </Modal>
       <Modal isOpen={removing !== null} title={strings.watchlists.deleteTitle} onClose={() => setRemoving(null)} dismissible>
         {removing ? (

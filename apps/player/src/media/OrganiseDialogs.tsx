@@ -1,13 +1,15 @@
-import { createContext, useContext, useMemo, useState, type FormEvent, type ReactNode } from 'react';
-import { Button, Chip, ConfirmModal, Field, FormActions, IconLayers, IconTag, ListPickerPanel, Modal, TextButton, TextInput } from '@pastel-studio/react';
+import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
+import { ActionRow, Button, Chip, ConfirmModal, IconLayers, IconTag, ListPickerPanel, Modal, ModalForm, TextButton } from '@pastel-studio/react';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
+import { NameForm } from './NameForm';
 import {
   collectionsOf, createCollection, createLabel, deleteCollection, deleteLabel, hasLabel, inCollection, labelsOf, recentOf, renameLabel, setInCollection, setLabel, stateAcross, updateCollection,
   useOrganise,
   type Collection, type OrgTitle,
 } from './organise';
 import { videoName } from './streaming';
+import { Problem } from './Problem';
 
 /**
  * The dialogs any page can open for a person's labels and collections: the two pickers (for one title or for a
@@ -43,16 +45,24 @@ function useCounts() {
   }, [org]);
 }
 
+/** A tick that could not be kept is said in the picker, above Done, until the next one is tried. */
+function useTrying(): [string, (work: Promise<unknown>) => void] {
+  const [problem, setProblem] = useState('');
+  const trying = (work: Promise<unknown>) => {
+    setProblem('');
+    void work.catch((e) => setProblem(strings.playlists.failed(String(e))));
+  };
+  return [problem, trying];
+}
+
 /** Labels for these titles: a tick is on, off, or part-way when some of them have it. A change is kept at once. */
 function LabelsPicker({ titles, onClose }: { titles: readonly OrgTitle[]; onClose: () => void }) {
   const org = useOrganise();
   const counts = useCounts();
-  const notify = useNotify();
-  const trying = (work: Promise<unknown>) => void work.catch((e) => notify(strings.playlists.failed(String(e)), 'error'));
+  const [problem, trying] = useTrying();
   return (
-    <>
+    <ModalForm as="div">
       <ListPickerPanel
-        className="mp-series-picker"
         autoFocus
         label={strings.organise.findLabel}
         options={org.labels.map((l) => ({ value: l.name, label: l.name, meta: counts.labels.get(l.name.toLocaleLowerCase()) ?? 0 }))}
@@ -61,24 +71,23 @@ function LabelsPicker({ titles, onClose }: { titles: readonly OrgTitle[]; onClos
         onChange={(name, on) => trying(setLabel(titles, name, on))}
         onCreate={(name) => trying(setLabel(titles, name, true))}
       />
-      <div className="mp-files-actions">
+      <Problem>{problem}</Problem>
+      <ActionRow>
         <Button variant="primary" onClick={onClose}>
           {strings.organise.done}
         </Button>
-      </div>
-    </>
+      </ActionRow>
+    </ModalForm>
   );
 }
 
 function CollectionsPicker({ titles, onClose }: { titles: readonly OrgTitle[]; onClose: () => void }) {
   const org = useOrganise();
   const counts = useCounts();
-  const notify = useNotify();
-  const trying = (work: Promise<unknown>) => void work.catch((e) => notify(strings.playlists.failed(String(e)), 'error'));
+  const [problem, trying] = useTrying();
   return (
-    <>
+    <ModalForm as="div">
       <ListPickerPanel
-        className="mp-series-picker"
         autoFocus
         label={strings.organise.findCollection}
         options={org.collections.map((c) => ({ value: String(c.id), label: c.name, meta: counts.collections.get(c.id) ?? 0 }))}
@@ -87,29 +96,13 @@ function CollectionsPicker({ titles, onClose }: { titles: readonly OrgTitle[]; o
         onChange={(id, on) => trying(setInCollection(titles, Number(id), on))}
         onCreate={(name) => trying(createCollection(name).then((made) => setInCollection(titles, made.id, true)))}
       />
-      <div className="mp-files-actions">
+      <Problem>{problem}</Problem>
+      <ActionRow>
         <Button variant="primary" onClick={onClose}>
           {strings.organise.done}
         </Button>
-      </div>
-    </>
-  );
-}
-
-/** One field: a name to give, or to change. */
-function NameForm({ start = '', example, action, onSubmit, onCancel }: { start?: string; example?: string; action: string; onSubmit: (name: string) => void; onCancel: () => void }) {
-  const [name, setName] = useState(start);
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    if (name.trim()) onSubmit(name);
-  };
-  return (
-    <form className="mp-form" onSubmit={submit}>
-      <Field label={strings.playlists.name}>
-        <TextInput value={name} onChange={(e) => setName(e.target.value)} placeholder={example} maxLength={80} required autoFocus />
-      </Field>
-      <FormActions dirty={name !== start} onCancel={onCancel} primaryLabel={action} primaryDisabled={!name.trim()} />
-    </form>
+      </ActionRow>
+    </ModalForm>
   );
 }
 
@@ -136,15 +129,16 @@ export function OrganiseDialogs({ children }: { children: ReactNode }) {
     [],
   );
   // A name another one has is said in words; anything else as it came.
-  const failed = (e: unknown) => notify(e instanceof Error && e.message === 'taken' ? strings.organise.taken : strings.playlists.failed(String(e)), 'error');
+  const why = (e: unknown) => (e instanceof Error && e.message === 'taken' ? strings.organise.taken : strings.playlists.failed(String(e)));
+  const failed = (e: unknown) => notify(why(e), 'error');
 
-  const name = (typed: string) => {
+  // The dialog closes once the name is kept; a failure is the form's to say, and it stays open.
+  const name = async (typed: string) => {
     if (!naming) return;
-    const work =
-      naming.kind === 'label'
-        ? naming.label === undefined ? createLabel(typed) : renameLabel(naming.label, typed)
-        : naming.collection === undefined ? createCollection(typed) : updateCollection(naming.collection.id, { name: typed });
-    void Promise.resolve(work).then(() => setNaming(null), failed);
+    await (naming.kind === 'label'
+      ? naming.label === undefined ? createLabel(typed) : renameLabel(naming.label, typed)
+      : naming.collection === undefined ? createCollection(typed) : updateCollection(naming.collection.id, { name: typed }));
+    setNaming(null);
   };
   const namingTitle = !naming
     ? ''
@@ -168,9 +162,11 @@ export function OrganiseDialogs({ children }: { children: ReactNode }) {
       <Modal isOpen={naming !== null} title={namingTitle} onClose={() => setNaming(null)}>
         {naming ? (
           <NameForm
-            start={naming.kind === 'label' ? naming.label : naming.collection?.name}
+            name={naming.kind === 'label' ? naming.label : naming.collection?.name}
             example={naming.kind === 'label' ? strings.organise.labelExample : strings.organise.collectionExample}
+            maxLength={80}
             action={renaming ? strings.playlists.save : strings.playlists.create}
+            failure={why}
             onSubmit={name}
             onCancel={() => setNaming(null)}
           />

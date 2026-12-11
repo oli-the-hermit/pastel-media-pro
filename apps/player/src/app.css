@@ -445,12 +445,6 @@ body {
   overflow: auto;
 }
 
-.mp-match-count {
-  margin: 0;
-  color: var(--ps-text-2);
-  font-size: var(--ps-font-size-sm);
-}
-
 .mp-match-results {
   display: flex;
   flex-direction: column;
@@ -461,12 +455,6 @@ body {
   display: flex;
   justify-content: center;
   padding: var(--ps-space-8);
-}
-
-.mp-match-foot {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--ps-space-8);
 }
 
 /* Settings → Privacy: a plain sentence, and a part with its own heading (the labels, the PIN). */
@@ -672,23 +660,6 @@ body {
   cursor: pointer;
 }
 
-/* An unsure match, said on its own page. */
-.mp-look-note {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--ps-space-10);
-  padding: var(--ps-space-10) var(--ps-space-16);
-  border-radius: var(--ps-radius-lg);
-  background: var(--ps-warning-container);
-  color: var(--ps-text-1);
-}
-
-.mp-look-note > span {
-  flex: 1;
-  min-width: calc(var(--ps-space-48) * 4);
-}
-
 .mp-look-list {
   display: flex;
   flex-direction: column;
@@ -839,13 +810,6 @@ body {
   gap: var(--ps-space-14);
 }
 
-.mp-files-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: var(--ps-space-8);
-}
-
 /* The Library: a list's head, and what was started. */
 .mp-list-head {
   display: flex;
@@ -891,54 +855,6 @@ body {
 
 .mp-episode-row > :first-child {
   flex: 1;
-  min-width: 0;
-}
-
-/* Details: names at the left, values beside them. */
-.mp-details {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ps-space-10);
-  max-height: 60vh;
-  margin: 0;
-  overflow: auto;
-  user-select: text;
-}
-
-.mp-details > div {
-  display: grid;
-  grid-template-columns: calc(var(--ps-space-48) * 3) 1fr;
-  gap: var(--ps-space-4) var(--ps-space-16);
-}
-
-.mp-details dt {
-  color: var(--ps-text-2);
-}
-
-.mp-details dd {
-  grid-column: 2;
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-
-/* What is this?: the series' list in a dialog, as Pastel Studio Pro shows its labels. */
-.mp-series-picker {
-  --ps-field-bg: var(--ps-surface-2);
-  --ps-checkbox-fill: var(--ps-surface-2);
-  width: 100%;
-}
-
-.mp-mark-numbers {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: var(--ps-space-16);
-}
-
-.mp-mark-others,
-.mp-mark-row > label {
-  display: flex;
-  align-items: center;
-  gap: var(--ps-space-10);
   min-width: 0;
 }
 
@@ -1186,13 +1102,6 @@ body {
   border-radius: var(--ps-radius-3xl);
   background: var(--ps-surface-1);
 }
-/* A dialog's form (a playlist's name and description): its fields, then its buttons. */
-.mp-form {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ps-space-16);
-}
-
 /* Streaming's Home: the banner, then its rows. */
 .mp-home {
   display: flex;
@@ -1241,18 +1150,8 @@ body {
   object-fit: cover;
 }
 
-/* The review list (ux.md §2b): filters, a status line, the files (only the rows in view are drawn), and Add. */
-/* The review list needs more room than a wide dialog's form width (a design-system size to add, with DataTable). */
-.mp-review-dialog {
-  --ps-modal-max-width-wide: 1040px;
-}
-
-/* Choose pictures: a grid of posters or backdrops needs the same room, and scrolls by itself under the choice of
-   which picture, so that choice and Save stay in view. */
-.mp-pictures-dialog {
-  --ps-modal-max-width-wide: 1040px;
-}
-
+/* Choose pictures: the grid of posters or backdrops scrolls by itself under the choice of which picture, so that
+   choice and Save stay in view. */
 .mp-pictures {
   max-height: 56vh;
   padding: var(--ps-space-6);
@@ -1260,6 +1159,7 @@ body {
   overflow-y: auto;
 }
 
+/* The review list (ux.md §2b): filters, a status line, the files (only the rows in view are drawn), and Add. */
 .mp-review {
   display: flex;
   flex-direction: column;
@@ -1287,15 +1187,6 @@ body {
   display: flex;
   flex-wrap: wrap;
   gap: var(--ps-space-8) var(--ps-space-16);
-}
-
-.mp-review-checks label,
-.mp-review-footer label {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ps-space-8);
-  color: var(--ps-text-2);
-  font-size: var(--ps-font-size-sm);
 }
 
 .mp-review-status {
@@ -1370,19 +1261,6 @@ body {
 .mp-review-num {
   text-align: right;
   font-variant-numeric: tabular-nums;
-}
-
-.mp-review-footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--ps-space-12);
-}
-
-.mp-review-actions {
-  display: flex;
-  gap: var(--ps-space-8);
 }
 
 /* The import queue's card clears the now-playing bar. */

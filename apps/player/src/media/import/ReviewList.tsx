@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Checkbox, EmptyState, ProgressBar, SegmentedControl, Select, formatBytes, formatTime } from '@pastel-studio/react';
+import { Checkbox, EmptyState, FormActions, ProgressBar, SegmentedControl, Select, formatBytes, formatTime } from '@pastel-studio/react';
 import { strings } from '../../strings';
 import type { Fact, Found } from './api';
 import { change, passes, PRESETS, tier, type Filters, type MediaKind, type Preset } from './filters';
@@ -138,30 +138,23 @@ export function ReviewList({ rows, version, status, initialFilters, inside, show
           <Select ariaLabel={strings.review.picture} value={valueOf(filters.minHeight)} options={optionsOf(strings.review.pictures)} onChange={(v) => set({ minHeight: pick(v) })} />
         </div>
         <div className="mp-review-checks">
-          <label>
-            <Checkbox checked={filters.skipExtras} onChange={(skipExtras) => set({ skipExtras })} />
-            {strings.review.skipExtras}
-          </label>
-          <label>
-            <Checkbox checked={hideInLibrary} onChange={setHideInLibrary} />
-            {strings.review.hideInLibrary}
-          </label>
+          <Checkbox checked={filters.skipExtras} onChange={(skipExtras) => set({ skipExtras })} label={strings.review.skipExtras} />
+          <Checkbox checked={hideInLibrary} onChange={setHideInLibrary} label={strings.review.hideInLibrary} />
         </div>
         {extensions.length > 1 ? (
           <div className="mp-review-checks" role="group" aria-label={strings.review.fileTypes}>
             {extensions.map(([ext, n]) => (
-              <label key={ext}>
-                <Checkbox
-                  checked={!filters.extensions || filters.extensions.includes(ext)}
-                  onChange={(on) => {
-                    const all = extensions.map(([e]) => e);
-                    const current = filters.extensions ?? all;
-                    const next = on ? [...current, ext] : current.filter((e) => e !== ext);
-                    set({ extensions: next.length === all.length ? null : next });
-                  }}
-                />
-                {strings.review.fileType(ext, n)}
-              </label>
+              <Checkbox
+                key={ext}
+                label={strings.review.fileType(ext, n)}
+                checked={!filters.extensions || filters.extensions.includes(ext)}
+                onChange={(on) => {
+                  const all = extensions.map(([e]) => e);
+                  const current = filters.extensions ?? all;
+                  const next = on ? [...current, ext] : current.filter((e) => e !== ext);
+                  set({ extensions: next.length === all.length ? null : next });
+                }}
+              />
             ))}
           </div>
         ) : undefined}
@@ -219,28 +212,21 @@ export function ReviewList({ rows, version, status, initialFilters, inside, show
         </div>
       </div>
 
-      <div className="mp-review-footer">
-        <label>
-          <Checkbox checked={showList} onChange={onShowListChange} />
-          {strings.review.showList}
-        </label>
-        <div className="mp-review-actions">
-          <Button onClick={onCancel}>{strings.review.cancel}</Button>
-          <Button
-            variant="primary"
-            disabled={toAdd.length === 0 || status.listing}
-            onClick={() =>
-              onImport({
-                files: toAdd.map((r) => r.path),
-                skipped: shown.filter((r) => !isChecked(r)).map((r) => r.path),
-                filters,
-              })
-            }
-          >
-            {strings.review.import(toAdd.length)}
-          </Button>
-        </div>
-      </div>
+      <FormActions
+        dirty
+        onCancel={onCancel}
+        cancelLabel={strings.review.cancel}
+        primaryLabel={strings.review.import(toAdd.length)}
+        primaryDisabled={toAdd.length === 0 || status.listing}
+        onPrimary={() =>
+          onImport({
+            files: toAdd.map((r) => r.path),
+            skipped: shown.filter((r) => !isChecked(r)).map((r) => r.path),
+            filters,
+          })
+        }
+        leading={<Checkbox checked={showList} onChange={onShowListChange} label={strings.review.showList} />}
+      />
     </div>
   );
 }

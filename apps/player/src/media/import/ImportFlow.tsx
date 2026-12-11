@@ -138,7 +138,7 @@ export function ImportProvider({ children }: { children: ReactNode }) {
   return (
     <ImportContext.Provider value={flow}>
       {children}
-      <Modal isOpen={review != null} title={review?.title ?? ''} onClose={close} wide className="mp-review-dialog">
+      <Modal isOpen={review != null} title={review?.title ?? ''} onClose={close} size="xl">
         {review ? (
           <ReviewList
             key={review.key}

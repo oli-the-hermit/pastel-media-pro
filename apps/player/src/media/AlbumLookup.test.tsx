@@ -39,6 +39,8 @@ let music: MusicStatus = MUSIC_OFF;
 let looks: AlbumLook[] = [];
 const status = (): OnlineStatus => ({ tmdbKey: false, omdbKey: false, language: 'en-US', places: [], matched: 0, unmatched: 0, look: 0, waiting: 0, trouble: null, albumCovers: false, music });
 
+/** The next edition to save is refused. */
+let refused = false;
 const invoke = vi.fn(async (cmd?: string, args?: Record<string, unknown>): Promise<unknown> => {
   switch (cmd) {
     case 'engine_status':
@@ -58,6 +60,9 @@ const invoke = vi.fn(async (cmd?: string, args?: Record<string, unknown>): Promi
       return CANDIDATES;
     case 'music_editions':
       return EDITIONS;
+    case 'music_set_edition':
+      if (refused) throw 'no answer';
+      return null;
     case 'music_look_list':
       return looks;
     case 'music_look_ok':
@@ -78,6 +83,7 @@ afterAll(() => {
 });
 beforeEach(() => {
   invoke.mockClear();
+  refused = false;
   info = NOTHING;
   music = MUSIC_OFF;
   looks = [];
@@ -211,8 +217,18 @@ describe('An album’s page, with what was found of it online', () => {
     expect(save.disabled).toBe(true);
     await user.click(within(dialog).getByRole('combobox', { name: new RegExp('^' + a.editions.label) }));
     await user.click(screen.getByRole('option', { name: editionLine(EDITIONS[1]) }));
+    // A form: Escape does not close it
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('dialog', { name: a.editions.title })).toBeTruthy();
+    // A save that failed is said in it, and it stays
+    refused = true;
     await user.click(save);
-    await waitFor(() => expect(asked('music_set_edition')).toEqual([{ key: KEY, release: 'e2' }]));
+    expect((await within(dialog).findByRole('alert')).textContent).toBe(strings.match.failed('no answer'));
+    expect(screen.getByRole('dialog', { name: a.editions.title })).toBeTruthy();
+    refused = false;
+    await user.click(save);
+    await waitFor(() => expect(asked('music_set_edition')).toEqual([{ key: KEY, release: 'e2' }, { key: KEY, release: 'e2' }]));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: a.editions.title })).toBeNull());
   });
 
   it('shows a song’s credits from its row menu, only for a song MusicBrainz credits someone for', async () => {
@@ -236,14 +252,15 @@ describe('An album’s page, with what was found of it online', () => {
     expect(await rowMenu('Song 1')).toContain(a.credits.open);
     await user.click(screen.getByRole('menuitem', { name: a.credits.open }));
     const dialog = await screen.findByRole('dialog', { name: a.credits.title('Song 1') });
-    const lines = [...dialog.querySelectorAll('.mp-details > div')].map((d) => [...d.children].map((c) => c.textContent));
+    const lines = [...dialog.querySelectorAll('dl > div')].map((d) => [...d.children].map((c) => c.textContent));
     expect(lines).toEqual([
       [a.credits.written, 'Joni Mitchell (music, lyrics)'],
       [a.credits.produced, 'Joni Mitchell'],
       [a.credits.performers, 'Joni Mitchell (vocals, piano)', 'Stephen Stills (bass guitar)'],
     ]);
-    // The one at its foot (the dialog's own corner has one too)
-    await user.click(within(dialog).getAllByRole('button', { name: a.credits.close }).at(-1)!);
+    // It only shows: no button of its own, the corner's X closes it (and Escape)
+    expect(within(dialog).getAllByRole('button')).toHaveLength(1);
+    await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog', { name: a.credits.title('Song 1') })).toBeNull());
   });
 

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
-  Button, Checkbox, Combobox, Field, formatBytes, formatDuration, FormActions, IconCopy, IconFileVideo, IconMonitor, IconSettings, IconShare, IconTrash, IconWarning, ListPickerPanel, MediaBadge, Menu, Modal,
-  SegmentedControl, TextInput, tidyMenuItems, type ComboboxOption, type MenuItem,
+  ActionRow, Button, Checkbox, Combobox, Field, formatBytes, formatDuration, FormActions, FormHint, IconCopy, IconFileVideo, IconMonitor, IconSettings, IconShare, IconTrash, ListPickerPanel, MediaBadge, Menu,
+  Modal, ModalForm, Notice, SegmentedControl, TextInput, tidyMenuItems, type ComboboxOption, type MenuItem,
 } from '@pastel-studio/react';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
@@ -14,6 +14,7 @@ import { quality, versionText } from './quality';
 import { useRemove } from './removing';
 import { seriesKey } from './saved';
 import { isClip, videoName } from './streaming';
+import { Problem } from './Problem';
 
 /** A film's copies: its versions, or the only one it has. */
 function copiesOf(film: LibVideo): LibVersion[] {
@@ -120,8 +121,7 @@ function FileRow({ row, picked, order, onPick, named, onName, menu }: {
 }
 
 /** Where a copy goes: one of the library's other films (it becomes a version of it) or one of its series. */
-function MoveForm({ file, from, onFilm, onSeries, onClose }: {
-  file: string;
+function MoveForm({ from, onFilm, onSeries, onClose }: {
   from: LibVideo;
   onFilm: (film: LibVideo) => void;
   onSeries: (series: LibSeries) => void;
@@ -147,11 +147,10 @@ function MoveForm({ file, from, onFilm, onSeries, onClose }: {
     else if (show) onSeries(show);
   };
   return (
-    <form className="mp-form" onSubmit={submit}>
-      <p className="mp-match-count">{strings.versions.moveHint(file)}</p>
-      <ListPickerPanel className="mp-series-picker" label={strings.versions.moveSearch} options={options} stateOf={(value) => value === to} onChange={(value, on) => setTo(on ? value : null)} autoFocus />
-      <FormActions dirty onCancel={onClose} primaryLabel={strings.versions.moveGo} primaryDisabled={!to} />
-    </form>
+    <ModalForm onSubmit={submit}>
+      <ListPickerPanel label={strings.versions.moveSearch} options={options} stateOf={(value) => value === to} onChange={(value, on) => setTo(on ? value : null)} autoFocus />
+      <FormActions dirty={to !== null} onCancel={onClose} primaryLabel={strings.versions.moveGo} primaryDisabled={!to} />
+    </ModalForm>
   );
 }
 
@@ -175,21 +174,28 @@ export function DoubtNote({ film }: { film: LibVideo }) {
     void work.then(() => notify(said, 'success'), (e) => notify(strings.match.failed(String(e)), 'error')).finally(() => setBusy(false));
   };
   return (
-    <div className="mp-look-note" role="note">
-      <IconWarning size={18} />
-      <span>{strings.doubt.note(files.length)}</span>
-      <Button size="sm" disabled={busy} onClick={() => setMarking(true)}>
-        {strings.doubt.episodes(files.length)}
-      </Button>
-      <Button size="sm" variant="tonal" disabled={busy} onClick={() => run(splitFiles(paths, false, ''), strings.doubt.apartDone(files.length))}>
-        {strings.doubt.apart}
-      </Button>
-      {/* The person's word puts them with the film: with its other files, or with the first of them. */}
-      <Button size="sm" variant="tonal" disabled={busy} onClick={() => run(joinFiles(sure.length > 0 ? sure : paths.slice(0, 1), paths), strings.doubt.kept(files.length))}>
-        {strings.doubt.keep(files.length)}
-      </Button>
+    <>
+      <Notice
+        tone="warning"
+        actions={
+          <>
+            <Button size="sm" disabled={busy} onClick={() => setMarking(true)}>
+              {strings.doubt.episodes(files.length)}
+            </Button>
+            <Button size="sm" variant="tonal" disabled={busy} onClick={() => run(splitFiles(paths, false, ''), strings.doubt.apartDone(files.length))}>
+              {strings.doubt.apart}
+            </Button>
+            {/* The person's word puts them with the film: with its other files, or with the first of them. */}
+            <Button size="sm" variant="tonal" disabled={busy} onClick={() => run(joinFiles(sure.length > 0 ? sure : paths.slice(0, 1), paths), strings.doubt.kept(files.length))}>
+              {strings.doubt.keep(files.length)}
+            </Button>
+          </>
+        }
+      >
+        {strings.doubt.note(files.length)}
+      </Notice>
       <MarkDialog video={marking ? asFile(film, files[0]) : null} others={rest} onClose={() => setMarking(false)} />
-    </div>
+    </>
   );
 }
 
@@ -220,6 +226,8 @@ function Files({ film, series, onClose }: { film: LibVideo; series?: LibSeries; 
   const [how, setHow] = useState<'together' | 'each'>('together');
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
+  // What could not be done, said above Done until the next try.
+  const [problem, setProblem] = useState('');
   // What is asked about: files to say what they are (in a series already picked, or on Episode), and a copy to move.
   const [marking, setMarking] = useState<{ files: Named[]; series?: LibSeries; alone?: boolean } | null>(null);
   const [moving, setMoving] = useState<LibVersion | null>(null);
@@ -230,10 +238,11 @@ function Files({ film, series, onClose }: { film: LibVideo; series?: LibSeries; 
   const all = chosen.length === rows.length;
   const someParts = chosen.some((r) => r.part !== null);
 
-  const failed = (e: unknown) => notify(strings.match.failed(String(e)), 'error');
+  const failed = (e: unknown) => setProblem(strings.match.failed(String(e)));
   /** `left`: how many of the title's files stay with it. With none, there is nothing more to show here. */
   const run = (work: Promise<void>, said: string, left = rows.length) => {
     setBusy(true);
+    setProblem('');
     void work
       .then(() => {
         notify(said, 'success');
@@ -249,7 +258,9 @@ function Files({ film, series, onClose }: { film: LibVideo; series?: LibSeries; 
   /** A copy of an episode becomes an entry of its own in the series, with the same number; the toast puts it back. */
   const listApart = (copy: LibVersion, own: string[]) => {
     setBusy(true);
-    const undo = () => void episodeApart(own, false).catch(failed);
+    setProblem('');
+    // The toast's Undo may be pressed after this dialog is gone: its failure is a toast too.
+    const undo = () => void episodeApart(own, false).catch((e) => notify(strings.match.failed(String(e)), 'error'));
     void episodeApart(own, true)
       .then(() => {
         setPicked([]);
@@ -314,21 +325,25 @@ function Files({ film, series, onClose }: { film: LibVideo; series?: LibSeries; 
   };
 
   return (
-    <div className="mp-form">
-      <p className="mp-match-count">{series ? (rows.length > 1 ? strings.versions.hintEpisode : strings.versions.hintEpisodeOne) : rows.length > 1 ? strings.versions.hint : strings.versions.hintOne}</p>
+    <ModalForm as="div">
+      <FormHint>{series ? (rows.length > 1 ? strings.versions.hintEpisode : strings.versions.hintEpisodeOne) : rows.length > 1 ? strings.versions.hint : strings.versions.hintOne}</FormHint>
       {series ? undefined : <DoubtNote film={current} />}
       {apart.length > 0 ? (
-        <div className="mp-look-note" role="note">
-          <IconCopy size={18} />
-          <span>{strings.versions.others(apart.length)}</span>
-          <Button
-            size="sm"
-            disabled={busy}
-            onClick={() => run(episodeApart([...rows.map((r) => r.path), ...apart.flatMap((e) => filesOf(e).map((f) => f.path))], false), strings.versions.rejoined)}
-          >
-            {strings.versions.rejoin}
-          </Button>
-        </div>
+        <Notice
+          tone="warning"
+          icon={<IconCopy size={18} />}
+          actions={
+            <Button
+              size="sm"
+              disabled={busy}
+              onClick={() => run(episodeApart([...rows.map((r) => r.path), ...apart.flatMap((e) => filesOf(e).map((f) => f.path))], false), strings.versions.rejoined)}
+            >
+              {strings.versions.rejoin}
+            </Button>
+          }
+        >
+          {strings.versions.others(apart.length)}
+        </Notice>
       ) : undefined}
       <div role="list" aria-label={strings.versions.files(rows.length)} className="mp-files">
         {rows.map((r) => (
@@ -348,8 +363,8 @@ function Files({ film, series, onClose }: { film: LibVideo; series?: LibSeries; 
         // An episode's files are only ticked to say they are one copy in several parts.
         chosen.length > 1 || someParts ? (
           <section className="mp-files-move" aria-label={strings.versions.makePartsEpisode}>
-            {chosen.length > 1 ? <p className="mp-match-count">{strings.versions.partsHint}</p> : undefined}
-            <div className="mp-files-actions">
+            {chosen.length > 1 ? <FormHint>{strings.versions.partsHint}</FormHint> : undefined}
+            <ActionRow>
               {someParts ? (
                 <Button disabled={busy} onClick={() => run(partFiles(paths, false), strings.versions.undidParts)}>
                   {strings.versions.notParts}
@@ -360,13 +375,13 @@ function Files({ film, series, onClose }: { film: LibVideo; series?: LibSeries; 
                   {strings.versions.makePartsEpisode}
                 </Button>
               ) : undefined}
-            </div>
+            </ActionRow>
           </section>
         ) : undefined
       ) : chosen.length > 0 ? (
         <section className="mp-files-move" aria-label={strings.versions.move(chosen.length)}>
           {all ? (
-            <p className="mp-match-count">{strings.versions.notAll}</p>
+            <FormHint>{strings.versions.notAll}</FormHint>
           ) : (
             <>
               {chosen.length > 1 ? (
@@ -386,20 +401,20 @@ function Files({ film, series, onClose }: { film: LibVideo; series?: LibSeries; 
                   <TextInput value={name} onChange={(e) => setName(e.target.value)} maxLength={200} />
                 </Field>
               ) : undefined}
-              <div className="mp-files-actions">
+              <ActionRow>
                 <Button disabled={busy} onClick={() => setMarking({ files: chosen })}>
                   {strings.versions.episodes}
                 </Button>
-                <Button variant="primary" disabled={busy} onClick={move}>
+                <Button variant="tonal" disabled={busy} onClick={move}>
                   {strings.versions.move(chosen.length)}
                 </Button>
-              </div>
+              </ActionRow>
             </>
           )}
           {chosen.length > 1 || someParts ? (
             <>
-              {chosen.length > 1 ? <p className="mp-match-count">{strings.versions.partsHint}</p> : undefined}
-              <div className="mp-files-actions">
+              {chosen.length > 1 ? <FormHint>{strings.versions.partsHint}</FormHint> : undefined}
+              <ActionRow>
                 {someParts ? (
                   <Button disabled={busy} onClick={() => run(partFiles(paths, false), strings.versions.undidParts)}>
                     {strings.versions.notParts}
@@ -410,7 +425,7 @@ function Files({ film, series, onClose }: { film: LibVideo; series?: LibSeries; 
                     {strings.versions.makeParts}
                   </Button>
                 ) : undefined}
-              </div>
+              </ActionRow>
             </>
           ) : undefined}
         </section>
@@ -419,15 +434,16 @@ function Files({ film, series, onClose }: { film: LibVideo; series?: LibSeries; 
           <Combobox value={query} onChange={setQuery} suggestions={options} onPick={join} placeholder={strings.versions.joinSearch} variant="search" disabled={busy} />
         </Field>
       )}
-      <div className="mp-match-foot">
-        <span />
-        <Button onClick={onClose}>{strings.details.close}</Button>
-      </div>
-      <Modal isOpen={moving !== null} title={strings.versions.moveTitle} onClose={() => setMoving(null)} wide>
+      <Problem>{problem}</Problem>
+      <ActionRow>
+        <Button variant="primary" onClick={onClose}>
+          {strings.organise.done}
+        </Button>
+      </ActionRow>
+      <Modal isOpen={moving !== null} title={strings.versions.moveTitle} description={moving ? strings.versions.moveHint(moving.fileName) : undefined} onClose={() => setMoving(null)} wide>
         {moving ? (
           <MoveForm
             key={moving.path}
-            file={moving.fileName}
             from={current}
             onClose={() => setMoving(null)}
             onFilm={(to) => {
@@ -449,7 +465,7 @@ function Files({ film, series, onClose }: { film: LibVideo; series?: LibSeries; 
         onClose={() => setMarking(null)}
         onDone={onClose}
       />
-    </div>
+    </ModalForm>
   );
 }
 

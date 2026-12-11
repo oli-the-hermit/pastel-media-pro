@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Button, Checkbox, Field, FormActions, ListPickerPanel, Modal, SegmentedControl, Select, TextArea, TextInput } from '@pastel-studio/react';
+import { Button, Checkbox, Field, FormActions, FormHint, FormRow, ListPickerPanel, Modal, ModalForm, SegmentedControl, Select, TextArea, TextInput } from '@pastel-studio/react';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
 import { editSave, folderOf, forgetExtra, guessNumbers, markVideos, setClipKind, setExtra, unmarkVideo, type EditChange, type MarkKind, type MarkedFile } from './corrections';
 import { useLibrary, type ClipKind, type LibSeries, type LibVideo } from './library';
 import { CLIP_KINDS, isClip, videoName } from './streaming';
 import { filesOf } from './parts';
+import { Problem } from './Problem';
 
 /** What a file can be said to be here: what `corrections.rs` marks, and a film's extra (`clips.rs`). */
 type Said = MarkKind | 'extra';
@@ -37,10 +38,12 @@ const SERIES = 'series:';
 /**
  * The form itself: on its own in "Change type" (`MarkDialog`), and as the Type tab of Edit details (`EditDialog`).
  */
-export function MarkForm({ video, series, chosen: picked, episode: asEpisode, onClose, onDone }: {
+export function MarkForm({ video, series, chosen: picked, episode: asEpisode, named = false, onClose, onDone }: {
   video: LibVideo;
   series?: LibSeries;
   episode?: boolean;
+  /** The dialog already says the file's name under its title: the form leaves its own line out. */
+  named?: boolean;
   /** Other files the same is said of: they are ticked, in place of those of the folder. */
   chosen?: { path: string; fileName: string }[];
   onClose: () => void;
@@ -64,6 +67,8 @@ export function MarkForm({ video, series, chosen: picked, episode: asEpisode, on
   const [withOthers, setWithOthers] = useState(!!picked && picked.length > 0);
   const [others, setOthers] = useState<Other[]>([]);
   const [busy, setBusy] = useState(false);
+  // A save that failed, said above the buttons until the next try.
+  const [problem, setProblem] = useState('');
 
   // The other files of its folder that are not in a series: often the rest of it.
   useEffect(() => {
@@ -108,11 +113,12 @@ export function MarkForm({ video, series, chosen: picked, episode: asEpisode, on
   const hostPath = (picked: string): string | null =>
     picked.startsWith(SERIES) ? (all.find((s) => s.key === picked.slice(SERIES.length))?.episodes.find((e) => e.path !== video.path)?.path ?? null) : picked;
 
-  const failed = (e: unknown) => notify(strings.match.failed(String(e)), 'error');
+  const failed = (e: unknown) => setProblem(strings.match.failed(String(e)));
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (busy || (kind === 'episode' && !into) || (kind === 'extra' && !host)) return;
     setBusy(true);
+    setProblem('');
     const work = async () => {
       if (kind === 'extra') {
         // An episode leaves its series first: an extra is a film's, and is played as a clip.
@@ -155,6 +161,7 @@ export function MarkForm({ video, series, chosen: picked, episode: asEpisode, on
   };
   const back = () => {
     setBusy(true);
+    setProblem('');
     void unmarkVideo(video.path)
       .then(() => forgetExtra(video.path))
       .then(() => {
@@ -166,14 +173,13 @@ export function MarkForm({ video, series, chosen: picked, episode: asEpisode, on
   };
 
   return (
-    <form className="mp-form" onSubmit={submit}>
-      <p className="mp-match-count">{video.fileName}</p>
+    <ModalForm onSubmit={submit}>
+      {named ? undefined : <FormHint>{video.fileName}</FormHint>}
       <SegmentedControl options={KINDS} value={kind} onChange={setKind} ariaLabel={strings.mark.kind} surface={1} />
       {kind === 'episode' ? (
         <>
           <Field label={strings.mark.series} group>
             <ListPickerPanel
-              className="mp-series-picker"
               label={strings.mark.seriesSearch}
               options={options}
               stateOf={(value) => value === chosen}
@@ -191,31 +197,25 @@ export function MarkForm({ video, series, chosen: picked, episode: asEpisode, on
               </Field>
             </>
           ) : undefined}
-          <div className="mp-mark-numbers">
+          <FormRow>
             <Field label={strings.mark.season}>
               <TextInput value={season} onChange={(e) => setSeason(e.target.value)} inputMode="numeric" maxLength={3} />
             </Field>
             <Field label={strings.mark.episode}>
               <TextInput value={episode} onChange={(e) => setEpisode(e.target.value)} inputMode="numeric" maxLength={4} />
             </Field>
-          </div>
-          <p className="mp-match-count">{strings.mark.seasonHint}</p>
+          </FormRow>
+          <FormHint>{strings.mark.seasonHint}</FormHint>
           {others.length > 0 ? (
             <>
-              <label className="mp-mark-others">
-                <Checkbox checked={withOthers} onChange={setWithOthers} />
-                <span>{strings.mark.others(others.length)}</span>
-              </label>
+              <Checkbox checked={withOthers} onChange={setWithOthers} label={strings.mark.others(others.length)} />
               {withOthers ? (
                 <div role="list" className="mp-mark-list" aria-label={strings.mark.others(others.length)}>
                   {others.map((o, i) => {
                     const change = (patch: Partial<Other>) => setOthers(others.map((x, j) => (j === i ? { ...x, ...patch } : x)));
                     return (
                       <div role="listitem" key={o.path} className="mp-mark-row">
-                        <label>
-                          <Checkbox checked={o.checked} onChange={(checked) => change({ checked })} />
-                          <span title={o.fileName}>{o.fileName}</span>
-                        </label>
+                        <Checkbox checked={o.checked} onChange={(checked) => change({ checked })} label={<span title={o.fileName}>{o.fileName}</span>} />
                         <TextInput
                           value={o.episode}
                           onChange={(e) => change({ episode: e.target.value })}
@@ -234,7 +234,7 @@ export function MarkForm({ video, series, chosen: picked, episode: asEpisode, on
         </>
       ) : kind === 'extra' ? (
         <Field label={strings.clips.film} group hint={strings.mark.extraHint}>
-          <ListPickerPanel className="mp-series-picker" label={strings.clips.findFilm} options={films} stateOf={(value) => value === host} onChange={(value, on) => setHost(on ? value : null)} />
+          <ListPickerPanel label={strings.clips.findFilm} options={films} stateOf={(value) => value === host} onChange={(value, on) => setHost(on ? value : null)} />
         </Field>
       ) : (
         <>
@@ -251,6 +251,7 @@ export function MarkForm({ video, series, chosen: picked, episode: asEpisode, on
           ) : undefined}
         </>
       )}
+      <Problem>{problem}</Problem>
       <FormActions
         dirty
         onCancel={onClose}
@@ -264,7 +265,7 @@ export function MarkForm({ video, series, chosen: picked, episode: asEpisode, on
           ) : undefined
         }
       />
-    </form>
+    </ModalForm>
   );
 }
 
@@ -284,8 +285,8 @@ export function MarkDialog({ video, series, others, episode, onClose, onDone }: 
   onDone?: (seriesKey: string | null) => void;
 }) {
   return (
-    <Modal isOpen={video !== null} title={strings.mark.title} onClose={onClose} wide>
-      {video ? <MarkForm key={video.path} video={video} series={series} chosen={others} episode={episode} onClose={onClose} onDone={onDone} /> : undefined}
+    <Modal isOpen={video !== null} title={strings.mark.title} description={video?.fileName} onClose={onClose} wide>
+      {video ? <MarkForm key={video.path} video={video} series={series} chosen={others} episode={episode} named onClose={onClose} onDone={onDone} /> : undefined}
     </Modal>
   );
 }

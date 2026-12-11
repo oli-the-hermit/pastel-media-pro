@@ -92,6 +92,11 @@ describe('A file the library can’t find', () => {
     await user.click(screen.getByRole('button', { name: 'open' }));
     await user.click(screen.getByRole('button', { name: /cancel/i }));
     expect(screen.queryByRole('dialog')).toBeNull();
+    // A question, with nothing typed to lose: Escape closes it too
+    await user.click(screen.getByRole('button', { name: 'open' }));
+    expect(screen.getByRole('dialog', { name: strings.missing.title })).toBeTruthy();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('is left out of Home, and is never the episode a series goes on with', () => {

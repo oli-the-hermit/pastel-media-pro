@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Button, Chip, EmptyState, Modal } from '@pastel-studio/react';
-import { useNotify } from '../shell/notify';
+import { ActionRow, Button, Chip, EmptyState, Modal, ModalForm } from '@pastel-studio/react';
 import { strings } from '../strings';
 import { AlbumMatchDialog, type AlbumTarget } from './AlbumDialogs';
 import { useCover, usePoster } from './library';
 import { MatchDialog, type MatchTarget } from './MatchDialog';
 import { albumLookList, albumLookOk, lookupFailure, reasonsOf, searchOf, type AlbumLook } from './musicLookup';
 import { lookList, lookOk, type Look } from './online';
+import { Problem } from './Problem';
 
 /** A file's name without its ending, as something to search for. */
 const searchable = (name: string) => name.replace(/\.[a-z0-9]{2,4}$/i, '').replace(/[._]+/g, ' ');
@@ -69,10 +69,11 @@ function AlbumRow({ look, ...rest }: { look: AlbumLook; busy: boolean; onOk: () 
  * Films and series, or albums (`kind`): each has its own list, opened from its own part of Settings → Online.
  */
 export function LookDialog({ open, kind = 'titles', onClose }: { open: boolean; kind?: 'titles' | 'albums'; onClose: () => void }) {
-  const notify = useNotify();
   const [titles, setTitles] = useState<Look[] | null>(null);
   const [albums, setAlbums] = useState<AlbumLook[] | null>(null);
   const [busy, setBusy] = useState(false);
+  // An answer that could not be kept, said above Done until the next try.
+  const [problem, setProblem] = useState('');
   const [finding, setFinding] = useState<MatchTarget | null>(null);
   const [findingAlbum, setFindingAlbum] = useState<AlbumTarget | null>(null);
   const read = useCallback(
@@ -84,26 +85,28 @@ export function LookDialog({ open, kind = 'titles', onClose }: { open: boolean; 
     else {
       setTitles(null);
       setAlbums(null);
+      setProblem('');
     }
   }, [open, read]);
   const ok = (look: Look) => {
     setBusy(true);
+    setProblem('');
     void lookOk(look.kind, look.key)
-      .then(() => setTitles((all) => all?.filter((x) => x.kind !== look.kind || x.key !== look.key) ?? null), (e) => notify(strings.match.failed(String(e)), 'error'))
+      .then(() => setTitles((all) => all?.filter((x) => x.kind !== look.kind || x.key !== look.key) ?? null), (e) => setProblem(strings.match.failed(String(e))))
       .finally(() => setBusy(false));
   };
   const okAlbum = (look: AlbumLook) => {
     setBusy(true);
+    setProblem('');
     void albumLookOk(look.key)
-      .then(() => setAlbums((all) => all?.filter((x) => x.key !== look.key) ?? null), (e) => notify(lookupFailure(e), 'error'))
+      .then(() => setAlbums((all) => all?.filter((x) => x.key !== look.key) ?? null), (e) => setProblem(lookupFailure(e)))
       .finally(() => setBusy(false));
   };
   const items = kind === 'albums' ? albums : titles;
   return (
     <>
-      <Modal isOpen={open && !finding && !findingAlbum} title={strings.look.title} onClose={onClose} dismissible wide>
-        <div className="mp-form">
-          <p className="mp-match-count">{kind === 'albums' ? strings.album.look.about : strings.look.about}</p>
+      <Modal isOpen={open && !finding && !findingAlbum} title={strings.look.title} description={kind === 'albums' ? strings.album.look.about : strings.look.about} onClose={onClose} dismissible wide>
+        <ModalForm as="div">
           {items === null ? (
             <EmptyState size="sm">{strings.look.reading}</EmptyState>
           ) : items.length === 0 ? (
@@ -131,11 +134,13 @@ export function LookDialog({ open, kind = 'titles', onClose }: { open: boolean; 
                   ))}
             </div>
           )}
-          <div className="mp-match-foot">
-            <span />
-            <Button onClick={onClose}>{strings.look.close}</Button>
-          </div>
-        </div>
+          <Problem>{problem}</Problem>
+          <ActionRow>
+            <Button variant="primary" onClick={onClose}>
+              {strings.organise.done}
+            </Button>
+          </ActionRow>
+        </ModalForm>
       </Modal>
       <MatchDialog
         target={finding}

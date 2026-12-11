@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Button, EmptyState, FormActions, Modal, PicturePicker, SegmentedControl, type PictureOption, type PictureShape } from '@pastel-studio/react';
+import { Button, EmptyState, FormActions, Modal, ModalForm, PicturePicker, SegmentedControl, type PictureOption, type PictureShape } from '@pastel-studio/react';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
 import type { EditTarget } from './EditDialog';
 import { usePosters } from './library';
 import { frameMoments, pictureFrames, pictureOpen, picturePick, picturesGet, previewOf, type Made, type PickSource, type PictureRole, type PictureState, type Preview, type Tone } from './pictures';
+import { Problem } from './Problem';
 
 const SHAPES: Record<PictureRole, PictureShape> = { poster: 'poster', backdrop: 'wide', logo: 'logo', still: 'wide' };
 /** The tile's value for the picture shown now, and for the automatic one behind a pick. */
@@ -31,6 +32,8 @@ function PicturesForm({ target, onClose }: { target: EditTarget; onClose: () => 
   const [batches, setBatches] = useState<Partial<Record<PictureRole, number>>>({});
   const [previews, setPreviews] = useState<Record<string, Preview | null>>({});
   const [busy, setBusy] = useState<'frames' | 'open' | 'save' | null>(null);
+  // What could not be done (an image too large, no frame to make, a failed save), said above the buttons until the next try.
+  const [problem, setProblem] = useState('');
   const { kind, key } = target;
   useEffect(() => {
     let alive = true;
@@ -66,17 +69,18 @@ function PicturesForm({ target, onClose }: { target: EditTarget; onClose: () => 
 
   const failed = (e: unknown) => {
     const why = String(e);
-    notify(why === 'too-large' ? strings.pictures.tooLarge : why === 'not-a-picture' ? strings.pictures.notPicture : why === 'picture-gone' ? strings.pictures.gone : strings.match.failed(why), 'error');
+    setProblem(why === 'too-large' ? strings.pictures.tooLarge : why === 'not-a-picture' ? strings.pictures.notPicture : why === 'picture-gone' ? strings.pictures.gone : strings.match.failed(why));
   };
   /** Frames of the video for one of the pictures, at other moments each time. `quiet`: nobody asked, so nothing is said when none can be made. */
   const makeFrames = (of: PictureRole, quiet: boolean) => {
     const batch = batches[of] ?? 0;
     setBusy('frames');
+    if (!quiet) setProblem('');
     setBatches((b) => ({ ...b, [of]: batch + 1 }));
     void pictureFrames({ kind, key }, of, frameMoments(batch))
       .then(
         (pictures) => {
-          if (pictures.length === 0 && !quiet) notify(strings.pictures.noFrames, 'info');
+          if (pictures.length === 0 && !quiet) setProblem(strings.pictures.noFrames);
           setMade((all) => {
             // The same picture twice is one tile: a still scene gives the same frame at several moments, and one
             // already offered may come again.
@@ -145,6 +149,7 @@ function PicturesForm({ target, onClose }: { target: EditTarget; onClose: () => 
   };
   const open = () => {
     setBusy('open');
+    setProblem('');
     void pictureOpen(role)
       .then((picture) => picture && add([picture], true), failed)
       .finally(() => setBusy(null));
@@ -153,6 +158,7 @@ function PicturesForm({ target, onClose }: { target: EditTarget; onClose: () => 
     e.preventDefault();
     if (busy || picks.length === 0) return;
     setBusy('save');
+    setProblem('');
     const work = async () => {
       for (const p of picks) await picturePick(what, p.role, p.source);
     };
@@ -165,8 +171,7 @@ function PicturesForm({ target, onClose }: { target: EditTarget; onClose: () => 
   };
 
   return (
-    <form className="mp-form" onSubmit={submit}>
-      <p className="mp-match-count">{target.name}</p>
+    <ModalForm onSubmit={submit}>
       {roles.length > 1 ? (
         <SegmentedControl options={roles.map((r) => ({ value: r.role, label: strings.pictures.roles[r.role] }))} value={role} onChange={setRole} ariaLabel={strings.pictures.role} surface={1} />
       ) : undefined}
@@ -180,6 +185,7 @@ function PicturesForm({ target, onClose }: { target: EditTarget; onClose: () => 
           action={{ label: strings.pictures.choose, onClick: open, disabled: busy !== null }}
         />
       </div>
+      <Problem>{problem}</Problem>
       <FormActions
         dirty={picks.length > 0}
         onCancel={onClose}
@@ -193,7 +199,7 @@ function PicturesForm({ target, onClose }: { target: EditTarget; onClose: () => 
           ) : undefined
         }
       />
-    </form>
+    </ModalForm>
   );
 }
 
@@ -204,7 +210,7 @@ function PicturesForm({ target, onClose }: { target: EditTarget; onClose: () => 
  */
 export function PicturesDialog({ target, onClose }: { target: EditTarget | null; onClose: () => void }) {
   return (
-    <Modal isOpen={target !== null} title={target?.kind === 'episode' ? strings.pictures.titleOne : strings.pictures.title} onClose={onClose} wide className="mp-pictures-dialog">
+    <Modal isOpen={target !== null} title={target?.kind === 'episode' ? strings.pictures.titleOne : strings.pictures.title} description={target?.name} onClose={onClose} size="xl">
       {target ? <PicturesForm key={`${target.kind}:${target.key}`} target={target} onClose={onClose} /> : undefined}
     </Modal>
   );

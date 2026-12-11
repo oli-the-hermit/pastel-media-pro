@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { strings } from '../strings';
@@ -85,15 +85,21 @@ describe('The gear on a title page', () => {
     await user.click(await screen.findByRole('button', { name: strings.edit.menu }));
     await user.click(screen.getByRole('menuitem', { name: strings.versions.menu }));
     const files = await screen.findByRole('dialog', { name: strings.versions.title });
-    // The dialog's own close button, and the one under its files
-    await user.click(within(files).getAllByRole('button', { name: strings.details.close }).at(-1) as HTMLElement);
+    // Each change is kept at once: it ends with Done
+    await user.click(within(files).getByRole('button', { name: strings.organise.done }));
     await user.click(screen.getByRole('button', { name: strings.edit.menu }));
     await user.click(screen.getByRole('menuitem', { name: strings.removed.menu }));
     const ask = await screen.findByRole('dialog', { name: strings.removed.menu });
     // Asked first, and told that nothing is deleted
     expect(within(ask).getByText(/nothing is deleted from your disk/)).toBeTruthy();
     expect(asked('file_remove')).toBeUndefined();
-    await user.click(within(ask).getByRole('button', { name: strings.removed.confirm }));
+    // A question: Escape closes it, and nothing is removed
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: strings.removed.menu })).toBeNull());
+    expect(asked('file_remove')).toBeUndefined();
+    await user.click(screen.getByRole('button', { name: strings.edit.menu }));
+    await user.click(screen.getByRole('menuitem', { name: strings.removed.menu }));
+    await user.click(within(await screen.findByRole('dialog', { name: strings.removed.menu })).getByRole('button', { name: strings.removed.confirm }));
     expect(asked('file_remove')).toEqual({ paths: ['D:\\Videos\\v2.mkv'] });
   });
 

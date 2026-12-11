@@ -4,14 +4,15 @@
  * (the file dialog; the library then follows the file to where it is) and Remove from library. Nothing on disk is
  * ever touched.
  */
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Button, FormActions, IconSearch, IconTrash, Modal, type MenuItem } from '@pastel-studio/react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Button, FormActions, IconSearch, IconTrash, Modal, ModalForm, type MenuItem } from '@pastel-studio/react';
 import { isDesktop } from '@pastel-studio/desktop';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
 import { pickFile } from './import/api';
 import { libraryChanged } from './library';
 import { usePlayback } from './playback';
+import { Problem } from './Problem';
 
 /** A file the library can't find: where it was, and the name people know it by. */
 export interface MissingItem {
@@ -49,13 +50,21 @@ export function MissingDialogs({ children }: { children: ReactNode }) {
   // A file was picked that is not the one that went missing: the dialog asks before using it.
   const [other, setOther] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // What could not be done, said above the dialog's buttons until the next try.
+  const [problem, setProblem] = useState('');
+  const shown = useRef(false);
+  useEffect(() => {
+    shown.current = item !== null;
+  }, [item]);
 
   const close = useCallback(() => {
     setItem(null);
     setOther(null);
+    setProblem('');
   }, []);
   const open = useCallback((it: MissingItem) => {
     setOther(null);
+    setProblem('');
     setItem(it);
   }, []);
   useEffect(() => {
@@ -64,11 +73,14 @@ export function MissingDialogs({ children }: { children: ReactNode }) {
     clearMissing();
   }, [missing, clearMissing, open]);
 
-  const failed = useCallback((e: unknown) => notify(strings.missing.failed(String(e)), 'error'), [notify]);
+  // In the dialog while it is open. From a row's menu there is no dialog: a toast says it.
+  const say = useCallback((text: string, tone: 'error' | 'info') => (shown.current ? setProblem(text) : notify(text, tone)), [notify]);
+  const failed = useCallback((e: unknown) => say(strings.missing.failed(String(e)), 'error'), [say]);
 
   const relink = useCallback(
     async (it: MissingItem, newPath: string, anyway: boolean) => {
       setBusy(true);
+      setProblem('');
       try {
         const answer = await invoke<Relinked>('file_relink', { path: it.path, newPath, anyway });
         if (answer === 'done') {
@@ -79,7 +91,7 @@ export function MissingDialogs({ children }: { children: ReactNode }) {
           setItem(it);
           setOther(newPath);
         } else {
-          notify(answer === 'taken' ? strings.missing.taken : strings.missing.wrongKind, 'info');
+          say(answer === 'taken' ? strings.missing.taken : strings.missing.wrongKind, 'info');
         }
       } catch (e) {
         failed(e);
@@ -87,7 +99,7 @@ export function MissingDialogs({ children }: { children: ReactNode }) {
         setBusy(false);
       }
     },
-    [notify, close, failed],
+    [notify, close, failed, say],
   );
   const pick = useCallback(
     (it: MissingItem) => {
@@ -127,15 +139,17 @@ export function MissingDialogs({ children }: { children: ReactNode }) {
       {children}
       <Modal isOpen={item !== null} title={other ? strings.missing.differentTitle : strings.missing.title} onClose={close} dismissible>
         {item && other ? (
-          <div className="mp-form">
+          <ModalForm as="div">
             <p>{strings.missing.different(fileName(other), item.name)}</p>
+            <Problem>{problem}</Problem>
             <FormActions dirty onCancel={() => setOther(null)} primaryLabel={strings.missing.useIt} primaryDisabled={busy} onPrimary={() => void relink(item, other, true)} />
-          </div>
+          </ModalForm>
         ) : item ? (
-          <div className="mp-form">
+          <ModalForm as="div">
             <p className="mp-missing-name">{item.name}</p>
             <p className="mp-missing-path">{shownPath(item.path)}</p>
             <p>{strings.missing.why}</p>
+            <Problem>{problem}</Problem>
             <FormActions
               dirty
               onCancel={close}
@@ -148,7 +162,7 @@ export function MissingDialogs({ children }: { children: ReactNode }) {
                 </Button>
               }
             />
-          </div>
+          </ModalForm>
         ) : undefined}
       </Modal>
     </Ctx.Provider>

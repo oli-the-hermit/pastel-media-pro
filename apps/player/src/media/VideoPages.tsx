@@ -1,7 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import {
   Breadcrumb, Button, EpisodeCard, IconBookmark, IconButton, IconCheck, IconCopy, IconExternal, IconFileVideo, IconInfo, IconMonitor, IconPlay, IconPlaylistAdd, IconSearch, IconSettings,
-  IconEdit, IconFileImage, IconLayers, IconRefresh, IconTag, IconTrash, IconViewList, IconViewTiles, IconWarning, iconButtonClass, ListRow, MediaBadge, MediaRow, Menu, PersonCard, Select, TextButton, TitleGrid, TitleHeader, TitleTile, formatBytes, formatDuration, formatTime, formatTimeLeft,
+  IconEdit, IconFileImage, IconLayers, IconRefresh, IconTag, IconTrash, IconViewList, IconViewTiles, IconWarning, iconButtonClass, ListRow, MediaBadge, MediaRow, Menu, Notice, PersonCard, Select, TextButton, TitleGrid, TitleHeader, TitleTile, formatBytes, formatDuration, formatTime, formatTimeLeft,
   type MenuItem, type TitleTileShape,
 } from '@pastel-studio/react';
 import { isDesktop } from '@pastel-studio/desktop';
@@ -320,16 +320,21 @@ function LookNote({ reasons, hidden, onRight, onFind }: { reasons: string[]; hid
   if (hidden) return null;
   const why = reasons.map((r) => (strings.look.reasons as Record<string, string>)[r]).filter(Boolean).join(', ');
   return (
-    <div className="mp-look-note" role="note">
-      <IconWarning size={18} />
-      <span>{strings.look.unsure(why)}</span>
-      <Button size="sm" onClick={onRight}>
-        {strings.look.right}
-      </Button>
-      <Button size="sm" variant="tonal" onClick={onFind}>
-        {strings.look.find}
-      </Button>
-    </div>
+    <Notice
+      tone="warning"
+      actions={
+        <>
+          <Button size="sm" onClick={onRight}>
+            {strings.look.right}
+          </Button>
+          <Button size="sm" variant="tonal" onClick={onFind}>
+            {strings.look.find}
+          </Button>
+        </>
+      }
+    >
+      {strings.look.unsure(why)}
+    </Notice>
   );
 }
 

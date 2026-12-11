@@ -98,6 +98,21 @@ describe('A film’s files', () => {
     expect(notify).toHaveBeenCalledWith(strings.versions.undidParts, 'success');
   });
 
+  it('says what could not be done in the dialog, until the next try', async () => {
+    const { user, notify, close } = open(inParts);
+    await user.click(tick('Stalker CD2.avi'));
+    calls.parts.mockRejectedValueOnce('locked');
+    await user.click(screen.getByRole('button', { name: strings.versions.notParts }));
+    expect((await screen.findByRole('alert')).textContent).toBe(strings.match.failed('locked'));
+    expect(notify).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: strings.versions.notParts }));
+    expect(notify).toHaveBeenCalledWith(strings.versions.undidParts, 'success');
+    expect(screen.queryByRole('alert')).toBeNull();
+    // Each change is kept at once: the dialog ends with Done
+    await user.click(screen.getByRole('button', { name: strings.organise.done }));
+    expect(close).toHaveBeenCalled();
+  });
+
   it('makes files the parts of one film, in the order they were ticked', async () => {
     const { user, notify } = open(twoFiles);
     // One ticked: nothing about parts yet
@@ -129,7 +144,10 @@ describe('A film’s files', () => {
     // Its own film is not offered
     expect(within(dialog).getAllByRole('checkbox')).toHaveLength(1);
     expect(within(dialog).getByRole<HTMLButtonElement>('button', { name: strings.versions.moveGo }).disabled).toBe(true);
+    // Nothing picked yet: nothing to cancel
+    expect(within(dialog).queryByRole('button', { name: strings.match.cancel })).toBeNull();
     await user.click(within(dialog).getByRole('checkbox', { name: /Solaris/ }));
+    expect(within(dialog).getByRole('button', { name: strings.match.cancel })).toBeTruthy();
     await user.click(within(dialog).getByRole('button', { name: strings.versions.moveGo }));
     expect(calls.move).toHaveBeenCalledWith(['D:/Films/stalker b.mkv'], ['D:/Films/Solaris.mkv']);
     expect(notify).toHaveBeenCalledWith(strings.versions.movedTo('Solaris'), 'success');
