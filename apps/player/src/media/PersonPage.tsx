@@ -4,6 +4,7 @@ import { isDesktop } from '@pastel-studio/desktop';
 import { blockedInBigPicture } from '../shell/bigPicture';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
+import { PageNav } from './PageNav';
 import type { Play } from './history';
 import { usePoster, type LibSeries, type LibVideo } from './library';
 import { personAbout, personInfo, posterOf, type About, type Known, type PersonInfo } from './online';
@@ -132,11 +133,7 @@ export function PersonPage({ person, films, series, history, onOpenFilm, onOpenS
   const long = (about?.biography?.length ?? 0) > 420;
   return (
     <div className="mp-page">
-      <div>
-        <TextButton onClick={onBack} autoFocus data-back>
-          {backLabel}
-        </TextButton>
-      </div>
+      <PageNav backLabel={backLabel} onBack={onBack} />
       <header className="mp-person">
         <span className="mp-person-face">{face ? <img src={face} alt="" /> : undefined}</span>
         <div className="mp-person-about">

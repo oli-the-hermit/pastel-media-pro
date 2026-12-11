@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   BrowseLayout, Button, Combobox, EmptyState, FilterChips, FilterMenu, FilterToggle, IconButton, IconChevronDown, IconFileVideo, IconLayers, IconMonitor, IconPlus, IconTag, IconUser, IconWarning,
   MediaBadge, MediaRow, Menu, SegmentedControl, TextButton, TitleGrid, Toolbar, ToolbarDivider, ToolbarGroup, type ComboboxOption,
@@ -25,11 +25,13 @@ import {
   sortVideos, suggestStreaming, withPeople, type AlsoBy, type Category, type StreamingSection, type VideoSort,
 } from './streaming';
 import { StreamingHome, type OpenTitle } from './StreamingHome';
-import { useTitles } from './useTitles';
+import { PageNav } from './PageNav';
+import { useLatest } from './steady';
+import { pageScroller, useTitles } from './useTitles';
 import { filmSaved, isSaved, seriesKey, useSaved } from './saved';
 import { CastCard, EpisodeTile, SeriesGrid, VideoGrid } from './VideoPages';
-import { OpenWatchlist, WatchlistTile } from './WatchlistPages';
-import { useWatchlists, type WatchTitle } from './watchlists';
+import { WatchlistTile } from './WatchlistPages';
+import { useWatchlists } from './watchlists';
 import { useWatchlistDialogs } from './WatchlistActions';
 
 type Shelf = 'movies' | 'series' | 'clips';
@@ -111,8 +113,47 @@ export function StreamingPage({ library }: { library: Library | null }) {
     if (library) void refreshOnline();
   }, [library]);
   const shelves = useMemo(() => shelve(library ?? EMPTY_LIBRARY, history), [library, history]);
+  const selectingStop = useRef<() => void>(() => {});
+  const viewsNow = useRef(views);
+  viewsNow.current = views;
+  // A title's section and category are links under its name: the shelf on that category and nothing else, so the
+  // title is surely there. Back from the shelf undoes it: the section that was open, and the shelf as it was.
+  const toShelf = useLatest((shelf: Shelf, to: string) => {
+    const [was, wasView] = [section, views.shelves[shelf]];
+    selectingStop.current();
+    setQuery('');
+    setKept({ shelves: { ...views.shelves, [shelf]: { ...NO_VIEW, category: to } } });
+    setSection(shelf);
+    return () => {
+      setKept({ shelves: { ...viewsNow.current.shelves, [shelf]: wasView } });
+      setSection(was);
+    };
+  });
   // A title's page closes with the focus back on the tile that opened it, so a keyboard user keeps their place.
-  const stack = useTitles({ library, shelves, history, backLabel: BACK[section] });
+  const stack = useTitles({ library, shelves, history, backLabel: BACK[section], toShelf });
+  // Each section keeps its place while the app runs (ux.md §6, 2026-12-10): how far it was scrolled is noted when
+  // another is chosen and put back on return; choosing the section that is open goes to its top.
+  const places = useRef<Partial<Record<StreamingSection, number>>>({});
+  const place = useRef<number | null>(null);
+  const choose = (to: StreamingSection) => {
+    places.current[section] = pageScroller()?.scrollTop ?? 0;
+    place.current = to === section ? 0 : (places.current[to] ?? 0);
+    if (to === section) {
+      const main = pageScroller();
+      if (main) main.scrollTop = 0;
+    } else {
+      // Somewhere new: Forward has nothing to return to any more, as after opening a page.
+      stack.forget();
+    }
+    setSection(to);
+  };
+  useLayoutEffect(() => {
+    const to = place.current;
+    if (to === null) return;
+    place.current = null;
+    const main = pageScroller();
+    if (main) main.scrollTop = to;
+  }, [section]);
   const { openPerson } = stack;
   // Titles are found by their people too: by a director, or someone of the cast; and by the person's own labels and collections.
   const people = usePeople(query);
@@ -183,6 +224,7 @@ export function StreamingPage({ library }: { library: Library | null }) {
     [section, films, clips, series],
   );
   const selecting = useSelecting(shown);
+  selectingStop.current = selecting.stop;
 
   const titles = useMemo(() => suggestStreaming(shelves, query), [shelves, query]);
   // The person's own labels and collections, found by their names: each opens its page.
@@ -252,18 +294,10 @@ export function StreamingPage({ library }: { library: Library | null }) {
   const watchlists = useWatchlists();
   const watchlistDialogs = useWatchlistDialogs();
   const organise = useOrganiseDialogs();
-  const [list, setList] = useState<number | null>(null);
-  // A list deleted while its page is open: back to the lists.
-  const opened = list === null ? undefined : watchlists.find((w) => w.id === list);
-  useEffect(() => {
-    if (list !== null && !opened) setList(null);
-  }, [list, opened]);
 
   if (!library) return <EmptyState>{strings.library.reading}</EmptyState>;
 
   if (stack.view) return <>{stack.view}</>;
-  const openTitle = (t: WatchTitle) => (t.film ? stack.open({ kind: 'video', id: t.film.id }) : stack.open({ kind: 'series', id: seriesKey(t.series) }));
-  if (opened) return <OpenWatchlist key={opened.id} list={opened} shelves={shelves} onOpen={openTitle} onBack={() => setList(null)} />;
 
   const searching = query.trim() !== '';
   const nothing = <EmptyState>{strings.streaming.nothingFound(query.trim())}</EmptyState>;
@@ -400,7 +434,7 @@ export function StreamingPage({ library }: { library: Library | null }) {
       ) : (
         <TitleGrid aria-label={strings.streaming.views.watchlists.label}>
           {found.map((w) => (
-            <WatchlistTile key={w.id} list={w} shelves={shelves} onOpen={() => setList(w.id)} />
+            <WatchlistTile key={w.id} list={w} shelves={shelves} onOpen={() => stack.openWatchlist(w.id)} />
           ))}
         </TitleGrid>
       );
@@ -415,7 +449,7 @@ export function StreamingPage({ library }: { library: Library | null }) {
       onChange={(to) => {
         // A selection is of one shelf.
         selecting.stop();
-        setSection(to);
+        choose(to);
       }}
       ariaLabel={strings.streaming.viewsLabel}
     />
@@ -446,7 +480,11 @@ export function StreamingPage({ library }: { library: Library | null }) {
   const acting = make || select || look.button;
   const first = (
     <div className="mp-toolbar-line mp-toolbar-line--centred">
-      {sections}
+      <div className="mp-toolbar-start">
+        {/* Back is live after a link led here from a title's page; Forward after a Back (ux.md §6, 2026-12-10). */}
+        <PageNav bare backLabel={stack.rootBack?.name} onBack={stack.rootBack?.run} onForward={stack.forward} />
+        {sections}
+      </div>
       <div className="mp-toolbar-search">{search}</div>
       <div className="mp-toolbar-end">
         {isShelf(section) ? <SortMenu orders={orders} labels={strings.streaming.sorts} value={sort} onChange={(order) => setSorts({ ...sorts, [section]: order })} /> : undefined}

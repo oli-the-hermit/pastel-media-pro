@@ -1,6 +1,6 @@
 import { useMemo, type ButtonHTMLAttributes } from 'react';
 import {
-  BrowseLayout, EmptyState, IconEdit, IconLayers, IconPin, IconTag, IconTrash, Menu, TextButton, TitleTile, Toolbar, ToolbarSpacer, tidyMenuItems, type MenuItem,
+  BrowseLayout, EmptyState, IconEdit, IconLayers, IconPin, IconTag, IconTrash, Menu, TitleTile, Toolbar, ToolbarSpacer, tidyMenuItems, type MenuItem,
 } from '@pastel-studio/react';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
@@ -8,6 +8,7 @@ import type { Play } from './history';
 import { usePosters, type LibSeries, type LibVideo } from './library';
 import { titlesWith, updateCollection, useOrganise, type Collection, type OrgTitle } from './organise';
 import { useOrganiseDialogs } from './OrganiseDialogs';
+import { PageNav } from './PageNav';
 import { SelectButton, SelectionActions, useSelecting } from './Selecting';
 import type { Shelves } from './streaming';
 import { SeriesGrid, VideoGrid } from './VideoPages';
@@ -93,9 +94,7 @@ export function OrganisedPage({ by, shelves, history, onOpenFilm, onOpenSeries, 
         label={name}
         toolbar={
           <Toolbar label={strings.organise.controls} className="mp-toolbar">
-            <TextButton onClick={onBack} autoFocus data-back>
-              {backLabel}
-            </TextButton>
+            <PageNav inline backLabel={backLabel} onBack={onBack} />
             <ToolbarSpacer />
             {listed.length > 0 ? <SelectButton selecting={selecting} /> : undefined}
             <Menu align="end" ariaLabel={strings.organise.menuOf(name)} items={menu} triggerSurface={0} />

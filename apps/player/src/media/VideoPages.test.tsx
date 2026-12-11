@@ -5,6 +5,7 @@ import { strings } from '../strings';
 import { EMPTY_LIBRARY, type LibVersion, type LibVideo, type Library } from './library';
 import { PlaybackProvider } from './playback';
 import { StreamingPage } from './StreamingPage';
+import { placesOfSeries, placesOfVideo } from './VideoPages';
 
 let n = 0;
 const video = (title: string, more: Partial<LibVideo> = {}): LibVideo => ({
@@ -52,6 +53,28 @@ function open(view: 'movies' | 'series') {
   );
   return user.click(screen.getByRole('radio', { name: strings.streaming.views[view].label })).then(() => user);
 }
+
+describe('Where a title belongs', () => {
+  const labels = (places: { label: string }[]) => places.map((p) => p.label);
+  const saga = { id: 7, name: 'Night Trains' };
+
+  it('is a film’s section, its first category and its saga, when the saga has a page', () => {
+    const [first, last] = [video('First train', { saga, categories: ['drama', 'crime'] }), video('Last train', { saga })];
+    expect(labels(placesOfVideo(first, [first, last]))).toEqual([strings.streaming.views.movies.label, strings.streaming.categories.crime, 'Night Trains']);
+    // No category, and a saga of one film has no page
+    expect(labels(placesOfVideo(last, [last]))).toEqual([strings.streaming.views.movies.label]);
+    // The saga leads to its page, the others to a shelf
+    const places = placesOfVideo(first, [first, last]);
+    expect(places.map((p) => p.shelf?.category ?? p.saga)).toEqual(['all', 'crime', 7]);
+  });
+
+  it('is a clip’s section and its kind, and a series’ section and first category', () => {
+    const clip = video('Coco Jamboo', { shelf: 'clip', clipKind: 'music', categories: ['music'] });
+    expect(labels(placesOfVideo(clip, []))).toEqual([strings.streaming.views.clips.label, strings.clips.kinds.music]);
+    expect(labels(placesOfVideo(video('Holiday', { shelf: 'clip' }), []))).toEqual([strings.streaming.views.clips.label]);
+    expect(labels(placesOfSeries({ id: 's1', title: 'Dark', categories: ['drama', 'anime'], episodes: [] }))).toEqual([strings.streaming.views.series.label, strings.streaming.categories.anime]);
+  });
+});
 
 describe('Streaming title pages', () => {
   it('opens a film on its title page, with Play and a way back', async () => {

@@ -1,9 +1,10 @@
 import { useMemo, useState, type ButtonHTMLAttributes } from 'react';
-import { Combobox, IconBookmark, IconButton, IconEdit, IconFileVideo, IconMonitor, IconTrash, ListRow, Menu, TextButton, TitleTile, type ComboboxOption, type MenuItem } from '@pastel-studio/react';
+import { Combobox, IconBookmark, IconButton, IconEdit, IconFileVideo, IconMonitor, IconTrash, ListRow, Menu, TitleTile, type ComboboxOption, type MenuItem } from '@pastel-studio/react';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
 import { usePoster, usePosters } from './library';
 import { firstFew, matcher } from './listing';
+import { PageNav } from './PageNav';
 import { genresOf, videoName, type Shelves } from './streaming';
 import { addToWatchlist, itemOfFilm, itemOfSeries, setWatchItems, titlesOf, type Watchlist, type WatchTitle } from './watchlists';
 import { useWatchlistDialogs } from './WatchlistActions';
@@ -42,13 +43,16 @@ function WatchRow({ title, onOpen, menu }: { title: WatchTitle; onOpen: () => vo
         title={titleName(title)}
         description={facts.filter(Boolean).join(' · ') || undefined}
         onClick={onOpen}
+        // Back from the title's page returns the focus here.
+        data-tile-id={`watch:${title.item.kind}:${title.item.key}`}
       />
       <Menu align="end" ariaLabel={strings.videos.episodeMenu(titleName(title))} items={menu} />
     </div>
   );
 }
 
-export function OpenWatchlist({ list, shelves, onOpen, onBack }: { list: Watchlist; shelves: Shelves; onOpen: (t: WatchTitle) => void; onBack: () => void }) {
+/** A watchlist's own page, opened over the lists (`useTitles`): Back says where it goes. */
+export function OpenWatchlist({ list, shelves, onOpen, onBack, backLabel }: { list: Watchlist; shelves: Shelves; onOpen: (t: WatchTitle) => void; onBack: () => void; backLabel: string }) {
   const dialogs = useWatchlistDialogs();
   const notify = useNotify();
   const [query, setQuery] = useState('');
@@ -80,10 +84,7 @@ export function OpenWatchlist({ list, shelves, onOpen, onBack }: { list: Watchli
   };
   return (
     <div className="mp-page">
-      <div className="mp-page-head">
-        <TextButton onClick={onBack} autoFocus data-back>
-          {strings.watchlists.all}
-        </TextButton>
+      <PageNav backLabel={backLabel} onBack={onBack}>
         <Combobox
           variant="search"
           className="mp-search"
@@ -97,7 +98,7 @@ export function OpenWatchlist({ list, shelves, onOpen, onBack }: { list: Watchli
           }}
           placeholder={strings.watchlists.add}
         />
-      </div>
+      </PageNav>
       <header className="mp-list-head">
         <div>
           <h2>{list.name}</h2>
