@@ -40,20 +40,20 @@ function factsOf(d: Details): [string, string[]][] {
 }
 
 /**
- * A video's file: its name, where it is and what is in it.
- * A film in several files has one of these for each part, chosen at the top.
+ * A video's file: its name, where it is and what is in it. A film in several files has one of these for each part,
+ * chosen at the top. It only shows: the File info tab of Edit details, and a tile's dialog of that name.
  */
-export function DetailsDialog({ video, onClose }: { video: LibVideo | null; onClose: () => void }) {
+export function FileInfo({ video }: { video: LibVideo }) {
   const [details, setDetails] = useState<Details | 'failed' | null>(null);
   /** Counts the Try agains: each reads the file once more. */
   const [tries, setTries] = useState(0);
-  const parts = video ? partsOf(video) : null;
+  const parts = partsOf(video);
   const [part, setPart] = useState(0);
-  const opened = video?.path;
-  const playing = video?.part?.index ?? 0;
+  const opened = video.path;
+  const playing = video.part?.index ?? 0;
   // Opened anew: the part that plays, or the first.
   useEffect(() => setPart(playing), [opened, playing]);
-  const path = parts ? (parts[part] ?? parts[0]).path : video?.path;
+  const path = parts ? (parts[part] ?? parts[0]).path : video.path;
   useEffect(() => {
     setDetails(null);
     if (!path) return;
@@ -64,27 +64,32 @@ export function DetailsDialog({ video, onClose }: { video: LibVideo | null; onCl
     };
   }, [path, tries]);
   return (
-    <Modal isOpen={video !== null} title={strings.details.title} onClose={onClose} dismissible wide>
-      {video ? (
-        <ModalForm as="div">
-          {parts ? (
-            <SegmentedControl
-              options={parts.map((_, i) => ({ value: String(i), label: strings.versions.part(i + 1) }))}
-              value={String(part)}
-              onChange={(v) => setPart(Number(v))}
-              ariaLabel={strings.videos.parts(parts.length)}
-              surface={1}
-            />
-          ) : undefined}
-          {details === null ? (
-            <Reading size="sm">{strings.details.reading}</Reading>
-          ) : details === 'failed' ? (
-            <Failed size="sm" onRetry={() => setTries((n) => n + 1)}>{strings.details.failed}</Failed>
-          ) : (
-            <FactList facts={factsOf(details).map(([label, value]) => ({ label, value }))} />
-          )}
-        </ModalForm>
+    <ModalForm as="div">
+      {parts ? (
+        <SegmentedControl
+          options={parts.map((_, i) => ({ value: String(i), label: strings.versions.part(i + 1) }))}
+          value={String(part)}
+          onChange={(v) => setPart(Number(v))}
+          ariaLabel={strings.videos.parts(parts.length)}
+          surface={1}
+        />
       ) : undefined}
+      {details === null ? (
+        <Reading size="sm">{strings.details.reading}</Reading>
+      ) : details === 'failed' ? (
+        <Failed size="sm" onRetry={() => setTries((n) => n + 1)}>{strings.details.failed}</Failed>
+      ) : (
+        <FactList facts={factsOf(details).map(([label, value]) => ({ label, value }))} />
+      )}
+    </ModalForm>
+  );
+}
+
+/** File info in a dialog of its own, where there is no Edit details to hold it (a tile's menu). */
+export function DetailsDialog({ video, onClose }: { video: LibVideo | null; onClose: () => void }) {
+  return (
+    <Modal isOpen={video !== null} title={strings.details.title} description={video?.fileName} onClose={onClose} dismissible wide>
+      {video ? <FileInfo key={video.path} video={video} /> : undefined}
     </Modal>
   );
 }

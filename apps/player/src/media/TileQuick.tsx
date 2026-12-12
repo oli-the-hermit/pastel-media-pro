@@ -111,7 +111,7 @@ export function QuickMenu({ title, history, onOpen, onHide, openAt }: { title: Q
     { key: 'labels', label: strings.organise.labelsMenu, icon: <IconTag size={16} />, onSelect: () => organise.labels([own]) },
     { key: 'collections', label: strings.organise.collectionsMenu, icon: <IconLayers size={16} />, onSelect: () => organise.collections([own]) },
     nsfw(own, name),
-    !series && isDesktop() && { key: 'details', label: strings.videos.details, icon: <IconInfo size={16} />, onSelect: () => setDetails(true) },
+    !series && isDesktop() && { key: 'details', label: strings.details.menu, icon: <IconInfo size={16} />, onSelect: () => setDetails(true) },
     !!onHide && { key: 'hide', label: strings.mine.hide, icon: <IconClose size={16} />, onSelect: onHide },
   ]);
 

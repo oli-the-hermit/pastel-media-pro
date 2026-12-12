@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Button, IconCopy, IconEdit, IconFileImage, IconFileVideo, IconSearch, MediaRow, Select, formatTime, type MenuItem } from '@pastel-studio/react';
+import { Button, IconCopy, IconEdit, IconFileImage, IconFileVideo, IconInfo, IconSearch, MediaRow, Select, formatTime, type MenuItem } from '@pastel-studio/react';
 import { strings } from '../strings';
-import { DetailsDialog } from './DetailsDialog';
 import { EditDialog, type EditTarget } from './EditDialog';
 import { markPlays, resumePoint, useHistory } from './history';
 import { wantFrames, type LibSeries, type LibVideo } from './library';
@@ -46,7 +45,6 @@ export function EpisodeTitle({ series, episode, onOpen, onPerson, onBack, onMark
   const history = useHistory();
   const missing = useMissing();
   const trying = useTrying();
-  const [details, setDetails] = useState(false);
   const [asked, setAsked] = useState<string | null>(null);
   const [editing, setEditing] = useState<EditTarget | null>(null);
   const [picturing, setPicturing] = useState<EditTarget | null>(null);
@@ -90,6 +88,7 @@ export function EpisodeTitle({ series, episode, onOpen, onPerson, onBack, onMark
   const picture: EditTarget = { kind: 'episode', key: episode.path, name };
   const gear: MenuItem[] = [
     { key: 'files', label: strings.versions.menu, icon: <IconCopy size={16} />, onSelect: () => setEditing({ ...target, tab: 'files' }) },
+    { key: 'info', label: strings.details.menu, icon: <IconInfo size={16} />, onSelect: () => setEditing({ ...target, tab: 'info' }) },
     { key: 'edit', label: strings.edit.details, icon: <IconEdit size={16} />, onSelect: () => setEditing(target) },
     { key: 'pictures', label: strings.pictures.menuOne, icon: <IconFileImage size={16} />, onSelect: () => setPicturing(picture) },
   ];
@@ -101,7 +100,6 @@ export function EpisodeTitle({ series, episode, onOpen, onPerson, onBack, onMark
       badges={movieBadges(video)}
       languages={{ audio: languagesOf(video.audio), subtitles: languagesOf(video.subtitles) }}
       keep={{ watched, onWatched: () => trying(markPlays(copyPaths(video), !watched)) }}
-      onVersions={() => setEditing({ ...target, tab: 'files' })}
       icon={<IconFileVideo size={48} />}
       backdrop={episode.still ?? episode.backdrop ?? series.backdrop}
       overview={episode.overview}
@@ -134,12 +132,10 @@ export function EpisodeTitle({ series, episode, onOpen, onPerson, onBack, onMark
       note={video.missing ? strings.missing.short : undefined}
       info={info}
       onPerson={onPerson}
-      onDetails={() => setDetails(true)}
       gear={gear}
       onBack={onBack}
       backLabel={series.title || strings.videos.unknownSeries}
     >
-      <DetailsDialog video={details ? video : null} onClose={() => setDetails(false)} />
       <EditDialog target={editing} onClose={() => setEditing(null)} onMarked={onMarked} />
       <PicturesDialog target={picturing} onClose={() => setPicturing(null)} />
       {found && found.guests.length > 0 && onPerson ? (

@@ -1118,7 +1118,6 @@ export const strings = {
     episodes: (n: number) => (n === 1 ? '1 episode' : `${n} episodes`),
     /** The buttons in a title page's top right corner. */
     tools: 'About this title',
-    details: 'Details',
     /** The choice between a film's files. */
     versions: (n: number) => `Version: ${n} to choose from`,
     /** A film in several files: among its facts, and over the video as it plays. */
@@ -1138,8 +1137,10 @@ export const strings = {
     moreOf: (season: string) => `More of ${season}`,
   },
   /** "Details": a video's file and what is in it. */
+  /** What is read from a title's file: a tab of Edit details, and a dialog of its own from a tile's menu. */
   details: {
-    title: 'Details',
+    title: 'File info',
+    menu: 'File info…',
     reading: 'Reading the file…',
     failed: 'This file could not be read.',
     file: 'File',
@@ -1162,8 +1163,8 @@ export const strings = {
     /** The gear's own name, and what it holds. */
     menu: 'Edit',
     details: 'Edit details…',
-    /** Edit details' tabs: what is shown of the title, what its file is (a series: all its episodes), and its files. */
-    tabs: { details: 'Details', type: 'Type', files: 'Files' },
+    /** Edit details' tabs: what is shown of the title, what its file is (a series: all its episodes), its files, and what is read from the file. */
+    tabs: { details: 'Details', type: 'Type', files: 'Files', info: 'File info' },
     refresh: 'Refresh from TMDB',
     refreshing: 'Asking TMDB again.',
     title: 'Edit details',
