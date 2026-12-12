@@ -9,6 +9,7 @@ import { isEmptyLibrary, useLibrary, type Library } from './media/library';
 import { pickFiles, useOpenedFiles } from './media/opened';
 import { PlaybackProvider, usePlayback } from './media/playback';
 import { OrganiseDialogs } from './media/OrganiseDialogs';
+import { Reading } from './media/States';
 import { TileMenuProvider } from './media/TileQuick';
 import { PlayerPage, useNowPlayingTrack } from './media/PlayerPage';
 import { MissingDialogs } from './media/missing';
@@ -50,14 +51,14 @@ interface PageContentProps {
 }
 
 function PageContent({ page, library, onOpenFiles, onLeaveVideo }: PageContentProps) {
-  if (page === 'status') return ProjectStatus ? <Suspense fallback={<EmptyState>{strings.library.reading}</EmptyState>}><ProjectStatus /></Suspense> : null;
-  if (page === 'logs') return ProjectLogs ? <Suspense fallback={<EmptyState>{strings.library.reading}</EmptyState>}><ProjectLogs /></Suspense> : null;
+  if (page === 'status') return ProjectStatus ? <Suspense fallback={<Reading>{strings.library.reading}</Reading>}><ProjectStatus /></Suspense> : null;
+  if (page === 'logs') return ProjectLogs ? <Suspense fallback={<Reading>{strings.library.reading}</Reading>}><ProjectLogs /></Suspense> : null;
   if (page === 'player') return <PlayerPage library={library} onOpenFiles={onOpenFiles} onLeaveVideo={onLeaveVideo} />;
   // Nothing to read yet: the media pages ask for one folder (ux.md, "capture before organising").
   if ((page === 'music' || page === 'streaming') && library && isEmptyLibrary(library)) return <NoFolders preset={page === 'music' ? 'music' : 'movies'} />;
   if (page === 'streaming') return <StreamingPage library={library} />;
-  if (page === 'music') return library ? <MusicPage library={library} /> : <EmptyState>{strings.library.reading}</EmptyState>;
-  if (page === 'playlists') return library ? <LibraryPage library={library} /> : <EmptyState>{strings.library.reading}</EmptyState>;
+  if (page === 'music') return library ? <MusicPage library={library} /> : <Reading>{strings.library.reading}</Reading>;
+  if (page === 'playlists') return library ? <LibraryPage library={library} /> : <Reading>{strings.library.reading}</Reading>;
   return <EmptyState>{strings.pages[page].empty}</EmptyState>;
 }
 
@@ -87,7 +88,7 @@ function Main({ launchedWithFiles }: { launchedWithFiles: boolean }) {
   const [helpOpen, setHelpOpen] = useState(false);
   const drawer = useDrawer('pastelmedia_drawer');
   const appearance = useAppearance();
-  const { toasts, showToast } = useToasts();
+  const { toasts, showToast, dismissToast } = useToasts();
   const playback = usePlayback();
   const pages = visiblePages(settings);
   // Read the first time a page that shows it opens; never at launch (D16), never for a hidden Streaming tab.
@@ -247,7 +248,7 @@ function Main({ launchedWithFiles }: { launchedWithFiles: boolean }) {
             <div className="mp-passing" data-ps-spatial={tv ? 'skip' : undefined}>
               {/* Not over a film: the corner is the player's, for what can be skipped and what plays next. */}
               {watching ? undefined : <ImportQueue />}
-              <ToastRegion toasts={toasts} />
+              <ToastRegion toasts={toasts} onDismiss={dismissToast} />
             </div>
             <Modal isOpen={helpOpen} title={strings.help.title} onClose={() => setHelpOpen(false)} dismissible>
               <HelpView />

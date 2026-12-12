@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import {
-  AlbumPage, BrowseLayout, Button, Combobox, EmptyState, IconButton, IconEdit, IconMusic, IconPlus, IconQueue, IconTrash, TitleGrid, TitleTile,
+  IconSearch, AlbumPage, BrowseLayout, Button, Combobox, IconButton, IconEdit, IconMusic, IconPlus, IconQueue, IconTrash, TitleGrid, TitleTile,
   type Album, type ComboboxOption,
 } from '@pastel-studio/react';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
 import { PageNav } from './PageNav';
+import { Nothing } from './States';
 import { toTrack, useCovers, type LibTrack, type Library } from './library';
 import { byName, firstFew, matcher, shuffled } from './listing';
 import { useMissing } from './missing';
@@ -175,7 +176,7 @@ function OpenPlaylist({ playlist, library, songs, onBack }: { playlist: Playlist
           ];
         }}
       />
-      {tracks.length === 0 ? <p className="mp-note">{strings.playlists.emptyPlaylist}</p> : undefined}
+      {tracks.length === 0 ? <Nothing size="sm" icon={<IconMusic />} title={strings.empty.playlist}>{strings.playlists.emptyPlaylist}</Nothing> : undefined}
     </div>
   );
 }
@@ -224,12 +225,17 @@ export function PlaylistsPage({ library, head, first, start = null, onStarted }:
 
   if (lists.length === 0 && !first) {
     const empty = (
-      <EmptyState className="mp-player-empty">
-        <p>{strings.playlists.none}</p>
-        <Button variant="primary" icon={<IconPlus />} onClick={() => dialogs.create()}>
-          {strings.playlists.new}
-        </Button>
-      </EmptyState>
+      <Nothing
+        icon={<IconMusic />}
+        title={strings.empty.playlists}
+        action={
+          <Button variant="primary" icon={<IconPlus />} onClick={() => dialogs.create()}>
+            {strings.playlists.new}
+          </Button>
+        }
+      >
+        {strings.playlists.none}
+      </Nothing>
     );
     return head ? (
       <BrowseLayout label={strings.mine.sections.playlists} toolbar={<div className="mp-toolbar-line">{head}</div>}>
@@ -258,7 +264,7 @@ export function PlaylistsPage({ library, head, first, start = null, onStarted }:
       }
     >
       {shown.length === 0 && (query.trim() || !first) ? (
-        <EmptyState>{strings.music.nothingFound(query.trim())}</EmptyState>
+        <Nothing icon={<IconSearch />} title={strings.music.nothingFound(query.trim())} />
       ) : (
         <TitleGrid aria-label={strings.mine.sections.playlists}>
           {query.trim() ? undefined : first}

@@ -160,4 +160,13 @@ describe('Edit details', () => {
     render(<EditDialog target={heat} onClose={() => {}} />);
     expect(await screen.findByText(strings.edit.failed)).toBeTruthy();
   });
+
+  it('reads the details again on Try again', async () => {
+    calls.get.mockRejectedValueOnce('gone');
+    calls.get.mockResolvedValue(FILM);
+    render(<EditDialog target={heat} onClose={() => {}} />);
+    await userEvent.click(await screen.findByRole('button', { name: strings.tryAgain }));
+    expect(((await screen.findByLabelText(strings.edit.fields.title)) as HTMLInputElement).value).toBe('Fuego contra fuego');
+    expect(calls.get).toHaveBeenCalledTimes(2);
+  });
 });

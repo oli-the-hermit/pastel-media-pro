@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Button, ConfirmModal, Field, IconButton, IconFileAudio, IconFileVideo, IconUndo, Modal } from '@pastel-studio/react';
+import { Button, ConfirmModal, Field, IconButton, IconFileAudio, IconFileVideo, IconUndo, ListRow, Modal } from '@pastel-studio/react';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
 import { folderOf, removedFiles, removeFiles, restoreFiles, type Removed } from './corrections';
@@ -76,20 +76,23 @@ export function RemovedFiles() {
     <Field label={strings.removed.label} hint={list.length === 0 ? strings.removed.none : strings.removed.hint} group>
       {/* `undefined`, never `false`: the design system's Field counts `false` as a child and crashes on it. */}
       {list.length === 0 ? undefined : (
-        <ul className="mp-folders mp-removed">
+        <div role="list" className="mp-rows mp-removed">
           {list.map((r) => (
-            <li key={r.path} className={r.missing ? 'is-gone' : undefined}>
-              {r.kind === 'audio' ? <IconFileAudio size={18} /> : <IconFileVideo size={18} />}
-              <span className="mp-folder-text">
-                <span className="mp-folder-path">{r.fileName}</span>
-                <span className="mp-folder-facts">{[shownFolder(r.path), strings.removed.when(day(r.removedAt)), r.missing ? strings.removed.gone : ''].filter(Boolean).join(' · ')}</span>
-              </span>
-              <IconButton label={strings.removed.bringBack(r.fileName)} onClick={() => back([r.path])}>
-                <IconUndo size={16} />
-              </IconButton>
-            </li>
+            <ListRow
+              key={r.path}
+              as="div"
+              role="listitem"
+              icon={r.kind === 'audio' ? <IconFileAudio size={18} /> : <IconFileVideo size={18} />}
+              title={r.fileName}
+              description={[shownFolder(r.path), strings.removed.when(day(r.removedAt)), r.missing ? strings.removed.gone : ''].filter(Boolean).join(' · ')}
+              actions={
+                <IconButton label={strings.removed.bringBack(r.fileName)} onClick={() => back([r.path])}>
+                  <IconUndo size={16} />
+                </IconButton>
+              }
+            />
           ))}
-        </ul>
+        </div>
       )}
       {list.length > 1 ? (
         <div className="mp-add">

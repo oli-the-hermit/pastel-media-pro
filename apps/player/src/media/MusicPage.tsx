@@ -1,13 +1,14 @@
 import { memo, useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes } from 'react';
 import {
-  AlbumPage, BrowseLayout, Button, Combobox, EmptyState, FilterChips, IconFile, IconInfo, IconLayers, IconMusic, IconPlay, IconSearch, IconShuffle, IconUser, LabelsProvider, Notice,
-  TitleGrid, TitleTile, Toolbar, ToolbarSpacer, TrackList,
+  AlbumPage, BrowseLayout, Button, Combobox, FilterChips, IconFile, IconInfo, IconLayers, IconMusic, IconPlay, IconSearch, IconShuffle, IconUser, LabelsProvider, Notice,
+  TitleGrid, TitleHeader, TitleTile, Toolbar, ToolbarSpacer, TrackList,
   type ComboboxOption, type MenuItem,
 } from '@pastel-studio/react';
 import { useSettings } from '../settings';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
 import { PageNav } from './PageNav';
+import { Nothing } from './States';
 import { AlbumMatchDialog, CreditsDialog, EditionDialog, SongFilesDialog, type AlbumTarget, type CreditsTarget, type EditionTarget, type SongFilesTarget } from './AlbumDialogs';
 import { useHistory } from './history';
 import { AddButtons } from './LibraryFolders';
@@ -313,26 +314,23 @@ function OpenArtist({ artist, onOpenAlbum, onBack }: { artist: ArtistEntry; onOp
   return (
     <div className="mp-page">
       <PageNav backLabel={strings.music.allArtists} onBack={onBack} />
-      <header className="mp-title">
-        <div className="mp-title-poster mp-title-poster--round" aria-hidden="true">
-          <IconUser size={48} />
-        </div>
-        <div className="mp-title-main">
-          <span className="mp-title-kind">{strings.music.artist}</span>
-          <h2 className="mp-title-name">{artistName(artist.name)}</h2>
-          <p className="mp-title-facts">
-            <span>{strings.music.artistFacts(albums.length, artist.songs)}</span>
-          </p>
-          <div className="mp-title-actions">
+      <TitleHeader
+        title={artistName(artist.name)}
+        overline={strings.music.artist}
+        facts={[strings.music.artistFacts(albums.length, artist.songs)]}
+        posterShape="round"
+        icon={<IconUser size={48} />}
+        actions={
+          <>
             <Button variant="primary" icon={<IconPlay />} onClick={() => playback.playTracks(all, 0)}>
               {strings.videos.play}
             </Button>
             <Button icon={<IconShuffle />} onClick={() => playback.playTracks(shuffled(all), 0)}>
               {strings.music.shuffle}
             </Button>
-          </div>
-        </div>
-      </header>
+          </>
+        }
+      />
       {albums.length > 0 && (
         <section className="mp-section" aria-label={strings.music.albums}>
           <h3 className="mp-heading-sm">{strings.music.albums}</h3>
@@ -409,10 +407,9 @@ export function MusicPage({ library }: { library: Library }) {
 
   if (library.tracks.length === 0) {
     return (
-      <EmptyState className="mp-player-empty">
-        <p>{strings.pages.music.empty}</p>
-        <AddButtons preset="music" primary />
-      </EmptyState>
+      <Nothing icon={<IconMusic />} title={strings.empty.music} action={<AddButtons preset="music" primary />}>
+        {strings.pages.music.empty}
+      </Nothing>
     );
   }
 
@@ -453,7 +450,7 @@ export function MusicPage({ library }: { library: Library }) {
       }
     >
       {count === 0 ? (
-        <EmptyState>{strings.music.nothingFound(query.trim())}</EmptyState>
+        <Nothing icon={<IconSearch />} title={strings.music.nothingFound(query.trim())} />
       ) : view === 'songs' ? (
         <SongsList songs={songs} label={strings.music.views.songs} bare />
       ) : view === 'albums' ? (

@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Button, EmptyState, Field, FieldLock, FormActions, FormRow, ListPickerPanel, Modal, ModalForm, Tabs, TextArea, TextInput } from '@pastel-studio/react';
+import { Button, Field, FieldLock, FormActions, FormRow, ListPickerPanel, Modal, ModalForm, Tabs, TextArea, TextInput } from '@pastel-studio/react';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
+import { Failed, Reading } from './States';
 import { editGet, editSave, type EditChange, type EditState, type EditWhat } from './corrections';
 import type { LibSeries, LibVideo } from './library';
 import { MarkForm, SeriesMarkForm } from './MarkDialog';
@@ -58,6 +59,8 @@ const automaticHint = (text: string) => (text ? strings.edit.automatic(text.leng
 function EditForm({ target, onClose }: { target: EditTarget; onClose: () => void }) {
   const notify = useNotify();
   const [state, setState] = useState<EditState | 'failed' | null>(null);
+  /** Counts the Try agains: each reads the title once more. */
+  const [tries, setTries] = useState(0);
   const [held, setHeld] = useState<Record<string, Held>>({});
   const [picked, setPicked] = useState<{ value: string[]; own: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -78,7 +81,7 @@ function EditForm({ target, onClose }: { target: EditTarget; onClose: () => void
     return () => {
       alive = false;
     };
-  }, [kind, key]);
+  }, [kind, key, tries]);
 
   const known = state !== null && state !== 'failed' ? state : null;
   // Only what changed is sent: every other field stays as it is, the person's own or not.
@@ -94,8 +97,14 @@ function EditForm({ target, onClose }: { target: EditTarget; onClose: () => void
     return out;
   }, [known, held, picked]);
 
-  if (state === null) return <EmptyState size="sm">{strings.edit.reading}</EmptyState>;
-  if (!known) return <EmptyState size="sm">{strings.edit.failed}</EmptyState>;
+  if (state === null) return <Reading size="sm">{strings.edit.reading}</Reading>;
+  if (!known) {
+    const again = () => {
+      setState(null);
+      setTries((n) => n + 1);
+    };
+    return <Failed size="sm" onRetry={again}>{strings.edit.failed}</Failed>;
+  }
 
   const type = (field: string, text: string) => {
     const automatic = known.fields[field]?.automatic ?? '';

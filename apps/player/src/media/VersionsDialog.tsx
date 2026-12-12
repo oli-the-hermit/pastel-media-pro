@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   ActionRow, Button, Checkbox, Combobox, Field, formatBytes, formatDuration, FormActions, FormHint, IconCopy, IconFileVideo, IconMonitor, IconSettings, IconShare, IconTrash, ListPickerPanel, MediaBadge, Menu,
-  Modal, ModalForm, Notice, SegmentedControl, TextInput, tidyMenuItems, type ComboboxOption, type MenuItem,
+  Modal, ModalForm, Notice, SegmentedControl, TextInput, tidyMenuItems, Tooltip, type ComboboxOption, type MenuItem,
 } from '@pastel-studio/react';
 import { useNotify } from '../shell/notify';
+import { shownPath } from './missing';
 import { strings } from '../strings';
 import { episodeApart, joinFiles, labelVersion, moveFiles, partFiles, splitFiles } from './corrections';
 import { useLibrary, usePosters, type LibSeries, type LibVersion, type LibVideo } from './library';
@@ -79,9 +80,11 @@ function FileRow({ row, picked, order, onPick, named, onName, menu }: {
     <div role="listitem" className="mp-file">
       <Checkbox checked={picked} onChange={onPick} aria-label={strings.versions.pick(row.fileName)} />
       {order ? (
-        <span className="mp-file-order" title={strings.versions.order(order, row.fileName)}>
-          {order}
-        </span>
+        <Tooltip label={strings.versions.order(order, row.fileName)}>
+          <span className="mp-file-order" role="img" aria-label={strings.versions.order(order, row.fileName)}>
+            {order}
+          </span>
+        </Tooltip>
       ) : undefined}
       <span className="mp-file-badge">{badge ? <MediaBadge title={badge.name}>{badge.short}</MediaBadge> : undefined}</span>
       <div className="mp-file-main">
@@ -101,9 +104,9 @@ function FileRow({ row, picked, order, onPick, named, onName, menu }: {
             />
           </label>
         ) : undefined}
-        <span className="mp-file-name" title={row.path}>
-          {row.fileName}
-        </span>
+        <Tooltip label={shownPath(row.path)}>
+          <span className="mp-file-name">{row.fileName}</span>
+        </Tooltip>
         <span className="mp-file-facts">
           {[
             row.part ? strings.versions.part(row.part) : '',

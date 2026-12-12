@@ -40,7 +40,7 @@ export const useMissing = () => useContext(Ctx);
 
 const fileName = (path: string) => path.split(/[\\/]/).pop() || path;
 /** A path as people read it: without Windows' long-path prefix. */
-const shownPath = (path: string) => path.replace(/^\\\\\?\\/, '');
+export const shownPath = (path: string) => path.replace(/^\\\\\?\\/, '');
 
 /** Holds the dialog for the whole window, and opens it when the player is asked for a file that isn't there. */
 export function MissingDialogs({ children }: { children: ReactNode }) {

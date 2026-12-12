@@ -1,10 +1,11 @@
 import { useMemo, useState, type ButtonHTMLAttributes } from 'react';
-import { Combobox, IconBookmark, IconButton, IconEdit, IconFileVideo, IconMonitor, IconTrash, ListRow, Menu, TitleTile, type ComboboxOption, type MenuItem } from '@pastel-studio/react';
+import { Card, CardHeader, Combobox, IconBookmark, IconButton, IconEdit, IconFileVideo, IconMonitor, IconTrash, ListRow, Menu, TitleTile, type ComboboxOption, type MenuItem } from '@pastel-studio/react';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
 import { usePoster, usePosters } from './library';
 import { firstFew, matcher } from './listing';
 import { PageNav } from './PageNav';
+import { Nothing } from './States';
 import { genresOf, videoName, type Shelves } from './streaming';
 import { addToWatchlist, itemOfFilm, itemOfSeries, setWatchItems, titlesOf, type Watchlist, type WatchTitle } from './watchlists';
 import { useWatchlistDialogs } from './WatchlistActions';
@@ -36,7 +37,7 @@ function WatchRow({ title, onOpen, menu }: { title: WatchTitle; onOpen: () => vo
     ? [title.film.year ? String(title.film.year) : '', genresOf(title.film).slice(0, 3).join(', ')]
     : [title.series.year ? String(title.series.year) : '', strings.videos.episodes(title.series.episodes.length)];
   return (
-    <div role="listitem" className="mp-episode-row">
+    <div role="listitem">
       <ListRow
         icon={title.film ? <IconFileVideo size={18} /> : <IconMonitor size={18} />}
         picture={poster ?? null}
@@ -45,8 +46,8 @@ function WatchRow({ title, onOpen, menu }: { title: WatchTitle; onOpen: () => vo
         onClick={onOpen}
         // Back from the title's page returns the focus here.
         data-tile-id={`watch:${title.item.kind}:${title.item.key}`}
+        actions={<Menu align="end" ariaLabel={strings.videos.episodeMenu(titleName(title))} items={menu} />}
       />
-      <Menu align="end" ariaLabel={strings.videos.episodeMenu(titleName(title))} items={menu} />
     </div>
   );
 }
@@ -99,38 +100,43 @@ export function OpenWatchlist({ list, shelves, onOpen, onBack, backLabel }: { li
           placeholder={strings.watchlists.add}
         />
       </PageNav>
-      <header className="mp-list-head">
-        <div>
-          <h2>{list.name}</h2>
-          <p>{[list.description, strings.videos.titles(titles.length)].filter(Boolean).join(' · ')}</p>
-        </div>
-        <div className="mp-list-tools">
-          <IconButton label={strings.watchlists.rename} surface={0} onClick={() => dialogs.edit(list)}>
-            <IconEdit size={18} />
-          </IconButton>
-          <IconButton label={strings.watchlists.delete} surface={0} onClick={() => dialogs.remove(list)}>
-            <IconTrash size={18} />
-          </IconButton>
-        </div>
-      </header>
-      {titles.length === 0 ? (
-        <p className="mp-note">{strings.watchlists.empty}</p>
-      ) : (
-        <div role="list" className="mp-episodes" aria-label={list.name}>
-          {titles.map((t, i) => (
-            <WatchRow
-              key={`${t.item.kind}:${t.item.key}`}
-              title={t}
-              onOpen={() => onOpen(t)}
-              menu={[
-                ...(i > 0 ? [{ key: 'up', label: strings.watchlists.up, onSelect: () => move(i, i - 1) }] : []),
-                ...(i < titles.length - 1 ? [{ key: 'down', label: strings.watchlists.down, onSelect: () => move(i, i + 1) }] : []),
-                { key: 'remove', label: strings.watchlists.remove, icon: <IconTrash size={16} />, onSelect: () => void setWatchItems(list.id, list.items.filter((x) => x !== t.item)).catch(failed) },
-              ]}
-            />
-          ))}
-        </div>
-      )}
+      <Card as="section" aria-label={list.name}>
+        <CardHeader
+          overline={strings.watchlists.one}
+          title={list.name}
+          subtitle={[list.description, strings.videos.titles(titles.length)].filter(Boolean).join(' · ')}
+          actions={
+            <>
+              <IconButton label={strings.watchlists.rename} onClick={() => dialogs.edit(list)}>
+                <IconEdit size={18} />
+              </IconButton>
+              <IconButton label={strings.watchlists.delete} onClick={() => dialogs.remove(list)}>
+                <IconTrash size={18} />
+              </IconButton>
+            </>
+          }
+        />
+        {titles.length === 0 ? (
+          <Nothing size="sm" icon={<IconBookmark />} title={strings.empty.watchlist}>
+            {strings.watchlists.empty}
+          </Nothing>
+        ) : (
+          <div role="list" className="mp-episodes" aria-label={list.name}>
+            {titles.map((t, i) => (
+              <WatchRow
+                key={`${t.item.kind}:${t.item.key}`}
+                title={t}
+                onOpen={() => onOpen(t)}
+                menu={[
+                  ...(i > 0 ? [{ key: 'up', label: strings.watchlists.up, onSelect: () => move(i, i - 1) }] : []),
+                  ...(i < titles.length - 1 ? [{ key: 'down', label: strings.watchlists.down, onSelect: () => move(i, i + 1) }] : []),
+                  { key: 'remove', label: strings.watchlists.remove, icon: <IconTrash size={16} />, onSelect: () => void setWatchItems(list.id, list.items.filter((x) => x !== t.item)).catch(failed) },
+                ]}
+              />
+            ))}
+          </div>
+        )}
+      </Card>
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { EmptyState, FactList, Modal, ModalForm, SegmentedControl, formatBytes, formatTime } from '@pastel-studio/react';
+import { FactList, Modal, ModalForm, SegmentedControl, formatBytes, formatTime } from '@pastel-studio/react';
 import { strings } from '../strings';
+import { Failed, Reading } from './States';
 import { videoDetails, type Details, type Stream } from './corrections';
 import type { LibVideo } from './library';
 import { partsOf } from './parts';
@@ -44,6 +45,8 @@ function factsOf(d: Details): [string, string[]][] {
  */
 export function DetailsDialog({ video, onClose }: { video: LibVideo | null; onClose: () => void }) {
   const [details, setDetails] = useState<Details | 'failed' | null>(null);
+  /** Counts the Try agains: each reads the file once more. */
+  const [tries, setTries] = useState(0);
   const parts = video ? partsOf(video) : null;
   const [part, setPart] = useState(0);
   const opened = video?.path;
@@ -59,7 +62,7 @@ export function DetailsDialog({ video, onClose }: { video: LibVideo | null; onCl
     return () => {
       alive = false;
     };
-  }, [path]);
+  }, [path, tries]);
   return (
     <Modal isOpen={video !== null} title={strings.details.title} onClose={onClose} dismissible wide>
       {video ? (
@@ -74,9 +77,9 @@ export function DetailsDialog({ video, onClose }: { video: LibVideo | null; onCl
             />
           ) : undefined}
           {details === null ? (
-            <EmptyState size="sm">{strings.details.reading}</EmptyState>
+            <Reading size="sm">{strings.details.reading}</Reading>
           ) : details === 'failed' ? (
-            <EmptyState size="sm">{strings.details.failed}</EmptyState>
+            <Failed size="sm" onRetry={() => setTries((n) => n + 1)}>{strings.details.failed}</Failed>
           ) : (
             <FactList facts={factsOf(details).map(([label, value]) => ({ label, value }))} />
           )}

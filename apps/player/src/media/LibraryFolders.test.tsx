@@ -76,7 +76,7 @@ describe('Settings → Library', () => {
     const gone = (name: string, more: Partial<Removed> = {}): Removed => ({ path: `\\\\?\\E:\\Videos\\${name}`, fileName: name, kind: 'video', removedAt: 1_700_000_000, missing: false, ...more });
     const calls = desktop([], [gone('Heat.1995.720p.mkv'), gone('a.flac', { kind: 'audio', missing: true })]);
     render(<LibraryFoldersSettings />);
-    const row = (await screen.findByText('Heat.1995.720p.mkv')).closest('li') as HTMLElement;
+    const row = (await screen.findByText('Heat.1995.720p.mkv')).closest('[role="listitem"]') as HTMLElement;
     // Its folder, as a person writes it: without the prefix Windows puts before a long path
     expect(within(row).getByText(/^E:\\Videos · /)).toBeTruthy();
     // One that is no longer where it was says so

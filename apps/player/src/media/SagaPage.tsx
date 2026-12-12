@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { BrowseLayout, IconFileVideo, TitleTile, Toolbar, formatDuration } from '@pastel-studio/react';
+import { BrowseLayout, CardHeader, IconFileVideo, TitleTile, Toolbar, formatDuration } from '@pastel-studio/react';
 import { strings } from '../strings';
 import type { Play } from './history';
 import { usePosters } from './library';
@@ -53,13 +53,11 @@ export function SagaPage({ saga, history, onOpenFilm, onBack, backLabel }: {
       }
     >
       <div className="mp-parts">
-        <header className="mp-saga">
-          <p className="mp-saga-kind">{strings.sagas.one}</p>
-          <h2>{saga.name}</h2>
-          <p className="mp-person-facts">
-            {[strings.sagas.films(films.length), span, length > 0 ? formatDuration(length) : '', watched > 0 ? strings.sagas.watched(watched, films.length) : ''].filter(Boolean).join(' · ')}
-          </p>
-        </header>
+        <CardHeader
+          overline={strings.sagas.one}
+          title={saga.name}
+          subtitle={[strings.sagas.films(films.length), span, length > 0 ? formatDuration(length) : '', watched > 0 ? strings.sagas.watched(watched, films.length) : ''].filter(Boolean).join(' · ')}
+        />
         <VideoGrid videos={films} history={history} label={saga.name} onOpen={onOpenFilm} />
       </div>
     </BrowseLayout>

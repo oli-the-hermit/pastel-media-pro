@@ -356,10 +356,10 @@ describe('Settings → Online → Music', () => {
     await user.click(await screen.findByRole('button', { name: a.look.open(1) }));
     const list = await screen.findByRole('list', { name: strings.look.title });
     const rows = within(list).getAllByRole('listitem');
-    expect(rows.map((r) => r.querySelector('strong')?.textContent)).toEqual([`${a.foundAs('Blue', 'Joni Mitchell')} (1971)`, strings.look.nothing]);
+    expect(rows.map((r) => r.querySelector('.ps-list-row-title')?.textContent)).toEqual([`${a.foundAs('Blue', 'Joni Mitchell')} (1971)`, strings.look.nothing]);
     expect(within(rows[0]).getByText('Blue · Joni Mitchell')).toBeTruthy();
     expect(within(rows[0]).getByText(a.reasons.several)).toBeTruthy();
-    expect(rows[0].querySelector('.mp-look-poster--cover')).toBeTruthy();
+    expect(rows[0].querySelector('.ps-list-row-picture--square')).toBeTruthy();
     await user.click(within(rows[0]).getByRole('button', { name: strings.look.right }));
     await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(1));
     expect(asked('music_look_ok')).toEqual([{ key: KEY }]);

@@ -133,101 +133,11 @@ body {
   color: var(--ps-text-3);
 }
 
-.mp-heading {
-  margin: 0;
-  font-size: var(--ps-font-size-xl);
-}
-
 .mp-streaming,
 .mp-settings {
   display: flex;
   flex-direction: column;
   gap: var(--ps-space-24);
-}
-
-/* The empty player: its sentence, then one way to open files. */
-.mp-player-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--ps-space-16);
-}
-
-.mp-player-empty p {
-  margin: 0;
-}
-
-/* Settings → Library: one row per folder, its path, and a way to stop reading it. */
-.mp-folders {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ps-space-4);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.mp-folders li {
-  display: flex;
-  align-items: center;
-  gap: var(--ps-space-12);
-  color: var(--ps-text-2);
-}
-
-.mp-folder-path {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--ps-text-1);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* A film's or a series' title page: the poster beside its name, facts and Play (an early Phase 5 details page). */
-.mp-title {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: var(--ps-space-24);
-}
-
-.mp-title-poster {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 180px;
-  aspect-ratio: 2 / 3;
-  border-radius: var(--ps-radius-md);
-  background: var(--ps-surface-3);
-  color: var(--ps-text-3);
-}
-
-.mp-title-main {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: var(--ps-space-8);
-  min-width: 240px;
-}
-
-.mp-title-kind {
-  font-size: var(--ps-font-size-xs);
-  font-weight: var(--ps-font-weight-semibold);
-  color: var(--ps-text-3);
-  text-transform: uppercase;
-}
-
-.mp-title-name {
-  margin: 0;
-  font-size: var(--ps-font-size-3xl);
-  font-weight: var(--ps-font-weight-bold);
-  overflow-wrap: anywhere;
-}
-
-.mp-title-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--ps-space-8);
 }
 
 .mp-title-facts {
@@ -380,23 +290,6 @@ body {
   font-size: var(--ps-font-size-sm);
 }
 
-/* Settings → Library: a folder that can't be found stays listed, with a note. */
-.mp-folder-text {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.mp-folders li.is-gone .mp-folder-path {
-  color: var(--ps-text-3);
-}
-
-.mp-folder-gone {
-  font-size: var(--ps-font-size-xs);
-  color: var(--ps-warning);
-}
-
 /* Settings → Online: what goes online, a key that is saved, and the title picker ("Not the right title?"). */
 .mp-online-privacy {
   margin: 0;
@@ -547,30 +440,6 @@ body {
   font-style: italic;
 }
 
-/* Someone's page: their face beside their name and a few words. */
-.mp-person {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--ps-space-32);
-}
-
-.mp-person-about {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--ps-space-10);
-  max-width: clamp(calc(var(--ps-space-48) * 16), 46vw, calc(var(--ps-space-48) * 26));
-}
-
-.mp-person h2,
-.mp-person p {
-  margin: 0;
-}
-
-.mp-person h2 {
-  font-size: var(--ps-font-size-3xl);
-}
-
 /* A page open over another (a title's, someone's, a saga's): the wrapper draws nothing, it only says which tab's tiles are its own. */
 .mp-over {
   display: contents;
@@ -597,58 +466,6 @@ body {
   color: var(--ps-text-1);
 }
 
-/* A saga's page: what it is, its name, and what there is of it here. */
-.mp-saga {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ps-space-6);
-}
-
-.mp-saga-kind {
-  color: var(--ps-text-2);
-  font-size: var(--ps-font-size-sm);
-  font-weight: var(--ps-font-weight-semibold);
-}
-
-.mp-saga h2 {
-  font-size: var(--ps-font-size-3xl);
-  line-height: var(--ps-leading-tight);
-}
-
-.mp-person-facts {
-  color: var(--ps-text-2);
-}
-
-.mp-person-bio {
-  color: var(--ps-text-2);
-  line-height: var(--ps-leading-normal);
-  white-space: pre-line;
-}
-
-.mp-person-bio.is-short {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 5;
-}
-
-.mp-person-face {
-  flex: none;
-  width: clamp(calc(var(--ps-space-48) * 4), 12vw, calc(var(--ps-space-48) * 7));
-  aspect-ratio: 1;
-  overflow: hidden;
-  border-radius: var(--ps-radius-round);
-  background: var(--ps-surface-2);
-}
-
-.mp-person-face > img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: center 20%;
-}
-
 /* A title that is not in the library: shown, not opened. */
 .mp-known-away {
   cursor: default;
@@ -666,61 +483,6 @@ body {
   gap: var(--ps-space-6);
   max-height: 60vh;
   overflow: auto;
-}
-
-.mp-look-row {
-  display: flex;
-  align-items: center;
-  gap: var(--ps-space-14);
-  padding: var(--ps-space-10) var(--ps-space-14);
-  border-radius: var(--ps-radius-lg);
-  background: var(--ps-surface-2);
-}
-
-.mp-look-poster {
-  flex: none;
-  width: var(--ps-space-48);
-  aspect-ratio: 2 / 3;
-  overflow: hidden;
-  border-radius: var(--ps-radius-sm);
-  background: var(--ps-surface-3);
-}
-
-/* An album's cover, where a film has a poster. */
-.mp-look-poster--cover {
-  aspect-ratio: 1;
-}
-
-.mp-look-poster > img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.mp-look-text {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: var(--ps-space-4);
-  min-width: 0;
-}
-
-.mp-look-file {
-  color: var(--ps-text-2);
-  font-size: var(--ps-font-size-sm);
-  overflow-wrap: anywhere;
-}
-
-.mp-look-reasons,
-.mp-look-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--ps-space-6);
-}
-
-.mp-look-actions {
-  flex: none;
 }
 
 .mp-version {
@@ -756,8 +518,9 @@ body {
   display: flex;
   align-items: center;
   gap: var(--ps-space-12);
-  padding: var(--ps-space-10) var(--ps-space-12);
-  border-radius: var(--ps-radius-md);
+  padding: var(--ps-space-12) var(--ps-space-14);
+  /* The radius of the design system's ListRow, which every other row is. */
+  border-radius: var(--ps-radius-lg);
   background: var(--ps-surface-2);
 }
 
@@ -808,6 +571,13 @@ body {
   overflow-wrap: anywhere;
 }
 
+/* Rows one under the other (Settings' folders and removed files): the design system's ListRow, a little apart. */
+.mp-rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-6);
+}
+
 /* Settings: what was removed from the library, a list that can be long. */
 .mp-removed {
   max-height: 40vh;
@@ -825,33 +595,6 @@ body {
   gap: var(--ps-space-14);
 }
 
-/* The Library: a list's head, and what was started. */
-.mp-list-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--ps-space-16);
-}
-
-.mp-list-head h2,
-.mp-list-head p {
-  margin: 0;
-}
-
-.mp-list-head h2 {
-  font-size: var(--ps-font-size-3xl);
-}
-
-.mp-list-head p {
-  color: var(--ps-text-2);
-}
-
-.mp-list-tools {
-  display: flex;
-  flex: none;
-  gap: var(--ps-space-4);
-}
-
 .mp-more {
   display: flex;
   justify-content: center;
@@ -860,17 +603,6 @@ body {
 /* Which of a film's files plays, beside Play. */
 .mp-version-pick {
   min-width: calc(var(--ps-space-48) * 4);
-}
-
-.mp-episode-row {
-  display: flex;
-  align-items: center;
-  gap: var(--ps-space-4);
-}
-
-.mp-episode-row > :first-child {
-  flex: 1;
-  min-width: 0;
 }
 
 .mp-mark-list {
@@ -898,15 +630,38 @@ body {
   color: var(--ps-text-3);
 }
 
+/* A second sentence under an empty page's first, on a line of its own. */
+.mp-empty-more {
+  display: block;
+}
+
+/* Under a row's quiet line: what is wrong with it (a folder that can't be found). */
+.mp-row-warning {
+  color: var(--ps-warning);
+  font-size: var(--ps-font-size-xs);
+}
+
+/* Under an empty page's sentence: the one action that fixes it (the two that add to the library, side by side). */
+.mp-empty-action {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--ps-space-8);
+  margin-top: var(--ps-space-16);
+}
+
 /* The player when a file can't be played: its name, the reason under Details, Open files. */
 .mp-cant-play-file {
-  max-width: 100%;
+  display: block;
+  margin-bottom: var(--ps-space-8);
   overflow-wrap: anywhere;
   color: var(--ps-text-1);
 }
 
 .mp-cant-play-details {
+  display: block;
   max-width: 60ch;
+  margin: var(--ps-space-8) auto 0;
   font-size: var(--ps-font-size-xs);
   color: var(--ps-text-3);
   overflow-wrap: anywhere;
@@ -1131,38 +886,11 @@ body {
   flex-direction: column;
   gap: var(--ps-space-12);
 }
-.mp-title-poster--round {
-  aspect-ratio: 1;
-  border-radius: var(--ps-radius-pill);
-}
-
 .mp-add {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--ps-space-8);
-}
-
-.mp-folder-facts {
-  font-size: var(--ps-font-size-xs);
-  color: var(--ps-text-3);
-}
-
-/* A film's synopsis on its title page (from the .nfo beside it). */
-.mp-title-overview {
-  max-width: 70ch;
-  margin: 0 0 var(--ps-space-8);
-  color: var(--ps-text-2);
-}
-
-.mp-title-poster {
-  overflow: hidden;
-}
-
-.mp-title-poster img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
 }
 
 /* Choose pictures: the grid of posters or backdrops scrolls by itself under the choice of which picture, so that

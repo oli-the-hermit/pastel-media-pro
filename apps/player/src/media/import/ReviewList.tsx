@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Checkbox, EmptyState, FormActions, ProgressBar, SegmentedControl, Select, formatBytes, formatTime } from '@pastel-studio/react';
+import { Checkbox, FormActions, IconFilter, IconFolderOpen, ProgressBar, SegmentedControl, Select, formatBytes, formatTime, Tooltip } from '@pastel-studio/react';
 import { strings } from '../../strings';
+import { Nothing, Reading } from '../States';
 import type { Fact, Found } from './api';
 import { change, passes, PRESETS, tier, type Filters, type MediaKind, type Preset } from './filters';
 
@@ -180,7 +181,11 @@ export function ReviewList({ rows, version, status, initialFilters, inside, show
         </div>
         <div className="mp-review-body" ref={listRef} onScroll={measure}>
           {shown.length === 0 ? (
-            <EmptyState>{status.listing ? strings.review.finding(rows.length) : rows.length === 0 ? strings.review.nothingFound : strings.review.nothingShown}</EmptyState>
+            status.listing ? (
+              <Reading>{strings.review.finding(rows.length)}</Reading>
+            ) : (
+              <Nothing icon={rows.length === 0 ? <IconFolderOpen /> : <IconFilter />} title={rows.length === 0 ? strings.review.nothingFound : strings.review.nothingShown} />
+            )
           ) : (
             <div style={{ height: shown.length * ROW_HEIGHT, position: 'relative' }}>
               {shown.slice(first, last).map((r, k) => {
@@ -196,10 +201,12 @@ export function ReviewList({ rows, version, status, initialFilters, inside, show
                     <span role="cell" className="mp-review-check">
                       <Checkbox checked={isChecked(r)} onChange={(on) => toggle(r, on)} aria-label={strings.review.check(r.name)} />
                     </span>
-                    <span role="cell" className="mp-review-name" title={r.rel}>
-                      <span className="mp-review-file">{r.name}</span>
-                      <span className="mp-review-folder">{r.inLibrary ? strings.review.inLibrary : folder}</span>
-                    </span>
+                    <Tooltip label={r.rel}>
+                      <span role="cell" className="mp-review-name">
+                        <span className="mp-review-file">{r.name}</span>
+                        <span className="mp-review-folder">{r.inLibrary ? strings.review.inLibrary : folder}</span>
+                      </span>
+                    </Tooltip>
                     <span role="cell">{strings.review.kinds[r.kind]}</span>
                     <span role="cell" className="mp-review-num">{r.duration != null ? formatTime(r.duration) : strings.review.unknown}</span>
                     <span role="cell" className="mp-review-num">{formatBytes(r.size)}</span>

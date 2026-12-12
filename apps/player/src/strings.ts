@@ -3,6 +3,36 @@ export const strings = {
   app: {
     name: 'Pastel Media Pro',
   },
+  /** Under what could not be read, where reading it again can help. */
+  tryAgain: 'Try again',
+  /**
+   * The one line over an empty page that says what is missing (ux.md §6, revision 2026-12-12). The sentence under it,
+   * on what to do about it, is with each page's own words.
+   */
+  empty: {
+    music: 'No music yet',
+    videos: 'No films or series yet',
+    library: 'Nothing in your Library yet',
+    player: 'Nothing is playing',
+    home: 'Nothing to watch yet',
+    movies: 'No films yet',
+    series: 'No series yet',
+    clips: 'No clips yet',
+    labels: 'No labels yet',
+    collections: 'No collections yet',
+    watchlists: 'No watchlists yet',
+    watchlist: 'Nothing in this watchlist yet',
+    playlists: 'No playlists yet',
+    playlist: 'No songs in this playlist yet',
+    savedTitles: 'Nothing saved yet',
+    savedAlbums: 'No saved albums yet',
+    likedSongs: 'No liked songs yet',
+    continuing: 'Nothing to continue',
+    watched: 'Nothing watched yet',
+    heard: 'Nothing played yet',
+    label: 'No title has this label',
+    collection: 'Nothing in this collection yet',
+  },
   nav: {
     label: 'Main',
     /** Back, where it is a chevron alone: its name says where it goes. */
@@ -77,7 +107,7 @@ export const strings = {
       'war-politics': 'War & politics',
     },
     sorts: { added: 'Recently added', watched: 'Recently watched', az: 'A–Z', za: 'Z–A', year: 'Year', rating: 'Score', length: 'Length' },
-    nothingFound: (query: string) => (query ? `Nothing found for “${query}”.` : 'Nothing here matches this filter.'),
+    nothingFound: (query: string) => (query ? `Nothing found for “${query}”` : 'Nothing here matches this filter'),
     home: {
       banner: 'Suggested for you',
       reasons: { continue: 'Continue watching', new: 'New in your library', unwatched: 'Not watched yet' },
@@ -173,7 +203,7 @@ export const strings = {
     leave: 'Leave Big Picture',
     back: 'Back',
     /** The player's page with nothing on it: files are opened in the normal window. */
-    nothingPlaying: 'Nothing is playing. Choose something in one of the sections above.',
+    nothingPlaying: 'Choose something in one of the sections above.',
     hint: 'The app over the whole screen, for a TV and a controller',
     menuTitle: 'Big Picture',
     close: 'Close Pastel Media Pro',
@@ -440,8 +470,8 @@ export const strings = {
     unknown: '—',
     /** A picture's lines as people name them. */
     lines: (n: number) => (n >= 2000 ? '4K' : `${n}p`),
-    nothingFound: 'No music or videos in here.',
-    nothingShown: 'Nothing found passes these filters.',
+    nothingFound: 'No music or videos in here',
+    nothingShown: 'Nothing found passes these filters',
     showList: 'Show this list before adding',
     cancel: 'Cancel',
     import: (n: number) => (n === 0 ? 'Add' : `Add ${n.toLocaleString()}`),
@@ -486,7 +516,7 @@ export const strings = {
     /** The headings in the search's suggestions. */
     kinds: { song: 'Songs', album: 'Albums', artist: 'Artists' },
     sorts: { played: 'Recently played', added: 'Recently added', az: 'A–Z', za: 'Z–A' },
-    nothingFound: (query: string) => (query ? `Nothing found for “${query}”.` : 'Nothing here yet.'),
+    nothingFound: (query: string) => (query ? `Nothing found for “${query}”` : 'Nothing here yet'),
     artist: 'Artist',
     artistFacts: (albums: number, songs: number) =>
       [albums > 0 ? (albums === 1 ? '1 album' : `${albums} albums`) : '', songs === 1 ? '1 song' : `${songs.toLocaleString()} songs`].filter(Boolean).join(' · '),
@@ -504,10 +534,10 @@ export const strings = {
     savedTitles: 'Saved films & series',
     savedAlbums: 'Saved albums',
     liked: 'Liked songs',
-    noTitles: 'Nothing saved yet. Use the bookmark on a film’s or a series’ page.',
-    noAlbums: 'No saved albums yet. Use the heart on an album’s page in Music.',
-    noSongs: 'No liked songs yet. Use the heart on a song in Music or in the player.',
-    noContinuing: 'Nothing to continue. What you leave part-way shows here.',
+    noTitles: 'Use the bookmark on a film’s or a series’ page.',
+    noAlbums: 'Use the heart on an album’s page in Music.',
+    noSongs: 'Use the heart on a song in Music or in the player.',
+    noContinuing: 'What you leave part-way shows here.',
     noWatched: 'What you watch shows here, the latest first.',
     noHeard: 'The songs you play show here, the latest first.',
     today: 'Today',
@@ -545,7 +575,9 @@ export const strings = {
     down: 'Move down',
     count: (n: number) => (n === 1 ? '1 watchlist' : `${n} watchlists`),
     none: 'Lists of films and series, for a night or for later: “Friday’s horror night”.',
-    empty: 'Nothing in it yet. Search above to add films and series, or use the list button on a title’s page.',
+    /** Over a watchlist's name: what it is. */
+    one: 'Watchlist',
+    empty: 'Search above to add films and series, or use the list button on a title’s page.',
   },
   /** A person's own labels and collections (as Pastel Studio Pro's). TMDB's film groups are "sagas", not collections. */
   organise: {
@@ -583,8 +615,8 @@ export const strings = {
     menuOf: (name: string) => `More for ${name}`,
     noLabels: 'Labels are your own words for titles: “To rewatch”, “With the kids”. Give one from a title’s menu.',
     noCollections: 'Collections are your own groups of films, series and clips: “Rainy day”. Add to one from a title’s menu.',
-    emptyLabel: 'No title has this label now.',
-    emptyCollection: 'Nothing is in this collection yet. Add films, series and clips from their menu, or select several on a shelf.',
+    emptyLabel: 'Give it to a title from the title’s menu.',
+    emptyCollection: 'Add films, series and clips from their menu, or select several on a shelf.',
     pinned: 'Pinned',
     /** Selecting several titles on a shelf. */
     select: 'Select several',
@@ -747,7 +779,7 @@ export const strings = {
     remove: 'Remove from this playlist',
     /** The search on a playlist's page: it finds songs of the library and adds the one picked. */
     addSongs: 'Add songs: search your library',
-    emptyPlaylist: 'No songs yet. Search above to add some, or use “Add to playlist” on a song or an album in Music.',
+    emptyPlaylist: 'Search above to add some, or use “Add to playlist” on a song or an album in Music.',
     failed: (reason: string) => `This could not be saved: ${reason}`,
   },
   /** Settings → Online: looking titles up. */

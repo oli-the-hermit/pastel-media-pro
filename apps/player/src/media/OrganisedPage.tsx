@@ -1,6 +1,6 @@
 import { useMemo, type ButtonHTMLAttributes } from 'react';
 import {
-  BrowseLayout, EmptyState, IconEdit, IconLayers, IconPin, IconTag, IconTrash, Menu, TitleTile, Toolbar, ToolbarSpacer, tidyMenuItems, type MenuItem,
+  BrowseLayout, CardHeader, IconEdit, IconLayers, IconPin, IconTag, IconTrash, Menu, TitleTile, Toolbar, ToolbarSpacer, tidyMenuItems, type MenuItem,
 } from '@pastel-studio/react';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
@@ -9,6 +9,7 @@ import { usePosters, type LibSeries, type LibVideo } from './library';
 import { titlesWith, updateCollection, useOrganise, type Collection, type OrgTitle } from './organise';
 import { useOrganiseDialogs } from './OrganiseDialogs';
 import { PageNav } from './PageNav';
+import { Nothing } from './States';
 import { SelectButton, SelectionActions, useSelecting } from './Selecting';
 import type { Shelves } from './streaming';
 import { SeriesGrid, VideoGrid } from './VideoPages';
@@ -102,13 +103,15 @@ export function OrganisedPage({ by, shelves, history, onOpenFilm, onOpenSeries, 
         }
       >
         <div className="mp-parts">
-          <header className="mp-saga">
-            <p className="mp-saga-kind">{label !== undefined ? strings.organise.label : strings.organise.collection}</p>
-            <h2>{name}</h2>
-            <p className="mp-person-facts">{[strings.videos.titles(listed.length), collection?.pinned ? strings.organise.pinned : ''].filter(Boolean).join(' · ')}</p>
-          </header>
+          <CardHeader
+            overline={label !== undefined ? strings.organise.label : strings.organise.collection}
+            title={name}
+            subtitle={[strings.videos.titles(listed.length), collection?.pinned ? strings.organise.pinned : ''].filter(Boolean).join(' · ')}
+          />
           {listed.length === 0 ? (
-            <EmptyState>{label !== undefined ? strings.organise.emptyLabel : strings.organise.emptyCollection}</EmptyState>
+            <Nothing icon={label !== undefined ? <IconTag /> : <IconLayers />} title={label !== undefined ? strings.empty.label : strings.empty.collection}>
+              {label !== undefined ? strings.organise.emptyLabel : strings.organise.emptyCollection}
+            </Nothing>
           ) : parts.length === 1 ? (
             parts[0].grid
           ) : (

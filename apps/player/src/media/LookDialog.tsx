@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ActionRow, Button, Chip, EmptyState, Modal, ModalForm } from '@pastel-studio/react';
+import { ActionRow, Button, Chip, EmptyState, IconCheck, IconFileVideo, IconMusic, ListRow, Modal, ModalForm } from '@pastel-studio/react';
 import { strings } from '../strings';
 import { AlbumMatchDialog, type AlbumTarget } from './AlbumDialogs';
 import { useCover, usePoster } from './library';
@@ -7,6 +7,7 @@ import { MatchDialog, type MatchTarget } from './MatchDialog';
 import { albumLookList, albumLookOk, lookupFailure, reasonsOf, searchOf, type AlbumLook } from './musicLookup';
 import { lookList, lookOk, type Look } from './online';
 import { Problem } from './Problem';
+import { Reading } from './States';
 
 /** A file's name without its ending, as something to search for. */
 const searchable = (name: string) => name.replace(/\.[a-z0-9]{2,4}$/i, '').replace(/[._]+/g, ' ');
@@ -26,28 +27,27 @@ function Row({ picture, square, found, name, reasons, busy, onOk, onFind }: {
   onFind: () => void;
 }) {
   return (
-    <div role="listitem" className="mp-look-row">
-      <span className={square ? 'mp-look-poster mp-look-poster--cover' : 'mp-look-poster'}>{picture ? <img src={picture} alt="" /> : undefined}</span>
-      <div className="mp-look-text">
-        <strong>{found ?? strings.look.nothing}</strong>
-        <span className="mp-look-file">{name}</span>
-        {reasons.length > 0 ? (
-          <span className="mp-look-reasons">
-            {reasons.map((r) => (
-              <Chip key={r} tone="accent">{r}</Chip>
-            ))}
-          </span>
-        ) : undefined}
-      </div>
-      <div className="mp-look-actions">
-        <Button size="sm" disabled={busy} onClick={onOk}>
-          {found ? strings.look.right : strings.look.leave}
-        </Button>
-        <Button size="sm" variant="tonal" disabled={busy} onClick={onFind}>
-          {strings.look.find}
-        </Button>
-      </div>
-    </div>
+    <ListRow
+      as="div"
+      role="listitem"
+      icon={square ? <IconMusic size={18} /> : <IconFileVideo size={18} />}
+      picture={picture ?? null}
+      pictureShape={square ? 'square' : 'poster'}
+      title={found ?? strings.look.nothing}
+      description={name}
+      actions={
+        <>
+          <Button size="sm" disabled={busy} onClick={onOk}>
+            {found ? strings.look.right : strings.look.leave}
+          </Button>
+          <Button size="sm" variant="tonal" disabled={busy} onClick={onFind}>
+            {strings.look.find}
+          </Button>
+        </>
+      }
+    >
+      {reasons.length > 0 ? reasons.map((r) => <Chip key={r} tone="accent">{r}</Chip>) : undefined}
+    </ListRow>
   );
 }
 
@@ -108,9 +108,9 @@ export function LookDialog({ open, kind = 'titles', onClose }: { open: boolean; 
       <Modal isOpen={open && !finding && !findingAlbum} title={strings.look.title} description={kind === 'albums' ? strings.album.look.about : strings.look.about} onClose={onClose} dismissible wide>
         <ModalForm as="div">
           {items === null ? (
-            <EmptyState size="sm">{strings.look.reading}</EmptyState>
+            <Reading size="sm">{strings.look.reading}</Reading>
           ) : items.length === 0 ? (
-            <EmptyState size="sm">{strings.look.done}</EmptyState>
+            <EmptyState size="sm" icon={<IconCheck />} title={strings.look.done} />
           ) : (
             <div role="list" className="mp-look-list" aria-label={strings.look.title}>
               {kind === 'albums'

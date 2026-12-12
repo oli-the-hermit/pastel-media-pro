@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import {
-  Button, ConfirmModal, EmptyState, FilterChips, IconFileVideo, IconHeart, IconMonitor, IconMusic, IconPlay, IconPlus, IconTrash,
+  IconTag, IconClock, IconBookmark, Button, ConfirmModal, FilterChips, IconFileVideo, IconHeart, IconMonitor, IconMusic, IconPlay, IconPlus, IconTrash,
   BrowseLayout, IconButton, IconCheck, ListRow, MediaRow, Menu, Modal, SegmentedControl, TextButton, TitleGrid, TitleTile, Toolbar, ToolbarSpacer,
 } from '@pastel-studio/react';
 import { useNotify } from '../shell/notify';
@@ -16,6 +16,7 @@ import { PlaylistsPage } from './PlaylistsPage';
 import { usePlaylists } from './playlists';
 import { usePlayback } from './playback';
 import { useRemembered } from './remember';
+import { Nothing } from './States';
 import { albumKey, savedOf, seriesKey, setSaved, useSaved } from './saved';
 import { asVersion, continueWatching, hiddenOf, hideKey, shelve, videoName, type HomePick } from './streaming';
 import { useTitles } from './useTitles';
@@ -117,24 +118,26 @@ function PlayedRow({ played, history, onOpen }: { played: Played; history: Histo
     else if (video) playback.playVideo(video, { source: series && { series } });
   };
   return (
-    <div role="listitem" className="mp-episode-row">
+    <div role="listitem">
       <ListRow
         icon={song ? <IconMusic size={18} /> : series ? <IconMonitor size={18} /> : <IconFileVideo size={18} />}
         {...(song ? {} : { picture: poster ?? null })}
         title={name}
         description={[...about, time].filter(Boolean).join(' · ')}
         onClick={() => (song ? start() : onOpen(played))}
-      />
-      <Menu
-        align="end"
-        ariaLabel={strings.videos.episodeMenu(name)}
-        items={[
-          { key: 'play', label: strings.videos.play, icon: <IconPlay size={16} />, onSelect: start },
-          ...(video
-            ? [{ key: 'watched', label: play.finished ? strings.mine.markUnwatched : strings.mine.markWatched, icon: <IconCheck size={16} />, onSelect: () => void markPlays(video ? copyPaths(video) : [play.path], !play.finished).catch(failed) }]
-            : []),
-          { key: 'forget', label: strings.mine.forget, icon: <IconTrash size={16} />, onSelect: () => void forgetPlays(video ? copyPaths(video) : [play.path]).catch(failed) },
-        ]}
+        actions={
+          <Menu
+            align="end"
+            ariaLabel={strings.videos.episodeMenu(name)}
+            items={[
+              { key: 'play', label: strings.videos.play, icon: <IconPlay size={16} />, onSelect: start },
+              ...(video
+                ? [{ key: 'watched', label: play.finished ? strings.mine.markUnwatched : strings.mine.markWatched, icon: <IconCheck size={16} />, onSelect: () => void markPlays(video ? copyPaths(video) : [play.path], !play.finished).catch(failed) }]
+                : []),
+              { key: 'forget', label: strings.mine.forget, icon: <IconTrash size={16} />, onSelect: () => void forgetPlays(video ? copyPaths(video) : [play.path]).catch(failed) },
+            ]}
+          />
+        }
       />
     </div>
   );
@@ -295,12 +298,17 @@ export function LibraryPage({ library }: { library: Library }) {
       count > 0 ? (
         <TitleGrid shape="poster" aria-label={strings.mine.sections[section]}>{org.labels.map(labelTile)}</TitleGrid>
       ) : (
-        <EmptyState className="mp-player-empty">
-          <p>{strings.organise.noLabels}</p>
-          <Button variant="primary" icon={<IconPlus />} onClick={make}>
-            {word}
-          </Button>
-        </EmptyState>
+        <Nothing
+          icon={<IconTag />}
+          title={strings.empty.labels}
+          action={
+            <Button variant="primary" icon={<IconPlus />} onClick={make}>
+              {word}
+            </Button>
+          }
+        >
+          {strings.organise.noLabels}
+        </Nothing>
       ),
       {
         end:
@@ -323,18 +331,18 @@ export function LibraryPage({ library }: { library: Library }) {
             {titles.map(titleTile)}
           </TitleGrid>
         ) : (
-          <EmptyState>{strings.mine.noTitles}</EmptyState>
+          <Nothing icon={<IconBookmark />} title={strings.empty.savedTitles}>{strings.mine.noTitles}</Nothing>
         )
       ) : savedView === 'albums' ? (
         albums.length > 0 ? (
           <AlbumsGrid albums={albums} onOpen={setAlbum} />
         ) : (
-          <EmptyState>{strings.mine.noAlbums}</EmptyState>
+          <Nothing icon={<IconHeart />} title={strings.empty.savedAlbums}>{strings.mine.noAlbums}</Nothing>
         )
       ) : songs.length > 0 ? (
         <SongsList songs={songs} label={strings.mine.liked} bare />
       ) : (
-        <EmptyState>{strings.mine.noSongs}</EmptyState>
+        <Nothing icon={<IconHeart />} title={strings.empty.likedSongs}>{strings.mine.noSongs}</Nothing>
       ),
       { chips: <FilterChips options={SAVED} value={savedView} onChange={setSavedView} ariaLabel={strings.mine.sections.saved} /> },
     );
@@ -350,12 +358,12 @@ export function LibraryPage({ library }: { library: Library }) {
             ))}
           </TitleGrid>
         ) : (
-          <EmptyState>{strings.mine.noContinuing}</EmptyState>
+          <Nothing icon={<IconPlay />} title={strings.empty.continuing}>{strings.mine.noContinuing}</Nothing>
         )
       ) : rows.length > 0 ? (
         <PlayedList key={historyView} list={rows} history={history} onOpen={openPlayed} />
       ) : (
-        <EmptyState>{historyView === 'songs' ? strings.mine.noHeard : strings.mine.noWatched}</EmptyState>
+        <Nothing icon={<IconClock />} title={historyView === 'songs' ? strings.empty.heard : strings.empty.watched}>{historyView === 'songs' ? strings.mine.noHeard : strings.mine.noWatched}</Nothing>
       ),
       {
         chips: (
@@ -383,9 +391,7 @@ export function LibraryPage({ library }: { library: Library }) {
   };
   return page(
     nothing ? (
-      <EmptyState className="mp-player-empty">
-        <p>{strings.pages.playlists.empty}</p>
-      </EmptyState>
+      <Nothing icon={<IconBookmark />} title={strings.empty.library}>{strings.pages.playlists.empty}</Nothing>
     ) : (
       <div className="mp-home">
         {continuing.length > 0 ? (

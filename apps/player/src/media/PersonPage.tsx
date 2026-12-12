@@ -1,5 +1,5 @@
 import { useEffect, useState, type ButtonHTMLAttributes } from 'react';
-import { IconButton, IconExternal, IconFileVideo, IconMonitor, MediaRow, TextButton, TitleTile } from '@pastel-studio/react';
+import { IconButton, IconExternal, IconFileVideo, IconMonitor, IconUser, MediaRow, TextButton, TitleHeader, TitleTile } from '@pastel-studio/react';
 import { isDesktop } from '@pastel-studio/desktop';
 import { blockedInBigPicture } from '../shell/bigPicture';
 import { useNotify } from '../shell/notify';
@@ -84,6 +84,12 @@ function KnownTile({ known, onOpen, ...rest }: { known: Known; onOpen?: () => vo
   );
 }
 
+/** How much of a long text shows before More. */
+const SHORT = 420;
+
+/** The start of a long text, cut at a word's end. */
+const shortOf = (text: string) => `${text.slice(0, SHORT).replace(/\s+\S*$/, '')}…`;
+
 /**
  * Someone's page: their face, a few words about them, what they are known for, and the titles of the library they
  * are in. What TMDB says is asked when the page opens; what is in the library is there at once.
@@ -130,23 +136,20 @@ export function PersonPage({ person, films, series, history, onOpenFilm, onOpenS
     const show = k.owned && k.kind === 'tv' ? seriesOf(k.owned) : undefined;
     return film ? () => onOpenFilm(film) : show ? () => onOpenSeries(show) : undefined;
   };
-  const long = (about?.biography?.length ?? 0) > 420;
+  const long = (about?.biography?.length ?? 0) > SHORT;
   return (
     <div className="mp-page">
       <PageNav backLabel={backLabel} onBack={onBack} />
-      <header className="mp-person">
-        <span className="mp-person-face">{face ? <img src={face} alt="" /> : undefined}</span>
-        <div className="mp-person-about">
-          <h2>{person.name}</h2>
-          {about ? <p className="mp-person-facts">{factsOf(about).join(' · ')}</p> : undefined}
-          {about?.biography ? (
-            <>
-              <p className={long && !whole ? 'mp-person-bio is-short' : 'mp-person-bio'}>{about.biography}</p>
-              {long ? <TextButton onClick={() => setWhole(!whole)}>{whole ? strings.person.less : strings.person.more}</TextButton> : undefined}
-            </>
-          ) : undefined}
-        </div>
-      </header>
+      <TitleHeader
+        title={person.name}
+        facts={about ? factsOf(about) : undefined}
+        summary={about?.biography ? (long && !whole ? shortOf(about.biography) : about.biography) : undefined}
+        poster={face ?? undefined}
+        posterShape="round"
+        icon={<IconUser size={48} />}
+      >
+        {long ? <TextButton onClick={() => setWhole(!whole)}>{whole ? strings.person.less : strings.person.more}</TextButton> : undefined}
+      </TitleHeader>
       {about && about.known.length > 0 ? (
         <MediaRow title={strings.person.known} headingLevel={3}>
           {about.known.map((k) => (

@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Button, EmptyState, FormActions, Modal, ModalForm, PicturePicker, SegmentedControl, type PictureOption, type PictureShape } from '@pastel-studio/react';
+import { Button, FormActions, Modal, ModalForm, PicturePicker, SegmentedControl, type PictureOption, type PictureShape } from '@pastel-studio/react';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
 import type { EditTarget } from './EditDialog';
 import { usePosters } from './library';
 import { frameMoments, pictureFrames, pictureOpen, picturePick, picturesGet, previewOf, type Made, type PickSource, type PictureRole, type PictureState, type Preview, type Tone } from './pictures';
 import { Problem } from './Problem';
+import { Failed, Reading } from './States';
 
 const SHAPES: Record<PictureRole, PictureShape> = { poster: 'poster', backdrop: 'wide', logo: 'logo', still: 'wide' };
 /** The tile's value for the picture shown now, and for the automatic one behind a pick. */
@@ -34,6 +35,8 @@ function PicturesForm({ target, onClose }: { target: EditTarget; onClose: () => 
   const [busy, setBusy] = useState<'frames' | 'open' | 'save' | null>(null);
   // What could not be done (an image too large, no frame to make, a failed save), said above the buttons until the next try.
   const [problem, setProblem] = useState('');
+  /** Counts the Try agains: each reads the pictures once more. */
+  const [tries, setTries] = useState(0);
   const { kind, key } = target;
   useEffect(() => {
     let alive = true;
@@ -48,7 +51,7 @@ function PicturesForm({ target, onClose }: { target: EditTarget; onClose: () => 
     return () => {
       alive = false;
     };
-  }, [kind, key]);
+  }, [kind, key, tries]);
 
   const roles = state !== null && state !== 'failed' ? state : null;
   const shown = roles?.find((r) => r.role === role) ?? null;
@@ -102,8 +105,14 @@ function PicturesForm({ target, onClose }: { target: EditTarget; onClose: () => 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lacking, role]);
 
-  if (state === null) return <EmptyState size="sm">{strings.pictures.reading}</EmptyState>;
-  if (!roles || !shown || !role) return <EmptyState size="sm">{strings.pictures.failed}</EmptyState>;
+  if (state === null) return <Reading size="sm">{strings.pictures.reading}</Reading>;
+  if (!roles || !shown || !role) {
+    const again = () => {
+      setState(null);
+      setTries((n) => n + 1);
+    };
+    return <Failed size="sm" onRetry={again}>{strings.pictures.failed}</Failed>;
+  }
 
   const what = { kind, key };
   const mine = made[role] ?? [];

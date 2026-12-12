@@ -1020,7 +1020,7 @@ export function SeriesTitle({ series, season: asked, backLabel, onBack, onPerson
           {episodes.map((e) => {
             const watched = videoState(e, history) === 'watched';
             return (
-              <div role="listitem" key={e.id} className="mp-episode-row">
+              <div role="listitem" key={e.id}>
                 <ListRow
                   className={e.missing ? 'is-missing' : undefined}
                   // A click opens the episode's page: the mark says how it stands, not what a click does.
@@ -1036,21 +1036,23 @@ export function SeriesTitle({ series, season: asked, backLabel, onBack, onPerson
                     .join(' · ')}
                   aria-current={playback.video?.id === e.id ? 'true' : undefined}
                   onClick={() => open(e)}
+                  actions={
+                    isDesktop() ? (
+                      <Menu
+                        align="end"
+                        ariaLabel={strings.videos.episodeMenu(strings.videos.episodeRow(e.episode, e.episodeTitle))}
+                        items={[
+                          { key: 'watched', label: watched ? strings.mine.markUnwatched : strings.mine.markWatched, icon: <IconCheck size={16} />, onSelect: () => trying(markPlays(copyPaths(e), !watched)) },
+                          { key: 'files', label: strings.versions.menu, icon: <IconCopy size={16} />, onSelect: () => editEpisode(e, 'files') },
+                          { key: 'details', label: strings.videos.details, icon: <IconInfo size={16} />, onSelect: () => setAsking(e) },
+                          { key: 'edit', label: strings.edit.details, icon: <IconEdit size={16} />, onSelect: () => editEpisode(e) },
+                          { key: 'pictures', label: strings.pictures.menuOne, icon: <IconFileImage size={16} />, onSelect: () => setPicturing({ kind: 'episode', key: e.path, name: strings.videos.episodeRow(e.episode, e.episodeTitle, e.lastEpisode) }) },
+                          ...[nsfw({ episode: e }, strings.videos.episodeRow(e.episode, e.episodeTitle, e.lastEpisode))].filter((item): item is MenuItem => !!item),
+                        ]}
+                      />
+                    ) : undefined
+                  }
                 />
-                {isDesktop() ? (
-                  <Menu
-                    align="end"
-                    ariaLabel={strings.videos.episodeMenu(strings.videos.episodeRow(e.episode, e.episodeTitle))}
-                    items={[
-                      { key: 'watched', label: watched ? strings.mine.markUnwatched : strings.mine.markWatched, icon: <IconCheck size={16} />, onSelect: () => trying(markPlays(copyPaths(e), !watched)) },
-                      { key: 'files', label: strings.versions.menu, icon: <IconCopy size={16} />, onSelect: () => editEpisode(e, 'files') },
-                      { key: 'details', label: strings.videos.details, icon: <IconInfo size={16} />, onSelect: () => setAsking(e) },
-                      { key: 'edit', label: strings.edit.details, icon: <IconEdit size={16} />, onSelect: () => editEpisode(e) },
-                      { key: 'pictures', label: strings.pictures.menuOne, icon: <IconFileImage size={16} />, onSelect: () => setPicturing({ kind: 'episode', key: e.path, name: strings.videos.episodeRow(e.episode, e.episodeTitle, e.lastEpisode) }) },
-                      ...[nsfw({ episode: e }, strings.videos.episodeRow(e.episode, e.episodeTitle, e.lastEpisode))].filter((item): item is MenuItem => !!item),
-                    ]}
-                  />
-                ) : undefined}
               </div>
             );
           })}
