@@ -209,7 +209,8 @@ pub fn after_library(app: &AppHandle, lib: &Library) {
         let all = facts(&conn, lib, None);
         // What was asked about albums that left the library goes with them.
         if !all.is_empty() {
-            music_lookup::prune(&conn, &all.iter().map(|f| f.key.clone()).collect());
+            // An album that was made one with another keeps what was asked about it: that is what makes them one.
+            music_lookup::prune(&conn, &all.iter().map(|f| f.key.clone()).chain(lib.albums.iter().flat_map(|a| a.also.iter().cloned())).collect());
         }
         pending(&conn, all, crate::db::now())
     };
@@ -466,8 +467,8 @@ pub async fn music_search(app: AppHandle, title: String, artist: String) -> Resu
         return Err(off());
     }
     tauri::async_runtime::spawn_blocking(move || {
-        let http = Http::new();
-        music_lookup::search(&Mb::new(&http), &artist, &title).map_err(|e| e.to_string())
+        let http = crate::online::shared();
+        music_lookup::search(&Mb::first(http), &artist, &title).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -490,8 +491,8 @@ pub async fn music_set_match(app: AppHandle, key: String, external: Option<Strin
         }
         // An album that is never asked about by itself can still be said to be one: by the names it shows.
         let mine = f.mine.unwrap_or(f.shown);
-        let http = Http::new();
-        music_lookup::rematch(&Ctx { conn: &conn, mb: &Mb::new(&http) }, &key, &mine, &group, f.own.genres.is_empty()).map(|_| ()).map_err(|e| e.to_string())
+        let http = crate::online::shared();
+        music_lookup::rematch(&Ctx { conn: &conn, mb: &Mb::first(http) }, &key, &mine, &group, f.own.genres.is_empty()).map(|_| ()).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())??;
@@ -507,8 +508,8 @@ pub async fn music_editions(app: AppHandle, key: String) -> Result<Vec<Edition>,
     let work = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let conn = work.state::<Db>().another()?;
-        let http = Http::new();
-        music_lookup::editions(&Ctx { conn: &conn, mb: &Mb::new(&http) }, &key, switched_on(&conn)).map_err(|e| e.to_string())
+        let http = crate::online::shared();
+        music_lookup::editions(&Ctx { conn: &conn, mb: &Mb::first(http) }, &key, switched_on(&conn)).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -524,8 +525,8 @@ pub async fn music_set_edition(app: AppHandle, key: String, release: Option<Stri
         if !switched_on(&conn) {
             return Err(off());
         }
-        let http = Http::new();
-        music_lookup::set_edition(&Ctx { conn: &conn, mb: &Mb::new(&http) }, &key, &f.mine.unwrap_or(f.shown), release.as_deref()).map_err(|e| e.to_string())
+        let http = crate::online::shared();
+        music_lookup::set_edition(&Ctx { conn: &conn, mb: &Mb::first(http) }, &key, &f.mine.unwrap_or(f.shown), release.as_deref()).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())??;
@@ -750,7 +751,7 @@ mod tests {
         assert!(facts(&conn, &lib, None)[0].unread, "its ids are read before it is asked about");
         drop(conn);
         // The library as it was is kept beside it
-        let copy = Connection::open(dir.join("library-before-023.db")).unwrap();
+        let copy = Connection::open(dir.join("library-before-024.db")).unwrap();
         assert_eq!(copy.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 21);
         drop(copy);
         std::fs::remove_dir_all(&dir).ok();

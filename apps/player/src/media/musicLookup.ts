@@ -40,8 +40,22 @@ export interface AlbumInfo {
   songs: number;
   /** Its songs here that are on the edition's track list, with what the list says of them (missing before Round T). */
   listed?: Listed[];
+  /** The songs of the edition's track list that are not here, in its order (missing before the albums' round). */
+  absent?: Absent[];
   /** Albums are looked up, and this one may be. */
   on: boolean;
+}
+
+/** A song of the edition's track list that is not in the library. */
+export interface Absent {
+  disc: number;
+  /** Its place on its disc, counted from 1. */
+  number: number;
+  title: string;
+  /** Seconds, when the track list says. */
+  secs: number | null;
+  /** Its artists as the track list credits them. */
+  artist: string;
 }
 
 /** Someone a song credits, and what they did in MusicBrainz's words ("composer", "guitar"); nothing when it says only that they did it. */

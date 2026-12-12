@@ -203,16 +203,19 @@ fn near(mine: &MySong, theirs: &Song) -> bool {
 
 /// Which of the edition's songs each song here is (Round T), by its index in `release.songs`. Titles come first:
 /// a song with a number is the one at its disc and number when their titles agree; then any song is the one of its
-/// title (the nearest length first, when the edition has it twice); last, a song with a number whose title is
-/// found nowhere ("Track 03") is the one at its place when their lengths agree. Each of the edition's songs is
-/// taken once; a song that fits none has nothing.
+/// title (the nearest length first, when the edition has it twice); then a song whose name holds a song's title
+/// ("Joni Mitchell - Carey (Official Audio)", a file's name where its tags name no title) is that song, the
+/// longest title first; last, a song with a number whose title is found nowhere ("Track 03") is the one at its
+/// place when their lengths agree. Each of the edition's songs is taken once; a song that fits none has nothing.
 pub fn fit(songs: &[MySong], release: &Release) -> Vec<Option<usize>> {
     let one_disc = release.songs.iter().all(|s| s.disc == release.songs.first().map_or(1, |f| f.disc));
     let titled = |mine: &MySong, theirs: &Song| same(&plain(&mine.title), &plain(&theirs.title));
     let place = |mine: &MySong| mine.number.and_then(|n| release.songs.iter().position(|t| t.position == n && (one_disc || t.disc == mine.disc.unwrap_or(1))));
     let mut taken = vec![false; release.songs.len()];
     let mut out: Vec<Option<usize>> = vec![None; songs.len()];
-    for step in 0..3 {
+    // A title of one short word ("Us") is in too many names to say anything.
+    let held = |mine: &str, theirs: &Song| Some(folded(&plain(&theirs.title))).filter(|t| t.len() >= 4 && format!(" {mine} ").contains(&format!(" {t} "))).map(|t| t.len());
+    for step in 0..4 {
         for (i, mine) in songs.iter().enumerate() {
             if out[i].is_some() {
                 continue;
@@ -222,6 +225,10 @@ pub fn fit(songs: &[MySong], release: &Release) -> Vec<Option<usize>> {
                 1 => {
                     let length = |at: &usize| release.songs[*at].length.map_or(f64::MAX, |l| (l as f64 / 1000.0 - mine.secs).abs());
                     (0..release.songs.len()).filter(|at| !taken[*at] && titled(mine, &release.songs[*at])).min_by(|a, b| length(a).total_cmp(&length(b)))
+                }
+                2 => {
+                    let name = folded(&mine.title);
+                    (0..release.songs.len()).filter(|at| !taken[*at]).filter_map(|at| Some((held(&name, &release.songs[at])?, at))).max_by_key(|(length, at)| (*length, std::cmp::Reverse(*at))).map(|(_, at)| at)
                 }
                 _ => place(mine).filter(|at| !taken[*at] && near(mine, &release.songs[*at])),
             };
@@ -376,5 +383,16 @@ mod tests {
         // One disc: a disc number in the tags says nothing; each of the edition's songs is taken once.
         let one = Release { songs: vec![song(1, 1, "Same", 100), song(1, 2, "Same", 200)], ..Default::default() };
         assert_eq!(fit(&[mine(Some(3), Some(2), "Same", 0.0), mine(None, None, "Same", 101.0), mine(None, None, "Same", 101.0)], &one), vec![Some(1), Some(0), None]);
+    }
+
+    #[test]
+    fn a_name_that_holds_a_songs_title_is_that_song() {
+        let song = |position: u32, title: &str| Song { disc: 1, position, title: title.into(), length: Some(200_000), ..Default::default() };
+        let release = Release { songs: vec![song(1, "All I Want"), song(2, "Love"), song(3, "Love Song (Reprise)"), song(4, "Us")], ..Default::default() };
+        // A file's name where its tags name no title: the longest title it holds; a song's own title comes first,
+        // and a title of one short word says nothing
+        let mine = |title: &str| MySong { title: title.into(), secs: 200.0, ..Default::default() };
+        let here = [mine("Joni Mitchell - Love Song (Official Audio)"), mine("joni mitchell-all i want"), mine("Love"), mine("Joni and us")];
+        assert_eq!(fit(&here, &release), vec![Some(2), Some(0), Some(1), None]);
     }
 }

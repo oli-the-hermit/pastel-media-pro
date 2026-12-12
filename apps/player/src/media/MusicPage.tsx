@@ -1,13 +1,14 @@
 import { memo, useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes } from 'react';
 import {
-  AlbumPage, BrowseLayout, Button, Combobox, EmptyState, FilterChips, IconInfo, IconLayers, IconMusic, IconPlay, IconSearch, IconShuffle, IconUser, LabelsProvider, Notice,
+  AlbumPage, BrowseLayout, Button, Combobox, EmptyState, FilterChips, IconFile, IconInfo, IconLayers, IconMusic, IconPlay, IconSearch, IconShuffle, IconUser, LabelsProvider, Notice,
   TitleGrid, TitleTile, Toolbar, ToolbarSpacer, TrackList,
   type ComboboxOption, type MenuItem,
 } from '@pastel-studio/react';
+import { useSettings } from '../settings';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
 import { PageNav } from './PageNav';
-import { AlbumMatchDialog, CreditsDialog, EditionDialog, type AlbumTarget, type CreditsTarget, type EditionTarget } from './AlbumDialogs';
+import { AlbumMatchDialog, CreditsDialog, EditionDialog, SongFilesDialog, type AlbumTarget, type CreditsTarget, type EditionTarget, type SongFilesTarget } from './AlbumDialogs';
 import { useHistory } from './history';
 import { AddButtons } from './LibraryFolders';
 import { useMissing } from './missing';
@@ -149,7 +150,8 @@ function AlbumMore({ info, year }: { info: AlbumInfo | null; year: number | null
   const parts = [
     first?.words && (first.words !== String(first.year) || first.year !== year) ? strings.album.firstReleasedIn(first.words) : '',
     info.genres.join(', '),
-    info.editionSongs && info.songs < info.editionSongs ? strings.album.part(info.songs, info.editionSongs) : '',
+    // Said by the header itself when the songs that are not here are listed
+    info.editionSongs && info.songs < info.editionSongs && !info.absent?.length ? strings.album.part(info.songs, info.editionSongs) : '',
   ].filter(Boolean);
   if (parts.length === 0) return null;
   return (
@@ -161,7 +163,11 @@ function AlbumMore({ info, year }: { info: AlbumInfo | null; year: number | null
   );
 }
 
-export function OpenAlbum({ album, backLabel, onBack }: { album: AlbumEntry; backLabel: string; onBack: () => void }) {
+/** The other copies the library holds of each song, by the id of the copy that shows (`MusicIndex.copiesOf`). */
+type Copies = ReadonlyMap<string, LibTrack[]>;
+const NO_COPIES: Copies = new Map();
+
+export function OpenAlbum({ album, backLabel, onBack, copiesOf = NO_COPIES }: { album: AlbumEntry; backLabel: string; onBack: () => void; copiesOf?: Copies }) {
   // A cover found online while the page is open is shown once the library was read again (the app knows it by then).
   const cover = useCover(album.coverId, useLibraryReads());
   // What was found of it online, once "Look up my music" is on (Settings → Online); its own tags come first.
@@ -170,6 +176,7 @@ export function OpenAlbum({ album, backLabel, onBack }: { album: AlbumEntry; bac
   const [finding, setFinding] = useState<AlbumTarget | null>(null);
   const [editing, setEditing] = useState<EditionTarget | null>(null);
   const [crediting, setCrediting] = useState<CreditsTarget | null>(null);
+  const [filing, setFiling] = useState<SongFilesTarget | null>(null);
   const [seen, setSeen] = useState(false);
   const playback = usePlayback();
   const addTo = useAddToPlaylist();
@@ -181,17 +188,37 @@ export function OpenAlbum({ album, backLabel, onBack }: { album: AlbumEntry; bac
   const notify = useNotify();
   const key = albumKey(album);
   const kind = useMemo(() => kindOf(info), [info]);
-  const view = useMemo(
-    () =>
-      toAlbum({ ...asLibAlbum(album), artist: album.various ? strings.music.variousArtists : album.artist }, tracks, cover, {
-        ...(kind ? { kind: kind.kind } : {}),
-        label: info?.label ? [info.label, info.catalog].filter(Boolean).join(' · ') : undefined,
-        releaseDate: firstOf(info?.first ?? null)?.date,
-      }),
-    [album, tracks, cover, info, kind],
-  );
+  const view = useMemo(() => {
+    const whole = toAlbum({ ...asLibAlbum(album), artist: album.various ? strings.music.variousArtists : album.artist }, tracks, cover, {
+      ...(kind ? { kind: kind.kind } : {}),
+      label: info?.label ? [info.label, info.catalog].filter(Boolean).join(' · ') : undefined,
+      releaseDate: firstOf(info?.first ?? null)?.date,
+    });
+    // The whole track list (ux.md §6): the songs of the edition that are not here stand in their places, greyed
+    // out, and do not play. A song here with no number stays after the others.
+    const absent = (info?.absent ?? []).map((a) => ({
+      id: `absent:${a.disc}:${a.number}`,
+      title: a.title,
+      artist: a.artist || whole.artist,
+      album: whole.title,
+      duration: a.secs ?? 0,
+      number: a.number,
+      disc: a.disc,
+      cover,
+      unavailable: strings.album.notHere,
+    }));
+    if (absent.length === 0) return whole;
+    const at = (t: { disc?: number; number?: number }) => (t.disc ?? 1) * 10_000 + (t.number ?? 9_999);
+    return { ...whole, tracks: [...whole.tracks, ...absent].sort((a, b) => at(a) - at(b)) };
+  }, [album, tracks, cover, info, kind]);
   // The design system names four kinds: the word for this one ("Live album", "Soundtrack") is said in its place.
-  const kindWords = useMemo(() => (kind ? { album: kind.word, ep: kind.word, single: kind.word, compilation: kind.word } : undefined), [kind]);
+  // The header's words: the album's kind as MusicBrainz names it, and "3 of 12 songs" when the songs that are not
+  // here are listed with the others.
+  const kindWords = useMemo(() => {
+    const part = view.tracks.length > tracks.length ? strings.album.part(tracks.length, view.tracks.length) : '';
+    if (!kind && !part) return undefined;
+    return { ...(kind ? { album: kind.word, ep: kind.word, single: kind.word, compilation: kind.word } : {}), ...(part ? { songOne: part, songOther: part } : {}) };
+  }, [kind, view, tracks]);
   const playingHere = playback.current != null && tracks.some((t) => t.id === playback.current?.id);
   const lookup = album.lookup;
   const target: AlbumTarget | null = lookup ? { key: lookup, ...(album.various ? { title: album.title, artist: '' } : searchOf(album.title, album.artist)) } : null;
@@ -259,7 +286,11 @@ export function OpenAlbum({ album, backLabel, onBack }: { album: AlbumEntry; bac
               listed && creditLines(listed).length > 0
                 ? [{ key: 'credits', label: strings.album.credits.open, icon: <IconInfo size={16} />, onSelect: () => setCrediting({ title: song?.title ?? t.title, listed }) }]
                 : [];
-            return song ? [...queueThem([song]), ...addTo([song.path]), ...credits] : [];
+            // "Files…" for a song the library holds more than once: which copy plays, and where the others are.
+            const others = song ? copiesOf.get(song.id) : undefined;
+            const files: MenuItem[] =
+              song && others?.length ? [{ key: 'files', label: strings.album.files.open, icon: <IconFile size={16} />, onSelect: () => setFiling({ title: song.title, files: [song, ...others] }) }] : [];
+            return song ? [...queueThem([song]), ...addTo([song.path]), ...credits, ...files] : [];
           }}
         />
       </LabelsProvider>
@@ -267,6 +298,7 @@ export function OpenAlbum({ album, backLabel, onBack }: { album: AlbumEntry; bac
       <AlbumMatchDialog target={finding} onClose={() => setFinding(null)} />
       <EditionDialog target={editing} onClose={() => setEditing(null)} />
       <CreditsDialog target={crediting} onClose={() => setCrediting(null)} />
+      <SongFilesDialog target={filing} onClose={() => setFiling(null)} />
     </div>
   );
 }
@@ -274,6 +306,8 @@ export function OpenAlbum({ album, backLabel, onBack }: { album: AlbumEntry; bac
 /** An artist's page: who it is, Play and Shuffle, their albums, then their songs that have no album. */
 function OpenArtist({ artist, onOpenAlbum, onBack }: { artist: ArtistEntry; onOpenAlbum: (id: string) => void; onBack: () => void }) {
   const playback = usePlayback();
+  // With the songs of albums too little of which is here, the list is more than "Songs without an album".
+  const looseLabel = artist.loose.some((t) => t.album.trim()) ? strings.music.otherSongs : strings.music.noAlbum;
   const albums = useMemo(() => [...artist.albums].sort((a, b) => (a.year ?? 9999) - (b.year ?? 9999) || a.title.localeCompare(b.title)), [artist]);
   const all = useMemo(() => [...albums.flatMap((a) => a.tracks), ...artist.loose], [albums, artist]);
   return (
@@ -306,9 +340,9 @@ function OpenArtist({ artist, onOpenAlbum, onBack }: { artist: ArtistEntry; onOp
         </section>
       )}
       {artist.loose.length > 0 && (
-        <section className="mp-section" aria-label={strings.music.noAlbum}>
-          <h3 className="mp-heading-sm">{strings.music.noAlbum}</h3>
-          <SongsList songs={artist.loose} label={strings.music.noAlbum} />
+        <section className="mp-section" aria-label={looseLabel}>
+          <h3 className="mp-heading-sm">{looseLabel}</h3>
+          <SongsList songs={artist.loose} label={looseLabel} />
         </section>
       )}
     </div>
@@ -329,7 +363,8 @@ export function MusicPage({ library }: { library: Library }) {
   const sort = MUSIC_SORTS.includes(sorts[view]) ? sorts[view] : 'az';
   // The history is only read once something asks for it: the "Recently played" order.
   const history = useHistory(sort === 'played');
-  const index = useMemo(() => buildMusic({ tracks: library.tracks, albums: library.albums }), [library.tracks, library.albums]);
+  const { albumShare } = useSettings();
+  const index = useMemo(() => buildMusic({ tracks: library.tracks, albums: library.albums }, albumShare), [library.tracks, library.albums, albumShare]);
   const found = useMemo(() => searchMusic(index, query), [index, query]);
   const songs = useMemo(() => sortSongs(found.songs, sort, history), [found, sort, history]);
   const albums = useMemo(() => sortAlbums(found.albums, sort, history), [found, sort, history]);
@@ -386,7 +421,7 @@ export function MusicPage({ library }: { library: Library }) {
     const album = index.albums.find((a) => a.id === top.id);
     const from = opened.at(-2);
     const artist = from?.kind === 'artist' ? index.artists.find((a) => a.id === from.id) : undefined;
-    if (album) return <OpenAlbum key={album.id} album={album} backLabel={artist ? artistName(artist.name) : strings.music.allAlbums} onBack={back} />;
+    if (album) return <OpenAlbum key={album.id} album={album} backLabel={artist ? artistName(artist.name) : strings.music.allAlbums} onBack={back} copiesOf={index.copiesOf} />;
   }
   if (top?.kind === 'artist') {
     const artist = index.artists.find((a) => a.id === top.id);

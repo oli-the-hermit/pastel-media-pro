@@ -20,8 +20,9 @@ pub struct MusicTags {
 /// Keeps what a song's tags say, and that they were read.
 pub fn keep(conn: &Connection, file_id: i64, tags: &TrackTags) -> rusqlite::Result<()> {
     conn.execute(
-        "UPDATE tracks SET genre = ?2, compilation = ?3, label = ?4, mb_release = ?5, mb_group = ?6, mb_artist = ?7, mb_recording = ?8, mb_track = ?9, tags_read = 1 WHERE file_id = ?1",
-        params![file_id, tags.genre, tags.compilation, tags.label, tags.mb_release, tags.mb_group, tags.mb_artist, tags.mb_recording, tags.mb_track],
+        "UPDATE tracks SET genre = ?2, compilation = ?3, label = ?4, mb_release = ?5, mb_group = ?6, mb_artist = ?7, mb_recording = ?8, mb_track = ?9, tags_read = 1,
+                           bitrate = ?10, sample_rate = ?11, bit_depth = ?12, quality_read = 1 WHERE file_id = ?1",
+        params![file_id, tags.genre, tags.compilation, tags.label, tags.mb_release, tags.mb_group, tags.mb_artist, tags.mb_recording, tags.mb_track, tags.kbps, tags.sample_rate, tags.bit_depth],
     )
     .map(|_| ())
 }
@@ -30,7 +31,7 @@ pub fn keep(conn: &Connection, file_id: i64, tags: &TrackTags) -> rusqlite::Resu
 fn unread(conn: &Connection, after: i64) -> Vec<(i64, String)> {
     conn.prepare(
         "SELECT f.id, f.path FROM tracks t JOIN files f ON f.id = t.file_id
-         WHERE t.tags_read = 0 AND f.missing = 0 AND f.removed_at IS NULL AND f.id > ?1 ORDER BY f.id LIMIT 100",
+         WHERE (t.tags_read = 0 OR t.quality_read = 0) AND f.missing = 0 AND f.removed_at IS NULL AND f.id > ?1 ORDER BY f.id LIMIT 100",
     )
     .and_then(|mut st| st.query_map([after], |r| Ok((r.get(0)?, r.get(1)?))).map(|m| m.flatten().collect()))
     .unwrap_or_default()

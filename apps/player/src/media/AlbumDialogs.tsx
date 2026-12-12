@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ActionRow, Button, EmptyState, FactList, Field, FormActions, FormHint, IconMusic, ListRow, Modal, ModalForm, Select, TextInput } from '@pastel-studio/react';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
+import type { LibTrack } from './library';
 import { albumEditions, creditLines, editionLine, kindOf, lookupFailure, searchAlbums, setAlbumEdition, setAlbumMatch, type AlbumCandidate, type Edition, type Listed } from './musicLookup';
 import { Problem } from './Problem';
 
@@ -154,6 +155,37 @@ export function CreditsDialog({ target, onClose }: { target: CreditsTarget | nul
         <ModalForm as="div">
           <FactList facts={creditLines(target.listed).map(([label, value]) => ({ label, value }))} />
           <FormHint>{w.from}</FormHint>
+        </ModalForm>
+      ) : undefined}
+    </Modal>
+  );
+}
+
+/** What "Files…" is asked about: a song that is in the library more than once, the copy that plays first. */
+export interface SongFilesTarget {
+  title: string;
+  files: LibTrack[];
+}
+
+/** A file in a line: its format, then that it keeps every bit or else its bitrate (which says nothing of a lossless file). */
+function quality(file: LibTrack): string {
+  const w = strings.album.files;
+  const format = /\.([a-z0-9]+)$/i.exec(file.path)?.[1].toUpperCase() ?? '';
+  return [format, file.lossless ? w.lossless : file.kbps ? w.kbps(file.kbps) : '', file.missing ? w.missing : ''].filter(Boolean).join(' · ');
+}
+
+/** A path as people know it: without the prefix Windows puts before a long one. */
+const shownPath = (path: string) => path.replace(/^\\\\\?\\/, '');
+
+/** "Files…": every copy the library holds of a song, the one that plays first (ux.md §6). Nothing is changed here. */
+export function SongFilesDialog({ target, onClose }: { target: SongFilesTarget | null; onClose: () => void }) {
+  const w = strings.album.files;
+  return (
+    <Modal isOpen={target !== null} title={target ? w.title(target.title) : ''} onClose={onClose} dismissible wide>
+      {target ? (
+        <ModalForm as="div">
+          <FactList facts={target.files.map((file, i) => ({ label: i === 0 ? w.plays : w.copy(i + 1), value: [quality(file), shownPath(file.path)] }))} />
+          <FormHint>{w.hint}</FormHint>
         </ModalForm>
       ) : undefined}
     </Modal>

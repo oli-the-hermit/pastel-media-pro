@@ -200,9 +200,14 @@ fn with_genres(ctx: &Ctx, mut album: Album, want_genres: bool) -> Result<Album, 
     Ok(album)
 }
 
-/// Keeps an album and the edition taken for it, and writes down how it was found.
+/// Keeps an album and the edition taken for it, and writes down how it was found. A person's own pick is kept even
+/// when its genres could not be asked for: they waited for it, and the genres come when it is brought up to date.
 fn keep(ctx: &Ctx, key: &str, release: &Release, want_genres: bool, n: Note) -> Result<Kept, Failure> {
-    let album = with_genres(ctx, release.album.clone(), want_genres)?;
+    let album = match with_genres(ctx, release.album.clone(), want_genres) {
+        Ok(album) => album,
+        Err(_) if n.state == "chosen" => Album { genres: doc::<Album>(ctx.conn, "group", &release.album.id).map(|a| a.genres).unwrap_or_default(), ..release.album.clone() },
+        Err(e) => return Err(e),
+    };
     keep_doc(ctx.conn, "group", &album.id, &album);
     keep_doc(ctx.conn, "release", &release.edition.id, release);
     note(ctx.conn, key, Note { external: Some(&album.id), edition: Some(&release.edition.id), ..n });
@@ -348,7 +353,17 @@ pub fn credits_again(ctx: &Ctx, key: &str) -> Result<Kept, Failure> {
 
 /// "Find it…": the person picked this album of MusicBrainz's. It is fetched before anything is changed.
 pub fn rematch(ctx: &Ctx, key: &str, mine: &Mine, group: &str, want_genres: bool) -> Result<Kept, Failure> {
-    let release = edition_of(ctx, group, None, mine)?.ok_or(Failure::NotFound)?;
+    // Its editions, when a try a moment ago got as far as them, are not asked for again.
+    let kept = doc::<Vec<Edition>>(ctx.conn, "editions", group).filter(|e| !e.is_empty());
+    let release = match kept.as_deref().and_then(|editions| music_score::pick(mine, editions)) {
+        Some(e) => match ctx.mb.release(&e.id) {
+            Ok(r) => Some(r),
+            Err(Failure::NotFound) => edition_of(ctx, group, None, mine)?,
+            Err(e) => return Err(e),
+        },
+        None => edition_of(ctx, group, None, mine)?,
+    }
+    .ok_or(Failure::NotFound)?;
     choose(ctx.conn, key, Some(group)).map_err(stored)?;
     keep(ctx, key, &release, want_genres, Note { state: "chosen", external: None, edition: None, score: None, reasons: vec![], look: false })
 }
@@ -435,6 +450,20 @@ pub struct Listed {
     pub credits: Credits,
 }
 
+/// A song of the edition's track list that is not here.
+#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Absent {
+    pub disc: u32,
+    /// Its place on its disc, counted from 1.
+    pub number: u32,
+    pub title: String,
+    /// Seconds, when the track list says.
+    pub secs: Option<u32>,
+    /// Its artists as the track list credits them: "Joni Mitchell, James Taylor".
+    pub artist: String,
+}
+
 /// What is known of one album beyond its songs.
 #[derive(Serialize, Debug, Default, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -469,6 +498,10 @@ pub struct AlbumInfo {
     pub songs: u32,
     /// Its songs here that are on the edition's track list, with what the list says of them.
     pub listed: Vec<Listed>,
+    /// The songs of the edition's track list that are not here, in its order: the album's page shows them greyed
+    /// out. None for a match that still wants a look, or when fewer than half of the songs here are on that list
+    /// (another edition, another language: the list would only repeat them under other names).
+    pub absent: Vec<Absent>,
     /// Albums are looked up, and this one may be: "Look up my music" is on and its folder's switch too.
     pub on: bool,
 }
@@ -505,7 +538,24 @@ pub fn info(conn: &Connection, key: &str, own: &Own) -> AlbumInfo {
             }
         }
         let mine: Vec<MySong> = own.tracks.iter().map(|t| t.1.clone()).collect();
-        info.listed = music_score::fit(&mine, &release)
+        let fits = music_score::fit(&mine, &release);
+        let here: HashSet<usize> = fits.iter().flatten().copied().collect();
+        if !info.look && !here.is_empty() && here.len() * 2 >= own.tracks.len() {
+            info.absent = release
+                .songs
+                .iter()
+                .enumerate()
+                .filter(|(at, _)| !here.contains(at))
+                .map(|(_, s)| Absent {
+                    disc: s.disc,
+                    number: s.position,
+                    title: s.title.clone(),
+                    secs: s.length.map(|l| (l as f64 / 1000.0).round() as u32),
+                    artist: s.artists.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", "),
+                })
+                .collect();
+        }
+        info.listed = fits
             .into_iter()
             .zip(&own.tracks)
             .filter_map(|(at, (track, _))| {
@@ -557,6 +607,29 @@ pub fn places(conn: &Connection, albums: &[(String, Vec<(String, MySong)>)]) -> 
         }
     }
     out
+}
+
+/// The matches that are sure: a person's own pick, or one found by itself that does not want a look (or was
+/// looked at and said to be right).
+const SURE: &str = "(l.state = 'chosen' OR (l.state = 'matched' AND (l.look = 0 OR l.seen_ok = 1)))";
+
+/// The album of MusicBrainz's each album here was matched with, by key, for the matches that are sure: albums
+/// that share one are one album (`library::merge_matched`).
+pub fn sure_groups(conn: &Connection) -> HashMap<String, String> {
+    conn.prepare(&format!("SELECT l.key, l.external_id FROM music_lookups l WHERE l.kind = 'album' AND l.external_id IS NOT NULL AND {SURE}"))
+        .and_then(|mut st| st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect())
+        .unwrap_or_default()
+}
+
+/// How many songs the edition each album was matched with holds, by key, for the matches that are sure.
+pub fn edition_sizes(conn: &Connection) -> HashMap<String, u32> {
+    conn.prepare(&format!(
+        "SELECT l.key, (SELECT sum(value) FROM json_each(d.json, '$.edition.discs'))
+         FROM music_lookups l JOIN music_docs d ON d.kind = 'release' AND d.id = l.edition AND d.lang = ''
+         WHERE l.kind = 'album' AND {SURE}"
+    ))
+    .and_then(|mut st| st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<u32>>(1)?.unwrap_or(0))))?.collect())
+    .unwrap_or_default()
 }
 
 /// The year an album first came out, for the albums that were matched: the library fills an album's year with it
@@ -892,6 +965,57 @@ mod tests {
         assert_eq!((of.state.as_deref(), of.found, of.genres), (Some("removed"), None, vec!["Folk".to_string()]));
         ask_unfound_again(&conn).unwrap();
         assert_eq!(state(&conn, "k").0, "removed");
+    }
+
+    #[test]
+    fn a_refused_request_is_made_again_and_a_pick_is_kept_without_its_genres() {
+        let blue = || group(BLUE, "Blue", joni(), "1971-06-22", "Album", &[]);
+        let genres = format!("/release-group/{BLUE}");
+        let fake = Fake::start(vec![("/release/e1", 503, b"{}".to_vec()), (browse(BLUE).as_str(), 200, body(json!({ "releases": [listed("e1", 10, "1971-06-22")] }))), (genres.as_str(), 503, b"{}".to_vec())]);
+        let (http, conn) = (Http::new(), db::memory());
+        let calls = AtomicUsize::new(0);
+        let pause = || {
+            calls.fetch_add(1, Ordering::SeqCst);
+        };
+        let mb = Mb { http: &http, base: fake.url.clone(), pause: &pause };
+        let ctx = Ctx { conn: &conn, mb: &mb };
+        let me = mine("Joni Mitchell", "Blue", 10);
+        // Refused for coming too fast: asked three times in all, each after its turn, and only then given up
+        assert_eq!(rematch(&ctx, "k", &me, BLUE, true), Err(Failure::Busy(None)));
+        assert_eq!(fake.asked().iter().filter(|a| a.starts_with("/release/e1")).count(), 3);
+        assert_eq!(calls.load(Ordering::SeqCst), 4, "the editions once, the edition three times");
+        assert!(row(&conn, "k").is_none(), "nothing is changed by a pick that could not be fetched");
+        // The next try does not ask for the editions again, and the pick is kept though its genres are refused
+        fake.set("/release/e1", 200, body(release("e1", blue(), 10, 200)));
+        let before = fake.asked().len();
+        assert_eq!(rematch(&ctx, "k", &me, BLUE, true), Ok(Kept::Whole));
+        assert!(fake.asked()[before..].iter().all(|a| !a.starts_with("/release?")), "{:?}", &fake.asked()[before..]);
+        assert_eq!(state(&conn, "k").0, "chosen");
+        assert_eq!(info(&conn, "k", &Own::default()).found.as_deref(), Some("Blue"));
+        // A lookup in the background still waits for its genres
+        assert_eq!(album(&ctx, "other", &me, &TagIds { release: Some("e1".into()), group: None }, true), Err(Failure::Busy(None)));
+    }
+
+    #[test]
+    fn the_songs_of_the_track_list_that_are_not_here_are_told() {
+        let blue = || group(BLUE, "Blue", joni(), "1971-06-22", "Album", &[]);
+        let fake = Fake::start(vec![("/release/e1", 200, body(release("e1", blue(), 10, 200)))]);
+        let (http, conn) = (Http::new(), db::memory());
+        let mb = Mb { http: &http, base: fake.url.clone(), pause: &|| {} };
+        let ctx = Ctx { conn: &conn, mb: &mb };
+        let me = mine("Joni Mitchell", "Blue", 3);
+        assert_eq!(album(&ctx, "k", &me, &TagIds { release: Some("e1".into()), group: None }, false), Ok(Kept::Whole));
+        let own = |songs: &[MySong]| Own { songs: songs.len(), tracks: songs.iter().enumerate().map(|(i, s)| (format!("t{i}"), s.clone())).collect(), ..Default::default() };
+        let of = info(&conn, "k", &own(&me.songs));
+        assert_eq!(of.absent.len(), 7);
+        assert_eq!(of.absent[0], Absent { disc: 1, number: 4, title: "Song 4".into(), secs: Some(200), artist: String::new() });
+        // Songs that are mostly not on that list (another edition, another language): the list would only repeat them
+        let others: Vec<MySong> = (1..=3).map(|n| MySong { title: format!("Chanson {n}"), secs: 100.0, ..Default::default() }).collect();
+        assert_eq!(info(&conn, "k", &own(&others)).absent, vec![]);
+        // What the library asks: which album it is, and how many songs it has. Not of a match that wants a look
+        assert_eq!((sure_groups(&conn).get("k").map(String::as_str), edition_sizes(&conn).get("k").copied()), (Some(BLUE), Some(10)));
+        conn.execute("UPDATE music_lookups SET look = 1 WHERE key = 'k'", []).unwrap();
+        assert!(sure_groups(&conn).is_empty() && edition_sizes(&conn).is_empty() && info(&conn, "k", &own(&me.songs)).absent.is_empty());
     }
 
     #[test]

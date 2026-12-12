@@ -30,7 +30,7 @@ pub(crate) const FOLDER_COVERS: &[&str] = &["cover.jpg", "folder.jpg", "front.jp
 /// How many of an album's songs are opened to look for its cover.
 pub(crate) const COVER_FILES: usize = 3;
 
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct LibTrack {
     pub id: String,
@@ -49,6 +49,29 @@ pub struct LibTrack {
     pub added_at: i64,
     /// The file isn't where the library has it ("Can't find this file").
     pub missing: bool,
+    /// Its audio's bitrate in kbit/s, as the file says, or worked out from its size while it was not read yet; 0
+    /// when not known.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub kbps: u32,
+    /// It keeps every bit (FLAC, WAV, Apple Lossless…).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub lossless: bool,
+    /// A lossless file's bit depth and sample rate, to tell two of them apart; 0 when not known.
+    #[serde(skip)]
+    pub bit_depth: u8,
+    #[serde(skip)]
+    pub sample_rate: u32,
+    /// The song is in the library more than once and this is not the copy that shows and plays (`albums.rs`): the
+    /// id of the one that is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub copy_of: Option<String>,
+    /// How many other copies of it the library holds.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub copies: u32,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 #[derive(Serialize, Clone)]
@@ -61,7 +84,15 @@ pub struct LibAlbum {
     pub title: String,
     pub artist: String,
     pub year: Option<u32>,
+    /// Its songs that show, in order: one of each (`albums::one_of_each`).
     pub track_ids: Vec<String>,
+    /// How many songs the album has: those of the edition it was matched with, else the highest number its files
+    /// name; nothing when that is not known.
+    pub total: Option<u32>,
+    /// The keys of the albums that were made one with this one because they were matched with the same album
+    /// (`merge_matched`): what is kept about them stays.
+    #[serde(skip)]
+    pub also: Vec<String>,
 }
 
 #[derive(Serialize, Clone, Debug, Default)]
@@ -550,12 +581,14 @@ fn track_from_name(path: &Path) -> Option<(LibTrack, String)> {
         return None;
     }
     let stem = path.file_stem()?.to_string_lossy().to_string();
-    let digits: String = stem.chars().take_while(|c| c.is_ascii_digit()).collect();
-    let after = &stem[digits.len()..];
-    let rest = after.trim_start_matches([' ', '-', '.', '_']);
-    // "07 - Title", "07. Title", "07 Title"; not "99 Luftballons"
-    let marked = after.trim_start().starts_with(['-', '.', '_']) || (digits.starts_with('0') && after.starts_with(' '));
-    let (number, title) = if (1..=3).contains(&digits.len()) && marked && !rest.is_empty() { (digits.parse().ok(), rest.to_string()) } else { (None, stem.clone()) };
+    // "07 - Title", "07. Title", "07 Title", "1-07 Title"; not "99 Luftballons"
+    let (disc, number, title) = match crate::albums::number_in_name(&stem) {
+        Some((disc, number, rest)) => (disc, Some(number), rest.to_string()),
+        None => (None, None, stem.clone()),
+    };
+    let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    let duration = mp3_seconds(path).unwrap_or(0.0);
+    let kbps = crate::albums::estimated_kbps(size, duration);
     let album = path.parent().and_then(|d| d.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let track = LibTrack {
         id: String::new(),
@@ -563,13 +596,16 @@ fn track_from_name(path: &Path) -> Option<(LibTrack, String)> {
         artist: String::new(),
         album,
         number,
-        disc: None,
+        disc,
         year: None,
-        duration: mp3_seconds(path).unwrap_or(0.0),
+        duration,
         path: path.to_string_lossy().to_string(),
         unplayable: false,
         added_at: 0,
         missing: false,
+        kbps,
+        lossless: crate::albums::lossless(&path.to_string_lossy(), 0, kbps),
+        ..Default::default()
     };
     Some((track, String::new()))
 }
@@ -589,6 +625,11 @@ pub struct TrackTags {
     pub mb_artist: Option<String>,
     pub mb_recording: Option<String>,
     pub mb_track: Option<String>,
+    /// How good a copy the file is (migration 024): its audio's bitrate in kbit/s, its sample rate in Hz, and a
+    /// lossless file's bit depth.
+    pub kbps: Option<u32>,
+    pub sample_rate: Option<u32>,
+    pub bit_depth: Option<u8>,
 }
 
 /// Whether a text is one of MusicBrainz's ids: 36 characters, hex digits in five groups.
@@ -613,6 +654,9 @@ fn track_tags(tf: &TaggedFile) -> TrackTags {
         mb_artist: id(tag_text(tf, |t| t.get_string(ItemKey::MusicBrainzReleaseArtistId))).or_else(|| id(tag_text(tf, |t| t.get_string(ItemKey::MusicBrainzArtistId)))),
         mb_recording: id(tag_text(tf, |t| t.get_string(ItemKey::MusicBrainzRecordingId))),
         mb_track: id(tag_text(tf, |t| t.get_string(ItemKey::MusicBrainzTrackId))),
+        kbps: tf.properties().audio_bitrate().filter(|k| *k > 0),
+        sample_rate: tf.properties().sample_rate().filter(|r| *r > 0),
+        bit_depth: tf.properties().bit_depth().filter(|b| *b > 0),
     }
 }
 
@@ -637,6 +681,8 @@ pub(crate) fn read_track_full(path: &Path) -> Option<(LibTrack, String, TrackTag
     let title = Some(text(&tf, |t| t.title().map(|s| s.to_string()))).filter(|s| !s.is_empty()).unwrap_or(stem);
     let album_artist = text(&tf, |t| t.get_string(ItemKey::AlbumArtist).map(String::from));
     let artist = text(&tf, |t| t.artist().map(|s| s.to_string()));
+    let tags = track_tags(&tf);
+    let (kbps, bit_depth) = (tags.kbps.unwrap_or(0), tags.bit_depth.unwrap_or(0));
     let track = LibTrack {
         id: String::new(),
         title,
@@ -650,8 +696,13 @@ pub(crate) fn read_track_full(path: &Path) -> Option<(LibTrack, String, TrackTag
         unplayable,
         added_at: 0,
         missing: false,
+        kbps,
+        lossless: crate::albums::lossless(&path.to_string_lossy(), bit_depth, kbps),
+        bit_depth,
+        sample_rate: tags.sample_rate.unwrap_or(0),
+        ..Default::default()
     };
-    Some((track, if album_artist.is_empty() { artist } else { album_artist }, track_tags(&tf)))
+    Some((track, if album_artist.is_empty() { artist } else { album_artist }, tags))
 }
 
 /// A video as the pages group it: movie or episode, and for an episode the show's folder (above a season folder)
@@ -667,14 +718,22 @@ pub struct VideoEntry {
     pub series_key: Option<String>,
 }
 
-/// Songs into albums (by album artist, or artist, and album title; songs without an album share one), videos into
+/// Songs into albums (by album artist, or artist, and album title, each read loosely and the title without its
+/// edition's words, so the same album twice is one album; songs without an album share one), and of each album's
+/// files that are the same song one shows (`albums.rs`). Videos into
 /// films and series (by the show's folder, or else by their title compared loosely, `parse::series_key`). Ids that
 /// are already set are kept (the database's); the others are numbered.
 pub fn assemble(roots: Vec<String>, audio: Vec<(LibTrack, String)>, mut videos: Vec<VideoEntry>) -> (Library, HashMap<String, Vec<PathBuf>>) {
     settle_folders(&mut videos);
     let mut groups: BTreeMap<(String, String), Vec<LibTrack>> = BTreeMap::new();
-    for (t, album_artist) in audio {
-        groups.entry((album_artist.to_lowercase(), t.album.to_lowercase())).or_default().push(t);
+    for (mut t, album_artist) in audio {
+        // A song whose tags give no number takes the one its file name starts with.
+        if t.number.is_none() {
+            if let Some((disc, number, _)) = Path::new(&t.path).file_stem().and_then(|s| s.to_str()).and_then(crate::albums::number_in_name) {
+                (t.number, t.disc) = (Some(number), t.disc.or(disc));
+            }
+        }
+        groups.entry((crate::albums::name_key(&album_artist), crate::albums::album_key(&t.album))).or_default().push(t);
     }
     let (mut lib, mut sources) = (Library { roots, ..Default::default() }, HashMap::new());
     // A compilation's songs carry their own artists and often no album artist, which made one album per artist.
@@ -700,21 +759,22 @@ pub fn assemble(roots: Vec<String>, audio: Vec<(LibTrack, String)>, mut videos: 
         }
     }
     for (i, (mut tracks, compilation)) in merged.into_iter().enumerate() {
-        tracks.sort_by(|a, b| (a.disc, a.number, &a.path).cmp(&(b.disc, b.number, &b.path)));
+        tracks.sort_by_cached_key(crate::albums::place);
         let id = format!("a{i}");
+        for (j, t) in tracks.iter_mut().enumerate().filter(|(_, t)| t.id.is_empty()) {
+            t.id = format!("{id}t{j}");
+        }
         let first = &tracks[0];
         let several = tracks.iter().any(|t| !t.artist.eq_ignore_ascii_case(&first.artist));
         let artist = if compilation && several { String::new() } else { tracks.iter().map(|t| t.artist.clone()).find(|a| !a.is_empty()).unwrap_or_default() };
-        let mut album = LibAlbum { id: id.clone(), key: crate::music_lookup::key(&artist, &first.album), title: first.album.clone(), artist, year: tracks.iter().find_map(|t| t.year), track_ids: vec![] };
+        // The title its files agree on, else the one without an edition's words ("Blue", not "Blue (Deluxe Edition)").
+        let title = if tracks.iter().all(|t| t.album.eq_ignore_ascii_case(&first.album)) { first.album.clone() } else { crate::albums::album_plain(&first.album) };
+        let untitled = title.trim().is_empty();
+        let track_ids = crate::albums::one_of_each(&mut tracks.iter_mut().collect::<Vec<_>>(), untitled);
+        let year = tracks.iter().filter(|t| t.copy_of.is_none()).find_map(|t| t.year);
         sources.insert(id.clone(), tracks.iter().map(|t| PathBuf::from(&t.path)).collect::<Vec<_>>());
-        for (j, mut t) in tracks.into_iter().enumerate() {
-            if t.id.is_empty() {
-                t.id = format!("{id}t{j}");
-            }
-            album.track_ids.push(t.id.clone());
-            lib.tracks.push(t);
-        }
-        lib.albums.push(album);
+        lib.albums.push(LibAlbum { id, key: crate::music_lookup::key(&artist, &title), title, artist, year, track_ids, total: None, also: vec![] });
+        lib.tracks.extend(tracks);
     }
 
     #[derive(Default)]
@@ -967,13 +1027,23 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
     let audio = conn
         .prepare(
             "SELECT f.id, f.path, t.title, t.artist, t.album_artist, t.album, t.track_no, t.disc_no, t.year, t.duration_ms, t.problem, f.added_at,
-                    f.missing, f.place_id
+                    f.missing, f.place_id, t.bitrate, t.sample_rate, t.bit_depth, f.size
              FROM tracks t JOIN files f ON f.id = t.file_id WHERE f.removed_at IS NULL",
         )?
         .query_map([], |r| {
             let path: String = r.get(1)?;
+            let duration = r.get::<_, i64>(9)? as f64 / 1000.0;
+            let bit_depth = r.get::<_, Option<u8>>(16)?.unwrap_or(0);
+            // The file's own bitrate; while it was not read yet, the one its size and length give.
+            let kbps = r.get::<_, Option<u32>>(14)?.unwrap_or_else(|| crate::albums::estimated_kbps(r.get::<_, i64>(17).unwrap_or(0).max(0) as u64, duration));
             Ok((
                 LibTrack {
+                    kbps,
+                    lossless: crate::albums::lossless(&path, bit_depth, kbps),
+                    bit_depth,
+                    sample_rate: r.get::<_, Option<u32>>(15)?.unwrap_or(0),
+                    copy_of: None,
+                    copies: 0,
                     id: format!("t{}", r.get::<_, i64>(0)?),
                     missing: gone(r.get(12)?, r.get(13)?, &path),
                     path,
@@ -983,7 +1053,7 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
                     number: r.get(6)?,
                     disc: r.get(7)?,
                     year: r.get(8)?,
-                    duration: r.get::<_, i64>(9)? as f64 / 1000.0,
+                    duration,
                     unplayable: r.get::<_, Option<String>>(10)?.is_some(),
                     added_at: r.get(11)?,
                 },
@@ -1115,7 +1185,8 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    let (mut lib, sources) = assemble(roots, audio, videos);
+    let (mut lib, mut sources) = assemble(roots, audio, videos);
+    merge_matched(conn, &mut lib, &mut sources);
     describe_series(conn, &mut lib.series)?;
     let parts = part_sets(conn)?;
     let same = same_film(conn, &parts)?;
@@ -1147,6 +1218,7 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
         }
     }
     fill_places(conn, &mut lib);
+    fill_totals(conn, &mut lib);
     lib.scan_ms = started.elapsed().as_millis() as u64;
     Ok((lib, sources))
 }
@@ -1179,8 +1251,62 @@ fn fill_places(conn: &Connection, lib: &mut Library) {
         t.disc = t.disc.or(place.disc);
     }
     for a in lib.albums.iter_mut().filter(|a| a.track_ids.iter().any(|id| places.contains_key(id))) {
-        let order = |id: &String| at.get(id).map(|i| (lib.tracks[*i].disc, lib.tracks[*i].number, lib.tracks[*i].path.clone()));
-        a.track_ids.sort_by_key(order);
+        a.track_ids.sort_by_cached_key(|id| at.get(id).map(|i| crate::albums::place(&lib.tracks[*i])));
+    }
+}
+
+/// Albums that were matched with the same album of MusicBrainz's are one album (ux.md §6, revision 2026-12-11):
+/// the one with the most songs takes the others' songs, one of each. Only matches that are sure; the songs
+/// without an album are never part of it.
+fn merge_matched(conn: &Connection, lib: &mut Library, sources: &mut HashMap<String, Vec<PathBuf>>) {
+    let groups = crate::music_lookup::sure_groups(conn);
+    let mut same: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (i, a) in lib.albums.iter().enumerate().filter(|(_, a)| !a.title.trim().is_empty()) {
+        if let Some(group) = groups.get(&a.key) {
+            same.entry(group.as_str()).or_default().push(i);
+        }
+    }
+    let mut gone: HashSet<usize> = HashSet::new();
+    for mut list in same.into_values().filter(|l| l.len() > 1) {
+        list.sort_by_key(|i| (std::cmp::Reverse(lib.albums[*i].track_ids.len()), *i));
+        let (into, rest) = (list[0], &list[1..]);
+        let shown: HashSet<String> = list.iter().flat_map(|i| lib.albums[*i].track_ids.iter().cloned()).collect();
+        let mut songs: Vec<&mut LibTrack> = lib.tracks.iter_mut().filter(|t| shown.contains(&t.id) || t.copy_of.as_ref().is_some_and(|c| shown.contains(c))).collect();
+        let track_ids = crate::albums::one_of_each(&mut songs, false);
+        let (mut also, mut files, mut year) = (vec![], vec![], None);
+        for i in rest {
+            let other = &lib.albums[*i];
+            also.push(other.key.clone());
+            also.extend(other.also.iter().cloned());
+            files.extend(sources.remove(&other.id).unwrap_or_default());
+            year = year.or(other.year);
+        }
+        let album = &mut lib.albums[into];
+        album.track_ids = track_ids;
+        album.also.extend(also);
+        album.year = album.year.or(year);
+        sources.entry(album.id.clone()).or_default().extend(files);
+        gone.extend(rest.iter().copied());
+    }
+    if !gone.is_empty() {
+        let mut at = 0;
+        lib.albums.retain(|_| {
+            at += 1;
+            !gone.contains(&(at - 1))
+        });
+    }
+}
+
+/// How many songs each album has (`LibAlbum::total`): those of the edition it was matched with, when that match
+/// is sure; else the highest number its files name, on an album of one disc, when that is more than are here. A
+/// number past what a disc holds (99) is not a place on it ("101" for disc 1, song 1): the size stays unknown.
+fn fill_totals(conn: &Connection, lib: &mut Library) {
+    let sizes = crate::music_lookup::edition_sizes(conn);
+    let at: HashMap<&str, &LibTrack> = lib.tracks.iter().map(|t| (t.id.as_str(), t)).collect();
+    for a in lib.albums.iter_mut().filter(|a| !a.title.trim().is_empty()) {
+        let songs: Vec<&LibTrack> = a.track_ids.iter().filter_map(|id| at.get(id.as_str()).copied()).collect();
+        let named = Some(songs.iter().filter_map(|t| t.number).max().unwrap_or(0)).filter(|n| *n <= 99 && *n as usize > songs.len() && songs.iter().all(|t| t.disc.unwrap_or(1) == 1));
+        a.total = std::iter::once(&a.key).chain(&a.also).filter_map(|k| sizes.get(k).copied()).max().filter(|n| *n > 0).or(named);
     }
 }
 
@@ -1866,9 +1992,78 @@ mod tests {
     }
 
     #[test]
+    fn the_same_album_twice_is_one_album_and_each_song_shows_once_in_its_best_copy() {
+        let track = |title: &str, album: &str, number: Option<u32>, secs: f64, path: &str, kbps: u32| {
+            let song = LibTrack { title: title.into(), artist: "Joni Mitchell".into(), album: album.into(), number, duration: secs, path: path.into(), kbps, lossless: crate::albums::lossless(path, 0, kbps), ..Default::default() };
+            (song, "Joni Mitchell".to_string())
+        };
+        let (lib, sources) = assemble(
+            vec![],
+            vec![
+                track("All I Want", "Blue", Some(1), 214.0, r"D:\Music\Blue\01 All I Want.mp3", 192),
+                track("Carey", "Blue", Some(4), 182.0, r"D:\Music\Blue\04 Carey.mp3", 192),
+                track("All I Want", "Blue (Deluxe Edition)", Some(1), 215.0, r"D:\Flac\Blue Deluxe\01 All I Want.flac", 900),
+                track("Carey (Demo)", "BLUE (Deluxe Edition)", Some(11), 170.0, r"D:\Flac\Blue Deluxe\11 Carey (Demo).flac", 900),
+                // No number in their tags: the one the file's name starts with, else after the others, by name
+                track("My Old Man", "Blue", None, 213.0, r"D:\Music\Blue\02 - My Old Man.mp3", 192),
+                track("River", "Blue", None, 244.0, r"D:\Music\Blue\river.mp3", 192),
+                track("A Case of You", "Blue", None, 262.0, r"D:\Music\Blue\a case of you.mp3", 192),
+            ],
+            vec![],
+        );
+        assert_eq!(lib.albums.len(), 1);
+        let album = &lib.albums[0];
+        assert_eq!((album.title.as_str(), album.key.as_str()), ("Blue", "joni mitchell|blue"));
+        let shown: Vec<(&str, Option<u32>, bool, u32)> = album.track_ids.iter().map(|id| lib.tracks.iter().find(|t| &t.id == id).unwrap()).map(|t| (t.title.as_str(), t.number, t.lossless, t.copies)).collect();
+        let expected = vec![("All I Want", Some(1), true, 1), ("My Old Man", Some(2), false, 0), ("Carey", Some(4), false, 0), ("Carey (Demo)", Some(11), true, 0), ("A Case of You", None, false, 0), ("River", None, false, 0)];
+        assert_eq!(shown, expected);
+        // The other copy stays in the library, marked, and the cover is looked for in every file
+        let hidden: Vec<&str> = lib.tracks.iter().filter(|t| t.copy_of.is_some()).map(|t| t.path.as_str()).collect();
+        assert_eq!(hidden, [r"D:\Music\Blue\01 All I Want.mp3"]);
+        assert_eq!(sources[&album.id].len(), 7);
+        // An edition that is here alone keeps its name
+        let (lib, _) = assemble(vec![], vec![track("All I Want", "Blue (Deluxe Edition)", Some(1), 215.0, r"D:\Flac\Blue Deluxe\01 All I Want.flac", 900)], vec![]);
+        assert_eq!(lib.albums[0].title, "Blue (Deluxe Edition)");
+    }
+
+    #[test]
+    fn albums_matched_with_the_same_album_are_one_and_an_album_knows_how_many_songs_it_has() {
+        let conn = crate::db::memory();
+        conn.execute_batch(
+            r#"INSERT INTO places(id, path, created_at) VALUES (1, 'D:\M', 1);
+               INSERT INTO files(id, place_id, path, size, mtime, kind, added_at, scanned_at) VALUES
+                 (1, 1, 'D:\M\Blue\01 All I Want.mp3', 5000000, 1, 'audio', 1, 1), (2, 1, 'D:\M\Bleu\01 All I Want.flac', 30000000, 1, 'audio', 2, 1),
+                 (3, 1, 'D:\M\Bleu\04 Carey.flac', 30000000, 1, 'audio', 2, 1), (4, 1, 'D:\M\Court\03 Help Me.mp3', 5000000, 1, 'audio', 1, 1),
+                 (5, 1, 'D:\M\Court\09 Twisted.mp3', 5000000, 1, 'audio', 1, 1);
+               INSERT INTO tracks(file_id, title, artist, album_artist, album, track_no, duration_ms, bitrate) VALUES
+                 (1, 'All I Want', 'Joni Mitchell', 'Joni Mitchell', 'Blue', 1, 214000, 192), (2, 'All I Want', 'Joni Mitchell', 'Joni Mitchell', 'Bleu', 1, 214000, NULL),
+                 (3, 'Carey', 'Joni Mitchell', 'Joni Mitchell', 'Bleu', 4, 182000, NULL), (4, 'Help Me', 'Joni Mitchell', 'Joni Mitchell', 'Court and Spark', 3, 200000, 192),
+                 (5, 'Twisted', 'Joni Mitchell', 'Joni Mitchell', 'Court and Spark', 9, 140000, 192);
+               INSERT INTO music_lookups(kind, key, state, external_id, edition, tried_at, look) VALUES
+                 ('album', 'joni mitchell|blue', 'matched', 'g1', 'e1', 1, 0), ('album', 'joni mitchell|bleu', 'matched', 'g1', 'e1', 1, 0);
+               INSERT INTO music_docs(kind, id, json, fetched_at) VALUES
+                 ('release', 'e1', '{"edition":{"id":"e1","title":"Blue","discs":[10]},"album":{"id":"g1","title":"Blue","artists":[]},"songs":[]}', 1);"#,
+        )
+        .unwrap();
+        let (lib, sources) = from_db(&conn).unwrap();
+        let albums: Vec<(&str, Vec<&str>, Option<u32>, Vec<&str>)> =
+            lib.albums.iter().map(|a| (a.title.as_str(), a.track_ids.iter().map(String::as_str).collect(), a.total, a.also.iter().map(String::as_str).collect())).collect();
+        // The one with the most songs takes the other's; its size is the edition's. An album with no match takes
+        // the highest number its files name
+        assert_eq!(albums, vec![("Bleu", vec!["t2", "t3"], Some(10), vec!["joni mitchell|blue"]), ("Court and Spark", vec!["t4", "t5"], Some(9), vec![])]);
+        let copy = lib.tracks.iter().find(|t| t.id == "t1").unwrap();
+        let best = lib.tracks.iter().find(|t| t.id == "t2").unwrap();
+        assert_eq!((copy.copy_of.as_deref(), copy.kbps, best.copies, best.lossless, best.kbps), (Some("t2"), 192, 1, true, 1121));
+        assert_eq!(sources[&lib.albums[0].id].len(), 3);
+        // A match that still wants a look joins nothing
+        conn.execute("UPDATE music_lookups SET look = 1 WHERE key = 'joni mitchell|blue'", []).unwrap();
+        assert_eq!(from_db(&conn).unwrap().0.albums.len(), 3);
+    }
+
+    #[test]
     fn a_compilation_in_one_folder_is_one_album_with_no_artist_of_its_own() {
         let track = |title: &str, artist: &str, album: &str, path: &str| {
-            (LibTrack { id: String::new(), title: title.into(), artist: artist.into(), album: album.into(), number: None, disc: None, year: None, duration: 1.0, path: path.into(), unplayable: false, added_at: 0, missing: false }, artist.to_string())
+            (LibTrack { id: String::new(), title: title.into(), artist: artist.into(), album: album.into(), number: None, disc: None, year: None, duration: 1.0, path: path.into(), unplayable: false, added_at: 0, missing: false, ..Default::default() }, artist.to_string())
         };
         let (lib, _) = assemble(
             vec![],

@@ -3,6 +3,7 @@
  * database (O16). Read with `useSettings`, which follows changes from any window.
  */
 import { useSyncExternalStore } from 'react';
+import { ALBUM_SHARES, type AlbumShare } from './media/music';
 import { TILE_DEFAULT, tileWidthOf } from './media/tileSize';
 
 /** Where a plain launch opens. A launch with files always opens on the player (D16). */
@@ -30,6 +31,8 @@ export interface Settings {
   offerBigPicture: boolean;
   /** How wide a poster, a cover or a round tile is, in every grid and row (`media/tileSize.ts`). */
   tileWidth: number;
+  /** How much of an album must be in the library for it to show in Albums, in percent; 0 shows every album. */
+  albumShare: AlbumShare;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -43,6 +46,7 @@ export const DEFAULT_SETTINGS: Settings = {
   bigPictureSize: 125,
   offerBigPicture: true,
   tileWidth: TILE_DEFAULT,
+  albumShare: 50,
 };
 
 const KEY = 'pastelmedia_settings';
@@ -71,6 +75,7 @@ function read(): Settings {
       bigPictureSize: BIG_PICTURE_SIZES.includes(saved.bigPictureSize as BigPictureSize) ? (saved.bigPictureSize as BigPictureSize) : DEFAULT_SETTINGS.bigPictureSize,
       offerBigPicture: typeof saved.offerBigPicture === 'boolean' ? saved.offerBigPicture : DEFAULT_SETTINGS.offerBigPicture,
       tileWidth: tileWidthOf(saved.tileWidth),
+      albumShare: ALBUM_SHARES.includes(saved.albumShare as AlbumShare) ? (saved.albumShare as AlbumShare) : DEFAULT_SETTINGS.albumShare,
     };
   } catch {
     return DEFAULT_SETTINGS;

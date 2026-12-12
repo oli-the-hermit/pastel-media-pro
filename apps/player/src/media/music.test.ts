@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Play } from './history';
 import type { LibAlbum, LibTrack } from './library';
-import { NO_ALBUM, buildMusic, fold, searchMusic, sortAlbums, sortArtists, sortSongs, suggestMusic } from './music';
+import { NO_ALBUM, buildMusic, fold, searchMusic, sortAlbums, sortArtists, sortSongs, suggestMusic, tooLittle } from './music';
 
 let n = 0;
 const song = (title: string, artist: string, album: string, addedAt = 0): LibTrack => ({
@@ -56,6 +56,35 @@ describe('Music, as its page lists it', () => {
     expect(marta.songs).toBe(2);
     expect(index.artists.find((a) => a.name === '')?.songs).toBe(1);
     expect(index.artists.find((a) => a.name === 'Aurora Collective')?.songs).toBe(2);
+  });
+
+  it('lists a song that is in the library twice once, and knows its other copies', () => {
+    const flac: LibTrack = { ...song('Carey', 'Joni Mitchell', 'Blue'), copies: 1, lossless: true };
+    const mp3: LibTrack = { ...song('Carey', 'Joni Mitchell', 'Blue'), copyOf: flac.id };
+    const twice = buildMusic({ tracks: [flac, mp3], albums: [album('b', 'Blue', 'Joni Mitchell', [flac])] });
+    expect(twice.songs).toEqual([flac]);
+    expect(twice.albums[0].tracks).toEqual([flac]);
+    expect(twice.copiesOf.get(flac.id)).toEqual([mp3]);
+  });
+
+  it('keeps an album too little of which is here out of Albums, its songs among the artist’s other songs', () => {
+    const help = song('Help Me', 'Joni Mitchell', 'Court and Spark');
+    const want = song('All I Want', 'Joni Mitchell', 'Blue');
+    const carey = song('Carey', 'Joni Mitchell', 'Blue');
+    const lib = { tracks: [help, want, carey], albums: [{ ...album('c', 'Court and Spark', 'Joni Mitchell', [help]), total: 11 }, { ...album('b', 'Blue', 'Joni Mitchell', [want, carey]), total: 4 }] };
+    const half = buildMusic(lib, 50);
+    expect(half.albums.map((x) => [x.title, x.partial])).toEqual([['Court and Spark', true], ['Blue', false]]);
+    // Albums leaves it out; a search still finds it, and its songs are all in Songs
+    expect(names(searchMusic(half, '').albums)).toEqual(['Blue']);
+    expect(names(searchMusic(half, 'court').albums)).toEqual(['Court and Spark']);
+    expect(half.songs).toHaveLength(3);
+    const joni = half.artists[0];
+    expect([names(joni.albums), joni.loose, joni.songs]).toEqual([['Blue'], [help], 3]);
+    // "Every album", "Complete albums only", and an album whose size is not known
+    expect(buildMusic(lib, 0).albums.every((x) => !x.partial)).toBe(true);
+    expect(buildMusic(lib).albums.every((x) => !x.partial)).toBe(true);
+    expect(buildMusic(lib, 100).albums.map((x) => x.partial)).toEqual([true, true]);
+    expect([tooLittle(2, null, 100), tooLittle(2, 4, 50), tooLittle(1, 4, 50), tooLittle(5, 4, 100)]).toEqual([false, false, true, false]);
   });
 
   it('lists a compilation under each artist with a song on it', () => {

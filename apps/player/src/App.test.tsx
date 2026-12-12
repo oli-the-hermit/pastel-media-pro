@@ -167,7 +167,8 @@ describe('App', () => {
     const tabs = Object.values(strings.settings.tabs);
     expect(within(dialog).getAllByRole('tab').map((t) => t.textContent)).toEqual(tabs.map((t) => t.label));
     await user.click(within(dialog).getByRole('tab', { name: strings.settings.tabs.library.label }));
-    expect(within(dialog).getByRole('tabpanel').textContent).toBe(strings.library.browserOnly);
+    // Library: how much of an album must be here for it to show in Albums, then the folders
+    expect(within(dialog).getByRole('tabpanel').textContent).toBe(`${strings.music.albumsShown}${strings.music.albumShares[50]}${strings.music.albumsShownHint}${strings.library.browserOnly}`);
     await user.click(within(dialog).getByRole('tab', { name: strings.settings.tabs.playback.label }));
     expect(within(dialog).getByText(strings.watching.playNext)).toBeTruthy();
     await user.click(within(dialog).getByRole('tab', { name: strings.settings.tabs.transcription.label }));

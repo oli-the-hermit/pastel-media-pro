@@ -4,6 +4,7 @@ import { LibraryFoldersSettings } from '../media/LibraryFolders';
 import { OnlineSettings } from '../media/OnlineSettings';
 import { PrivacySettings } from '../media/PrivacySettings';
 import { StorageSettings } from '../media/StorageSettings';
+import { ALBUM_SHARES, type AlbumShare } from '../media/music';
 import { LANGUAGE_CODES, languageName } from '../media/watching';
 import { BIG_PICTURE_SIZES, updateSettings, useSettings, type BigPictureSize, type StartPage } from '../settings';
 import { strings } from '../strings';
@@ -53,6 +54,20 @@ function GeneralSettings() {
   );
 }
 
+const ALBUM_SHARE_OPTIONS = ALBUM_SHARES.map((share) => ({ value: String(share), label: strings.music.albumShares[share] }));
+
+/** Library, its first part: how much of an album must be here for it to show in Albums (ux.md §6). */
+function AlbumsShownSetting() {
+  const settings = useSettings();
+  return (
+    <div className="mp-settings">
+      <Field label={strings.music.albumsShown} hint={strings.music.albumsShownHint} htmlFor="mp-albums-shown">
+        <Select id="mp-albums-shown" value={String(settings.albumShare)} options={ALBUM_SHARE_OPTIONS} onChange={(share) => updateSettings({ albumShare: Number(share) as AlbumShare })} />
+      </Field>
+    </div>
+  );
+}
+
 const LANGUAGES = LANGUAGE_CODES.map((value) => ({ value, label: languageName(value) })).sort((a, b) => a.label.localeCompare(b.label));
 const AUDIO = [{ value: '', label: strings.watching.ownAudio }, ...LANGUAGES];
 const SUBTITLES = [{ value: '', label: strings.watching.ownSubtitles }, { value: 'off', label: strings.watching.noSubtitles }, ...LANGUAGES];
@@ -93,6 +108,7 @@ export function SettingsView() {
       ) : tab === 'library' ? (
         // The folders, then the pictures kept of what is in them
         <div className="mp-settings-parts">
+          <AlbumsShownSetting />
           <LibraryFoldersSettings />
           <StorageSettings />
         </div>
