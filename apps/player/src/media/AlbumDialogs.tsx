@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { ActionRow, Button, EmptyState, FactList, Field, FormActions, FormHint, IconMusic, ListRow, Modal, ModalForm, Select, TextInput } from '@pastel-studio/react';
+import { IconSearch, IconLayers, ActionRow, Button, EmptyState, FactList, Field, FormActions, FormHint, IconMusic, ListRow, Modal, ModalForm, Select, TextInput } from '@pastel-studio/react';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
+import { Failed, Reading } from './States';
 import type { LibTrack } from './library';
 import { albumEditions, creditLines, editionLine, kindOf, lookupFailure, searchAlbums, setAlbumEdition, setAlbumMatch, type AlbumCandidate, type Edition, type Listed } from './musicLookup';
 import { Problem } from './Problem';
@@ -100,11 +101,11 @@ export function AlbumMatchDialog({ target, onClose }: { target: AlbumTarget | nu
           </form>
           <FormHint>{words.hint}</FormHint>
           {problem ? (
-            <EmptyState size="sm">{problem}</EmptyState>
+            <Failed size="sm">{problem}</Failed>
           ) : found === null ? (
-            <EmptyState size="sm">{busy ? strings.match.searching : ''}</EmptyState>
+            busy ? <Reading size="sm">{strings.match.searching}</Reading> : undefined
           ) : found.length === 0 ? (
-            <EmptyState size="sm">{words.nothing}</EmptyState>
+            <EmptyState size="sm" icon={<IconSearch />} title={words.nothing} />
           ) : (
             <>
               <FormHint role="status">{words.found(found.length)}</FormHint>
@@ -257,11 +258,11 @@ export function EditionDialog({ target, onClose }: { target: EditionTarget | nul
       {target ? (
         <ModalForm as="div">
           {problem ? (
-            <EmptyState size="sm">{problem}</EmptyState>
+            <Failed size="sm">{problem}</Failed>
           ) : editions === null ? (
-            <EmptyState size="sm">{w.reading}</EmptyState>
+            <Reading size="sm">{w.reading}</Reading>
           ) : editions.length === 0 ? (
-            <EmptyState size="sm">{w.nothing}</EmptyState>
+            <EmptyState size="sm" icon={<IconLayers />} title={w.nothing} />
           ) : (
             <Field label={w.label} hint={inUse ? w.inUse(editionLine(inUse)) : undefined} htmlFor="mp-album-edition">
               <Select

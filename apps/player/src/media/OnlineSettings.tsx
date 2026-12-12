@@ -4,6 +4,7 @@ import { isDesktop } from '@pastel-studio/desktop';
 import { useNotify } from '../shell/notify';
 import { LookDialog } from './LookDialog';
 import { strings } from '../strings';
+import { Reading } from './States';
 import {
   lookUpMusicNow, lookUpNow, refreshOnline, setAlbumCovers, setKey, setLanguage, setMusic, setMusicPlace, setPlace, useOnline,
   type MusicStatus, type OnlineStatus, type Service,
@@ -143,7 +144,7 @@ export function OnlineSettings() {
   }, [waiting]);
   const failed = (e: unknown) => notify(strings.online.failed(String(e)), 'error');
   if (!isDesktop()) return <EmptyState>{strings.online.browserOnly}</EmptyState>;
-  if (!status) return <EmptyState>{strings.online.reading}</EmptyState>;
+  if (!status) return <Reading>{strings.online.reading}</Reading>;
   return (
     <div className="mp-settings">
       <p className="mp-online-privacy">{strings.online.privacy}</p>

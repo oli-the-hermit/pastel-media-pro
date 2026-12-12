@@ -1,16 +1,19 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Button, EmptyState, Field, FieldLock, FormActions, FormRow, ListPickerPanel, Modal, ModalForm, Tabs, TextArea, TextInput } from '@pastel-studio/react';
+import { Button, Field, FieldLock, FormActions, FormRow, ListPickerPanel, Modal, ModalForm, Tabs, TextArea, TextInput } from '@pastel-studio/react';
+import { isDesktop } from '@pastel-studio/desktop';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
+import { Failed, Reading } from './States';
 import { editGet, editSave, type EditChange, type EditState, type EditWhat } from './corrections';
+import { FileInfo } from './DetailsDialog';
 import type { LibSeries, LibVideo } from './library';
 import { MarkForm, SeriesMarkForm } from './MarkDialog';
 import { categoryName, isClip } from './streaming';
 import { Problem } from './Problem';
 import { FilesForm } from './VersionsDialog';
 
-/** Edit details' tabs: what is shown of the title, what it is, and its files. */
-export type EditTab = 'details' | 'type' | 'files';
+/** Edit details' tabs: what is shown of the title, what it is, its files, and what is read from its file. */
+export type EditTab = 'details' | 'type' | 'files' | 'info';
 
 /** A title to edit, with what it is called (shown under the dialog's name). */
 export interface EditTarget extends EditWhat {
@@ -18,7 +21,7 @@ export interface EditTarget extends EditWhat {
   /**
    * The file the title is (a film, a clip, an episode with its series): Type says what that file is and where it
    * belongs, and Files lists the files of `title` (the film or the episode whichever of its copies is shown; the
-   * file itself when it is left out). A clip has no Files.
+   * file itself when it is left out). A clip has no Files. File info is said of `video`, the copy that is shown.
    */
   file?: { video: LibVideo; series?: LibSeries; title?: LibVideo };
   /** A whole series: Type is said of all its episodes at once. */
@@ -27,10 +30,18 @@ export interface EditTarget extends EditWhat {
   tab?: EditTab;
 }
 
-/** The tabs a title has (ux.md §6, revision 2026-12-11, afternoon): the same for every title of its kind. */
+/**
+ * The tabs a title has (ux.md §6, revisions of 2026-12-11, afternoon, and 2026-12-12, night): the same for every
+ * title of its kind. File info is read from the file by the desktop app, so a page in a browser has none.
+ */
 function tabsOf(target: EditTarget): EditTab[] {
   const { file, series } = target;
-  return ['details', ...(file || series ? (['type'] as const) : []), ...(file && !isClip(file.title ?? file.video) ? (['files'] as const) : [])];
+  return [
+    'details',
+    ...(file || series ? (['type'] as const) : []),
+    ...(file && !isClip(file.title ?? file.video) ? (['files'] as const) : []),
+    ...(file && isDesktop() ? (['info'] as const) : []),
+  ];
 }
 
 /** A field as the form holds it. It is the person's own once it says something else than the automatic value. */
@@ -58,6 +69,8 @@ const automaticHint = (text: string) => (text ? strings.edit.automatic(text.leng
 function EditForm({ target, onClose }: { target: EditTarget; onClose: () => void }) {
   const notify = useNotify();
   const [state, setState] = useState<EditState | 'failed' | null>(null);
+  /** Counts the Try agains: each reads the title once more. */
+  const [tries, setTries] = useState(0);
   const [held, setHeld] = useState<Record<string, Held>>({});
   const [picked, setPicked] = useState<{ value: string[]; own: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -78,7 +91,7 @@ function EditForm({ target, onClose }: { target: EditTarget; onClose: () => void
     return () => {
       alive = false;
     };
-  }, [kind, key]);
+  }, [kind, key, tries]);
 
   const known = state !== null && state !== 'failed' ? state : null;
   // Only what changed is sent: every other field stays as it is, the person's own or not.
@@ -94,8 +107,14 @@ function EditForm({ target, onClose }: { target: EditTarget; onClose: () => void
     return out;
   }, [known, held, picked]);
 
-  if (state === null) return <EmptyState size="sm">{strings.edit.reading}</EmptyState>;
-  if (!known) return <EmptyState size="sm">{strings.edit.failed}</EmptyState>;
+  if (state === null) return <Reading size="sm">{strings.edit.reading}</Reading>;
+  if (!known) {
+    const again = () => {
+      setState(null);
+      setTries((n) => n + 1);
+    };
+    return <Failed size="sm" onRetry={again}>{strings.edit.failed}</Failed>;
+  }
 
   const type = (field: string, text: string) => {
     const automatic = known.fields[field]?.automatic ?? '';
@@ -195,7 +214,9 @@ function EditForm({ target, onClose }: { target: EditTarget; onClose: () => void
  *   It never changes what the title is taken for: that is Type, and Find online.
  * - Type: what the file is (a film, an episode, a clip or an extra) and where it belongs (`MarkForm`); on a series,
  *   what all its episodes are (`SeriesMarkForm`).
- * - Files: a film's or an episode's files (`FilesForm`). The Files button of a title's page opens the dialog here.
+ * - Files: a film's or an episode's files (`FilesForm`). "Files…" in a title's menu opens the dialog here.
+ * - File info: what is read from the file that is shown (`FileInfo`): its name, folder, size, picture and sound.
+ *   "File info…" in a title's menu opens the dialog here.
  */
 export function EditDialog({ target, onClose, onMarked }: {
   target: EditTarget | null;
@@ -227,6 +248,8 @@ export function EditDialog({ target, onClose, onMarked }: {
             <FilesForm key={title.id} film={title} series={file?.series} onClose={onClose} />
           ) : tab === 'type' && file ? (
             <MarkForm key={file.video.path} video={file.video} series={file.series} onClose={onClose} onDone={onMarked} />
+          ) : tab === 'info' && file ? (
+            <FileInfo key={file.video.path} video={file.video} />
           ) : tab === 'type' && series ? (
             <SeriesMarkForm key={series.key ?? series.title} series={series} onClose={onClose} onDone={onMarked} />
           ) : (

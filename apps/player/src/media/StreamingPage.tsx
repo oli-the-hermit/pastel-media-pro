@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  BrowseLayout, Button, Combobox, EmptyState, FilterChips, FilterMenu, FilterToggle, IconButton, IconChevronDown, IconFileVideo, IconLayers, IconMonitor, IconPlus, IconTag, IconUser, IconWarning,
+  IconSearch, IconBookmark, BrowseLayout, Button, Combobox, FilterChips, FilterMenu, FilterToggle, IconButton, IconChevronDown, IconFileVideo, IconLayers, IconMonitor, IconPlus, IconTag, IconUser, IconWarning,
   MediaBadge, MediaRow, Menu, SegmentedControl, TextButton, TitleGrid, Toolbar, ToolbarDivider, ToolbarGroup, type ComboboxOption,
 } from '@pastel-studio/react';
 import { useNotify } from '../shell/notify';
@@ -8,6 +8,7 @@ import { strings } from '../strings';
 import { setClipKind } from './corrections';
 import { useHistory } from './history';
 import { AddButtons } from './LibraryFolders';
+import { Nothing, Reading } from './States';
 import { EMPTY_LIBRARY, usePosters, type LibSeries, type LibVideo, type Library } from './library';
 import { matcher } from './listing';
 import { collectionsOf, countsOf, labelsOf, titlesWith, useOrganise, type OrgTitle } from './organise';
@@ -295,12 +296,12 @@ export function StreamingPage({ library }: { library: Library | null }) {
   const watchlistDialogs = useWatchlistDialogs();
   const organise = useOrganiseDialogs();
 
-  if (!library) return <EmptyState>{strings.library.reading}</EmptyState>;
+  if (!library) return <Reading size="page">{strings.library.reading}</Reading>;
 
   if (stack.view) return <>{stack.view}</>;
 
   const searching = query.trim() !== '';
-  const nothing = <EmptyState>{strings.streaming.nothingFound(query.trim())}</EmptyState>;
+  const nothing = <Nothing size="page" icon={<IconSearch />} title={strings.streaming.nothingFound(query.trim())} />;
   const openVideo = (v: { id: string }) => open({ kind: 'video', id: v.id }, v.id);
   const openSeries = (s: { id: string }) => open({ kind: 'series', id: s.id }, s.id);
   const filmsGrid = <VideoGrid videos={films} history={history} label={strings.streaming.views.movies.label} onOpen={openVideo} selecting={selecting} />;
@@ -332,7 +333,7 @@ export function StreamingPage({ library }: { library: Library | null }) {
   let content;
   if (section === 'home' && library.movies.length === 0 && library.series.length === 0) {
     // A library with music only: Home says what will show here, like the shelves do.
-    content = <EmptyState>{strings.streaming.views.home.empty}</EmptyState>;
+    content = <Nothing size="page" icon={<IconFileVideo />} title={strings.empty.home}>{strings.streaming.views.home.empty}</Nothing>;
   } else if (section === 'home' && !searching) {
     content = (
       <StreamingHome
@@ -392,7 +393,7 @@ export function StreamingPage({ library }: { library: Library | null }) {
   } else if (isShelf(section)) {
     const [all, count, grid] =
       section === 'movies' ? [shelves.films.length, films.length, filmsGrid] : section === 'series' ? [shelves.series.length, series.length, seriesGrid] : [shelves.clips.length, clips.length, clipsGrid];
-    content = all === 0 ? <EmptyState>{strings.streaming.views[section].empty}</EmptyState> : count === 0 ? nothing : grid;
+    content = all === 0 ? <Nothing size="page" icon={section === 'series' ? <IconMonitor /> : <IconFileVideo />} title={strings.empty[section]}>{strings.streaming.views[section].empty}</Nothing> : count === 0 ? nothing : grid;
   }
 
   const lists = section === 'collections' || section === 'watchlists';
@@ -404,12 +405,17 @@ export function StreamingPage({ library }: { library: Library | null }) {
     const found = collections.filter((c) => named(c.name));
     content =
       collections.length === 0 ? (
-        <EmptyState className="mp-player-empty">
-          <p>{strings.organise.noCollections}</p>
-          <Button variant="primary" icon={<IconPlus />} onClick={organise.newCollection}>
-            {strings.organise.newCollection}
-          </Button>
-        </EmptyState>
+        <Nothing size="page"
+          icon={<IconLayers />}
+          title={strings.empty.collections}
+          action={
+            <Button variant="primary" icon={<IconPlus />} onClick={organise.newCollection}>
+              {strings.organise.newCollection}
+            </Button>
+          }
+        >
+          {strings.organise.noCollections}
+        </Nothing>
       ) : found.length === 0 ? (
         nothing
       ) : (
@@ -423,12 +429,17 @@ export function StreamingPage({ library }: { library: Library | null }) {
     const found = watchlists.filter((w) => named(w.name));
     content =
       watchlists.length === 0 ? (
-        <EmptyState className="mp-player-empty">
-          <p>{strings.watchlists.none}</p>
-          <Button variant="primary" icon={<IconPlus />} onClick={() => watchlistDialogs.create()}>
-            {strings.watchlists.new}
-          </Button>
-        </EmptyState>
+        <Nothing size="page"
+          icon={<IconBookmark />}
+          title={strings.empty.watchlists}
+          action={
+            <Button variant="primary" icon={<IconPlus />} onClick={() => watchlistDialogs.create()}>
+              {strings.watchlists.new}
+            </Button>
+          }
+        >
+          {strings.watchlists.none}
+        </Nothing>
       ) : found.length === 0 ? (
         nothing
       ) : (

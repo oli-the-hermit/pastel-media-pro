@@ -122,8 +122,8 @@ describe('A film’s files', () => {
     expect(screen.queryByRole('button', { name: strings.versions.notParts })).toBeNull();
     await user.click(tick('stalker a.mkv'));
     // The order shows beside each: b was ticked first
-    expect(within(rows()[1]).getByTitle(strings.versions.order(1, 'stalker b.mkv')).textContent).toBe('1');
-    expect(within(rows()[0]).getByTitle(strings.versions.order(2, 'stalker a.mkv')).textContent).toBe('2');
+    expect(within(rows()[1]).getByLabelText(strings.versions.order(1, 'stalker b.mkv')).textContent).toBe('1');
+    expect(within(rows()[0]).getByLabelText(strings.versions.order(2, 'stalker a.mkv')).textContent).toBe('2');
     // Every file is ticked: they can't all be moved out, but they can be parts
     expect(screen.getByText(strings.versions.notAll)).toBeTruthy();
     await user.click(screen.getByRole('button', { name: strings.versions.makeParts }));
@@ -232,7 +232,7 @@ describe('An episode’s files', () => {
   it('lists its copies, each with a name to give and what can be done with it', async () => {
     const { user } = openEpisode(twice, dark([twice, episode('v22', 2, 'Dark.S01E02.mkv')]));
     expect(screen.getByText(strings.versions.hintEpisode)).toBeTruthy();
-    expect(rows().map((r) => within(r).getByTitle(/Dark/).textContent)).toEqual(['Dark.S01E01.2160p.mkv', 'Dark.S01E01.720p.mkv']);
+    expect(rows().map((r) => r.querySelector('.mp-file-name')?.textContent)).toEqual(['Dark.S01E01.2160p.mkv', 'Dark.S01E01.720p.mkv']);
     expect(screen.getAllByLabelText(strings.versions.nameLabel)).toHaveLength(2);
     await user.click(screen.getByRole('button', { name: strings.versions.menuOf('Dark.S01E01.720p.mkv') }));
     expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual([strings.versions.moveTo, strings.versions.what, strings.versions.apart, strings.versions.remove]);

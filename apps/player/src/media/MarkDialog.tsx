@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Button, Checkbox, Field, FormActions, FormHint, FormRow, ListPickerPanel, Modal, ModalForm, SegmentedControl, Select, TextArea, TextInput } from '@pastel-studio/react';
+import { Button, Checkbox, Field, FormActions, FormHint, FormRow, ListPickerPanel, Modal, ModalForm, SegmentedControl, Select, TextArea, TextInput, TruncatedText } from '@pastel-studio/react';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
 import { editSave, folderOf, forgetExtra, guessNumbers, markVideos, setClipKind, setExtra, unmarkVideo, type EditChange, type MarkKind, type MarkedFile } from './corrections';
@@ -215,7 +215,7 @@ export function MarkForm({ video, series, chosen: picked, episode: asEpisode, na
                     const change = (patch: Partial<Other>) => setOthers(others.map((x, j) => (j === i ? { ...x, ...patch } : x)));
                     return (
                       <div role="listitem" key={o.path} className="mp-mark-row">
-                        <Checkbox checked={o.checked} onChange={(checked) => change({ checked })} label={<span title={o.fileName}>{o.fileName}</span>} />
+                        <Checkbox checked={o.checked} onChange={(checked) => change({ checked })} label={<TruncatedText>{o.fileName}</TruncatedText>} />
                         <TextInput
                           value={o.episode}
                           onChange={(e) => change({ episode: e.target.value })}

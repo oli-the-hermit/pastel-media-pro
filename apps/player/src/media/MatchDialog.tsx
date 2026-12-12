@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { ActionRow, Button, EmptyState, Field, FormHint, IconFileVideo, IconMonitor, ListRow, Modal, ModalForm, TextInput } from '@pastel-studio/react';
+import { ActionRow, Button, EmptyState, Field, FormHint, IconFileVideo, IconMonitor, IconSearch, ListRow, Modal, ModalForm, TextInput } from '@pastel-studio/react';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
+import { Reading } from './States';
 import { posterOf, searchTitles, setMatch, type Candidate, type Found, type TitleKind } from './online';
 import { Problem } from './Problem';
 
@@ -130,9 +131,9 @@ export function MatchDialog({ target, onClose }: { target: MatchTarget | null; o
           </form>
           <FormHint>{strings.match.searchHint}</FormHint>
           {found === null ? (
-            <EmptyState size="sm">{busy ? strings.match.searching : ''}</EmptyState>
+            busy ? <Reading size="sm">{strings.match.searching}</Reading> : undefined
           ) : found.results.length === 0 ? (
-            <EmptyState size="sm">{nothing}</EmptyState>
+            <EmptyState size="sm" icon={<IconSearch />} title={nothing} />
           ) : (
             <>
               <FormHint role="status">

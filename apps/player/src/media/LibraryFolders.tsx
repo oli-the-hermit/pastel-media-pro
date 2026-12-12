@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Button, EmptyState, Field, IconButton, IconClose, IconFile, IconFolder, IconFolderPlus, IconRefresh, IconSearch, Switch } from '@pastel-studio/react';
+import { Button, EmptyState, Field, IconButton, IconClose, IconFile, IconFileVideo, IconFolder, IconFolderPlus, IconMusic, IconRefresh, IconSearch, IconWarning, ListRow, Switch } from '@pastel-studio/react';
 import { updateSettings, useSettings } from '../settings';
 import { useBigPicture } from '../shell/bigPicture';
 import { useNotify } from '../shell/notify';
@@ -8,6 +8,7 @@ import { isOver, pickFolderFor, places, relinkPlace, removePlace, rescan, useJob
 import { useImportFlow, type AddPreset } from './import/ImportFlow';
 import { canAddFolders } from './library';
 import { RemovedFiles } from './removing';
+import { Nothing } from './States';
 
 /**
  * Add a folder and Add files, for a page's own kind of media. Beside a page's search they are two bare icon
@@ -48,10 +49,14 @@ export function AddButtons({ preset, primary = false, icons = false }: { preset:
 /** A media page with nothing to show yet: one thing to do (ux.md, "capture before organising"). */
 export function NoFolders({ preset }: { preset: AddPreset }) {
   return (
-    <EmptyState className="mp-player-empty">
-      <p>{strings.library.noFolders}</p>
-      {canAddFolders() ? <AddButtons preset={preset} primary /> : <p>{strings.library.browserOnly}</p>}
-    </EmptyState>
+    <Nothing size="page"
+      icon={preset === 'music' ? <IconMusic /> : <IconFileVideo />}
+      title={preset === 'music' ? strings.empty.music : strings.empty.videos}
+      action={canAddFolders() ? <AddButtons preset={preset} primary /> : undefined}
+    >
+      {strings.library.noFolders}
+      {canAddFolders() ? undefined : <span className="mp-empty-more">{strings.library.browserOnly}</span>}
+    </Nothing>
   );
 }
 
@@ -82,50 +87,56 @@ export function LibraryFoldersSettings() {
       <Field label={strings.library.foldersLabel} hint={strings.library.foldersHint} group>
         {/* `undefined`, never `false`: the design system's Field counts `false` as a child and crashes on it. */}
         {list.length === 0 ? undefined : (
-          <ul className="mp-folders">
+          <div role="list" className="mp-rows">
             {list.map((p) => (
-              <li key={p.id} className={p.found ? undefined : 'is-gone'}>
-                <IconFolder size={18} />
-                <span className="mp-folder-text">
-                  <span className="mp-folder-path">{p.path}</span>
-                  <span className="mp-folder-facts">{strings.library.folderFacts(p.files, p.missing, strings.library.presets[p.preset] ?? p.preset)}</span>
-                  {p.found ? undefined : <span className="mp-folder-gone">{strings.library.gone}</span>}
-                </span>
-                {p.found ? undefined : (
-                  <IconButton
-                    label={strings.missing.findFolder(folderName(p.path))}
-                    onClick={() =>
-                      void pickFolderFor(strings.missing.findFolderTitle(folderName(p.path)))
-                        .then((folder) => {
-                          if (!folder) return;
-                          return relinkPlace(p.id, folder).then(() => {
-                            reload();
-                            showToast(strings.missing.folderFound(folderName(folder)), 'success');
-                          });
-                        })
-                        .catch(failed)
-                    }
-                  >
-                    <IconSearch size={16} />
-                  </IconButton>
-                )}
-                <IconButton label={strings.library.rescan(folderName(p.path))} disabled={!p.found} onClick={() => void rescan(p.id).catch(failed)}>
-                  <IconRefresh size={16} />
-                </IconButton>
-                <IconButton
-                  label={strings.library.remove(p.path)}
-                  onClick={() =>
-                    void removePlace(p.id).then(() => {
-                      reload();
-                      showToast(strings.library.removed(folderName(p.path)), 'info');
-                    }, failed)
-                  }
-                >
-                  <IconClose size={16} />
-                </IconButton>
-              </li>
+              <ListRow
+                key={p.id}
+                as="div"
+                role="listitem"
+                icon={p.found ? <IconFolder size={18} /> : <IconWarning size={18} />}
+                title={p.path}
+                description={strings.library.folderFacts(p.files, p.missing, strings.library.presets[p.preset] ?? p.preset)}
+                actions={
+                  <>
+                    {p.found ? undefined : (
+                      <IconButton
+                        label={strings.missing.findFolder(folderName(p.path))}
+                        onClick={() =>
+                          void pickFolderFor(strings.missing.findFolderTitle(folderName(p.path)))
+                            .then((folder) => {
+                              if (!folder) return;
+                              return relinkPlace(p.id, folder).then(() => {
+                                reload();
+                                showToast(strings.missing.folderFound(folderName(folder)), 'success');
+                              });
+                            })
+                            .catch(failed)
+                        }
+                      >
+                        <IconSearch size={16} />
+                      </IconButton>
+                    )}
+                    <IconButton label={strings.library.rescan(folderName(p.path))} disabled={!p.found} onClick={() => void rescan(p.id).catch(failed)}>
+                      <IconRefresh size={16} />
+                    </IconButton>
+                    <IconButton
+                      label={strings.library.remove(p.path)}
+                      onClick={() =>
+                        void removePlace(p.id).then(() => {
+                          reload();
+                          showToast(strings.library.removed(folderName(p.path)), 'info');
+                        }, failed)
+                      }
+                    >
+                      <IconClose size={16} />
+                    </IconButton>
+                  </>
+                }
+              >
+                {p.found ? undefined : <span className="mp-row-warning">{strings.library.gone}</span>}
+              </ListRow>
             ))}
-          </ul>
+          </div>
         )}
       </Field>
       <div className="mp-add">

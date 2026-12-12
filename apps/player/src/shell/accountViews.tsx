@@ -34,6 +34,8 @@ export function accountViews({ mode, setMode, accent, setAccent }: Appearance): 
       key: 'settings',
       label: strings.account.settings,
       icon: <IconSettings />,
+      // Seven tabs in one line, with room to spare: nothing scrolls sideways (ux.md §6, 2026-12-12, evening).
+      size: 'xl',
       render: () => <SettingsView />,
     },
     {

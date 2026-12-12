@@ -14,7 +14,6 @@ import { markPlays, progressOf, resumePoint, useHistory, type Play } from './his
 import { copyPaths, filesOf, partsOf, playFor } from './parts';
 import { useWake } from './wake';
 import { QuickMenu, QuickPlay, type OpenAt, type QuickTitle } from './TileQuick';
-import { DetailsDialog } from './DetailsDialog';
 import { EditDialog, type EditTab, type EditTarget } from './EditDialog';
 import { usePoster, usePosters, wantFrames, type LibSeries, type LibVersion, type LibVideo } from './library';
 import { MatchDialog, type MatchTarget } from './MatchDialog';
@@ -48,7 +47,7 @@ type TileRest = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'title'>;
  * name and its facts, the synopsis, Play), then what it holds. The pictures and words come from the art and `.nfo`
  * beside the files; a title with no backdrop of its own gets a frame of its video.
  */
-export function TitlePage({ kind, title, named, path, facts, badges, languages, keep, onVersions, icon, poster, backdrop, overview, rating, match, info, onPerson, onDetails, gear, organised, onLabel, onCollection, play, also, note, notice, onRemove, onBack, backLabel, children }: {
+export function TitlePage({ kind, title, named, path, facts, badges, languages, keep, icon, poster, backdrop, overview, rating, match, info, onPerson, gear, organised, onLabel, onCollection, play, also, note, notice, onRemove, onBack, backLabel, children }: {
   kind: string;
   title: string;
   /** The name is the person's own (Edit details): TMDB's drawing of the name it had is not shown in its place. */
@@ -62,8 +61,6 @@ export function TitlePage({ kind, title, named, path, facts, badges, languages, 
   languages?: { audio: string[]; subtitles: string[] };
   /** What a person can do with it in their Library. */
   keep?: { watched: boolean; onWatched: () => void; saved?: boolean; onSave?: () => void; item?: WatchItem };
-  /** Opens the title's files. */
-  onVersions?: () => void;
   icon: ReactNode;
   /** Image hashes from the library's cache. */
   poster?: string | null;
@@ -77,9 +74,7 @@ export function TitlePage({ kind, title, named, path, facts, badges, languages, 
   info?: TitleInfo | null;
   /** Opens someone's page. */
   onPerson?: (person: Credit) => void;
-  /** Opens the file's name and what is in it. */
-  onDetails?: () => void;
-  /** What the gear's menu holds, in ux.md's order: Edit details, Choose pictures, What is this? Labels, collections and Refresh join them here. */
+  /** What the gear's menu holds, in ux.md's order: Files, File info, Edit details, Choose pictures. Labels, collections and Refresh join them here. */
   gear?: MenuItem[];
   /** The title as its labels and collections know it: they show under the header, and the gear's menu opens their pickers. */
   organised?: OrgTitle;
@@ -137,9 +132,10 @@ export function TitlePage({ kind, title, named, path, facts, badges, languages, 
   const after = (gear ?? []).findIndex((g) => g.key === 'pictures') + 1;
   const last: MenuItem[] = onRemove ? [{ key: 'remove-line', divider: true }, { key: 'remove', label: strings.removed.menu, icon: <IconTrash size={16} />, danger: true, onSelect: onRemove }] : [];
   const menu = [...(gear ?? []).slice(0, after), ...own, ...(gear ?? []).slice(after), ...refresh, ...last];
-  // What can be done about the title itself, in the header's top right corner (ux.md §6).
+  // What can be done about the title itself, in the header's top right corner (ux.md §6): its files and what is
+  // read from them are tabs of Edit details, reached from the gear (revision 2026-12-12, night).
   const tools =
-    keep || (isDesktop() && (onDetails || finds || menu.length > 0)) ? (
+    keep || (isDesktop() && (finds || menu.length > 0)) ? (
       <>
         {keep ? (
           <>
@@ -162,16 +158,6 @@ export function TitlePage({ kind, title, named, path, facts, badges, languages, 
               />
             ) : undefined}
           </>
-        ) : undefined}
-        {isDesktop() && onDetails ? (
-          <IconButton surface="overlay" label={strings.videos.details} onClick={onDetails}>
-            <IconInfo size={18} />
-          </IconButton>
-        ) : undefined}
-        {isDesktop() && onVersions ? (
-          <IconButton surface="overlay" label={strings.versions.title} onClick={onVersions}>
-            <IconCopy size={18} />
-          </IconButton>
         ) : undefined}
         {isDesktop() && match && finds ? (
           <IconButton surface="overlay" label={match.matched ? strings.match.link : strings.match.linkFind} onClick={() => setMatching(true)}>
@@ -695,7 +681,6 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, onSaga,
   // The browser would open under Big Picture's window: "Open its page" is not shown there.
   const bigPicture = useBigPicture();
   const [asked, setAsked] = useState<string | null>(null);
-  const [details, setDetails] = useState(false);
   const [editing, setEditing] = useState<EditTarget | null>(null);
   const [picturing, setPicturing] = useState<EditTarget | null>(null);
   const [removing, setRemoving] = useState(false);
@@ -741,7 +726,6 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, onSaga,
         watched,
         onWatched: () => trying(markPlays(copyPaths(video), !watched)),
       }}
-      onVersions={isClip(video) ? undefined : () => edit('files')}
       icon={<IconFileVideo size={48} />}
       poster={video.poster}
       backdrop={video.backdrop}
@@ -786,9 +770,9 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, onSaga,
       note={video.missing ? strings.missing.short : undefined}
       info={info}
       onPerson={onPerson}
-      onDetails={() => setDetails(true)}
       gear={[
         ...(isClip(video) ? [] : [{ key: 'files', label: strings.versions.menu, icon: <IconCopy size={16} />, onSelect: () => edit('files') }]),
+        { key: 'info', label: strings.details.menu, icon: <IconInfo size={16} />, onSelect: () => edit('info') },
         { key: 'edit', label: strings.edit.details, icon: <IconEdit size={16} />, onSelect: () => edit() },
         { key: 'pictures', label: strings.pictures.menu, icon: <IconFileImage size={16} />, onSelect: () => setPicturing({ kind: 'movie', key: title.path, name: videoName(title) }) },
       ]}
@@ -800,7 +784,6 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, onSaga,
       onBack={onBack}
       backLabel={backLabel}
     >
-      <DetailsDialog video={details ? video : null} onClose={() => setDetails(false)} />
       <EditDialog target={editing} onClose={() => setEditing(null)} onMarked={onMarked} />
       <PicturesDialog target={picturing} onClose={() => setPicturing(null)} />
       <RemoveTitle title={removing ? { name: videoName(title), paths: all } : null} onClose={() => setRemoving(false)} />
@@ -898,7 +881,6 @@ export function SeriesTitle({ series, season: asked, backLabel, onBack, onPerson
   const editEpisode = (e: LibVideo, tab?: EditTab) =>
     setEditing({ kind: 'episode', key: e.path, name: strings.videos.episodeRow(e.episode, e.episodeTitle, e.lastEpisode), file: { video: e, series }, tab });
   /** An episode whose file's details are shown, that is being marked as something else, or whose files are listed. */
-  const [asking, setAsking] = useState<LibVideo | null>(null);
   const nsfw = useNsfwItem();
   const info = useTitleInfo('show', series.key, series);
   const saved = useSaved();
@@ -1020,7 +1002,7 @@ export function SeriesTitle({ series, season: asked, backLabel, onBack, onPerson
           {episodes.map((e) => {
             const watched = videoState(e, history) === 'watched';
             return (
-              <div role="listitem" key={e.id} className="mp-episode-row">
+              <div role="listitem" key={e.id}>
                 <ListRow
                   className={e.missing ? 'is-missing' : undefined}
                   // A click opens the episode's page: the mark says how it stands, not what a click does.
@@ -1036,21 +1018,23 @@ export function SeriesTitle({ series, season: asked, backLabel, onBack, onPerson
                     .join(' · ')}
                   aria-current={playback.video?.id === e.id ? 'true' : undefined}
                   onClick={() => open(e)}
+                  actions={
+                    isDesktop() ? (
+                      <Menu
+                        align="end"
+                        ariaLabel={strings.videos.episodeMenu(strings.videos.episodeRow(e.episode, e.episodeTitle))}
+                        items={[
+                          { key: 'watched', label: watched ? strings.mine.markUnwatched : strings.mine.markWatched, icon: <IconCheck size={16} />, onSelect: () => trying(markPlays(copyPaths(e), !watched)) },
+                          { key: 'files', label: strings.versions.menu, icon: <IconCopy size={16} />, onSelect: () => editEpisode(e, 'files') },
+                          { key: 'info', label: strings.details.menu, icon: <IconInfo size={16} />, onSelect: () => editEpisode(e, 'info') },
+                          { key: 'edit', label: strings.edit.details, icon: <IconEdit size={16} />, onSelect: () => editEpisode(e) },
+                          { key: 'pictures', label: strings.pictures.menuOne, icon: <IconFileImage size={16} />, onSelect: () => setPicturing({ kind: 'episode', key: e.path, name: strings.videos.episodeRow(e.episode, e.episodeTitle, e.lastEpisode) }) },
+                          ...[nsfw({ episode: e }, strings.videos.episodeRow(e.episode, e.episodeTitle, e.lastEpisode))].filter((item): item is MenuItem => !!item),
+                        ]}
+                      />
+                    ) : undefined
+                  }
                 />
-                {isDesktop() ? (
-                  <Menu
-                    align="end"
-                    ariaLabel={strings.videos.episodeMenu(strings.videos.episodeRow(e.episode, e.episodeTitle))}
-                    items={[
-                      { key: 'watched', label: watched ? strings.mine.markUnwatched : strings.mine.markWatched, icon: <IconCheck size={16} />, onSelect: () => trying(markPlays(copyPaths(e), !watched)) },
-                      { key: 'files', label: strings.versions.menu, icon: <IconCopy size={16} />, onSelect: () => editEpisode(e, 'files') },
-                      { key: 'details', label: strings.videos.details, icon: <IconInfo size={16} />, onSelect: () => setAsking(e) },
-                      { key: 'edit', label: strings.edit.details, icon: <IconEdit size={16} />, onSelect: () => editEpisode(e) },
-                      { key: 'pictures', label: strings.pictures.menuOne, icon: <IconFileImage size={16} />, onSelect: () => setPicturing({ kind: 'episode', key: e.path, name: strings.videos.episodeRow(e.episode, e.episodeTitle, e.lastEpisode) }) },
-                      ...[nsfw({ episode: e }, strings.videos.episodeRow(e.episode, e.episodeTitle, e.lastEpisode))].filter((item): item is MenuItem => !!item),
-                    ]}
-                  />
-                ) : undefined}
               </div>
             );
           })}
@@ -1068,7 +1052,6 @@ export function SeriesTitle({ series, season: asked, backLabel, onBack, onPerson
       {/* Only what is said of the whole series leads elsewhere: an episode said to be something else leaves this page as it is. */}
       <EditDialog target={editing} onClose={() => setEditing(null)} onMarked={editing?.series ? onMarked : undefined} />
       <PicturesDialog target={picturing} onClose={() => setPicturing(null)} />
-      <DetailsDialog video={asking} onClose={() => setAsking(null)} />
     </TitlePage>
   );
 }

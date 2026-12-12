@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Button, EmptyState, IconFolderOpen, MusicPlayer, PlayQueue, TextButton, type Track } from '@pastel-studio/react';
+import { Button, IconFolderOpen, IconPlay, IconWarning, MusicPlayer, PlayQueue, TextButton, type Track } from '@pastel-studio/react';
 import { isDesktop } from '@pastel-studio/desktop';
 import { useBigPicture } from '../shell/bigPicture';
 import { strings } from '../strings';
@@ -9,6 +9,7 @@ import { usePlayback, type PlayFailure } from './playback';
 import { useLikes } from './MusicPage';
 import { useRemembered } from './remember';
 import { lastCover, saveLastCover } from './session';
+import { Nothing } from './States';
 import { VideoView } from './VideoView';
 
 /** How many of the queue's songs, each way from the one playing, show their cover; the others show a plain mark. */
@@ -40,25 +41,30 @@ function CantPlay({ failure, onOpenFiles }: { failure: PlayFailure; onOpenFiles:
   // The Open dialog would lie under Big Picture's window: its button is not shown there.
   const bigPicture = useBigPicture();
   return (
-    <EmptyState className="mp-player-empty mp-cant-play" role="alert">
-      <h2 className="mp-heading">{strings.playback.cantPlay}</h2>
-      <p className="mp-cant-play-file">{fileName(failure.path)}</p>
+    <Nothing size="page"
+      role="alert"
+      icon={<IconWarning />}
+      title={strings.playback.cantPlay}
+      action={
+        bigPicture ? undefined : (
+          <Button variant="primary" icon={<IconFolderOpen />} onClick={onOpenFiles}>
+            {strings.player.open}
+          </Button>
+        )
+      }
+    >
+      <span className="mp-cant-play-file">{fileName(failure.path)}</span>
       <TextButton aria-expanded={details} onClick={() => setDetails((d) => !d)}>
         {details ? strings.playback.hideDetails : strings.playback.details}
       </TextButton>
       {details ? (
-        <p className="mp-cant-play-details">
+        <span className="mp-cant-play-details">
           {failure.reason}
           <br />
           {failure.path}
-        </p>
+        </span>
       ) : undefined}
-      {bigPicture ? undefined : (
-        <Button variant="primary" icon={<IconFolderOpen />} onClick={onOpenFiles}>
-          {strings.player.open}
-        </Button>
-      )}
-    </EmptyState>
+    </Nothing>
   );
 }
 
@@ -144,15 +150,19 @@ export function PlayerPage({ library, onOpenFiles, onLeaveVideo }: PlayerPagePro
   }
   if (playback.failure) return <CantPlay failure={playback.failure} onOpenFiles={onOpenFiles} />;
   return (
-    <EmptyState className="mp-player-empty">
-      <p>{bigPicture ? strings.bigPicture.nothingPlaying : strings.pages.player.empty}</p>
-      {bigPicture ? undefined : isDesktop() ? (
-        <Button variant="primary" icon={<IconFolderOpen />} onClick={onOpenFiles}>
-          {strings.player.open}
-        </Button>
-      ) : (
-        <p>{strings.player.browserHint}</p>
-      )}
-    </EmptyState>
+    <Nothing size="page"
+      icon={<IconPlay />}
+      title={strings.empty.player}
+      action={
+        bigPicture || !isDesktop() ? undefined : (
+          <Button variant="primary" icon={<IconFolderOpen />} onClick={onOpenFiles}>
+            {strings.player.open}
+          </Button>
+        )
+      }
+    >
+      {bigPicture ? strings.bigPicture.nothingPlaying : strings.pages.player.empty}
+      {bigPicture || isDesktop() ? undefined : <span className="mp-empty-more">{strings.player.browserHint}</span>}
+    </Nothing>
   );
 }
