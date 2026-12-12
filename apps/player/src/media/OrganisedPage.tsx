@@ -109,7 +109,7 @@ export function OrganisedPage({ by, shelves, history, onOpenFilm, onOpenSeries, 
             subtitle={[strings.videos.titles(listed.length), collection?.pinned ? strings.organise.pinned : ''].filter(Boolean).join(' · ')}
           />
           {listed.length === 0 ? (
-            <Nothing icon={label !== undefined ? <IconTag /> : <IconLayers />} title={label !== undefined ? strings.empty.label : strings.empty.collection}>
+            <Nothing size="page" icon={label !== undefined ? <IconTag /> : <IconLayers />} title={label !== undefined ? strings.empty.label : strings.empty.collection}>
               {label !== undefined ? strings.organise.emptyLabel : strings.organise.emptyCollection}
             </Nothing>
           ) : parts.length === 1 ? (

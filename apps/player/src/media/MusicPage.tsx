@@ -407,7 +407,7 @@ export function MusicPage({ library }: { library: Library }) {
 
   if (library.tracks.length === 0) {
     return (
-      <Nothing icon={<IconMusic />} title={strings.empty.music} action={<AddButtons preset="music" primary />}>
+      <Nothing size="page" icon={<IconMusic />} title={strings.empty.music} action={<AddButtons preset="music" primary />}>
         {strings.pages.music.empty}
       </Nothing>
     );
@@ -450,7 +450,7 @@ export function MusicPage({ library }: { library: Library }) {
       }
     >
       {count === 0 ? (
-        <Nothing icon={<IconSearch />} title={strings.music.nothingFound(query.trim())} />
+        <Nothing size="page" icon={<IconSearch />} title={strings.music.nothingFound(query.trim())} />
       ) : view === 'songs' ? (
         <SongsList songs={songs} label={strings.music.views.songs} bare />
       ) : view === 'albums' ? (

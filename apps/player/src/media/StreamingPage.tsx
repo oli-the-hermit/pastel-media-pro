@@ -296,12 +296,12 @@ export function StreamingPage({ library }: { library: Library | null }) {
   const watchlistDialogs = useWatchlistDialogs();
   const organise = useOrganiseDialogs();
 
-  if (!library) return <Reading>{strings.library.reading}</Reading>;
+  if (!library) return <Reading size="page">{strings.library.reading}</Reading>;
 
   if (stack.view) return <>{stack.view}</>;
 
   const searching = query.trim() !== '';
-  const nothing = <Nothing icon={<IconSearch />} title={strings.streaming.nothingFound(query.trim())} />;
+  const nothing = <Nothing size="page" icon={<IconSearch />} title={strings.streaming.nothingFound(query.trim())} />;
   const openVideo = (v: { id: string }) => open({ kind: 'video', id: v.id }, v.id);
   const openSeries = (s: { id: string }) => open({ kind: 'series', id: s.id }, s.id);
   const filmsGrid = <VideoGrid videos={films} history={history} label={strings.streaming.views.movies.label} onOpen={openVideo} selecting={selecting} />;
@@ -333,7 +333,7 @@ export function StreamingPage({ library }: { library: Library | null }) {
   let content;
   if (section === 'home' && library.movies.length === 0 && library.series.length === 0) {
     // A library with music only: Home says what will show here, like the shelves do.
-    content = <Nothing icon={<IconFileVideo />} title={strings.empty.home}>{strings.streaming.views.home.empty}</Nothing>;
+    content = <Nothing size="page" icon={<IconFileVideo />} title={strings.empty.home}>{strings.streaming.views.home.empty}</Nothing>;
   } else if (section === 'home' && !searching) {
     content = (
       <StreamingHome
@@ -393,7 +393,7 @@ export function StreamingPage({ library }: { library: Library | null }) {
   } else if (isShelf(section)) {
     const [all, count, grid] =
       section === 'movies' ? [shelves.films.length, films.length, filmsGrid] : section === 'series' ? [shelves.series.length, series.length, seriesGrid] : [shelves.clips.length, clips.length, clipsGrid];
-    content = all === 0 ? <Nothing icon={section === 'series' ? <IconMonitor /> : <IconFileVideo />} title={strings.empty[section]}>{strings.streaming.views[section].empty}</Nothing> : count === 0 ? nothing : grid;
+    content = all === 0 ? <Nothing size="page" icon={section === 'series' ? <IconMonitor /> : <IconFileVideo />} title={strings.empty[section]}>{strings.streaming.views[section].empty}</Nothing> : count === 0 ? nothing : grid;
   }
 
   const lists = section === 'collections' || section === 'watchlists';
@@ -405,7 +405,7 @@ export function StreamingPage({ library }: { library: Library | null }) {
     const found = collections.filter((c) => named(c.name));
     content =
       collections.length === 0 ? (
-        <Nothing
+        <Nothing size="page"
           icon={<IconLayers />}
           title={strings.empty.collections}
           action={
@@ -429,7 +429,7 @@ export function StreamingPage({ library }: { library: Library | null }) {
     const found = watchlists.filter((w) => named(w.name));
     content =
       watchlists.length === 0 ? (
-        <Nothing
+        <Nothing size="page"
           icon={<IconBookmark />}
           title={strings.empty.watchlists}
           action={

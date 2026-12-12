@@ -515,13 +515,16 @@ body {
 }
 
 .mp-file {
+  /* The tone of the design system's ListRow, which every other row is: one step above what it stands on (a tab's
+     panel says which), and the field in it one step above the row. */
+  --ps-field-bg: var(--ps-list-row-hover, var(--ps-surface-3));
+  --ps-field-hover: var(--ps-surface-4);
   display: flex;
   align-items: center;
   gap: var(--ps-space-12);
   padding: var(--ps-space-12) var(--ps-space-14);
-  /* The radius of the design system's ListRow, which every other row is. */
   border-radius: var(--ps-radius-lg);
-  background: var(--ps-surface-2);
+  background: var(--ps-list-row-bg, var(--ps-surface-2));
 }
 
 /* The place a ticked file will have among the parts of one film. */
@@ -639,15 +642,6 @@ body {
 .mp-row-warning {
   color: var(--ps-warning);
   font-size: var(--ps-font-size-xs);
-}
-
-/* Under an empty page's sentence: the one action that fixes it (the two that add to the library, side by side). */
-.mp-empty-action {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: var(--ps-space-8);
-  margin-top: var(--ps-space-16);
 }
 
 /* The player when a file can't be played: its name, the reason under Details, Open files. */

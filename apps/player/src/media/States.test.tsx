@@ -25,6 +25,16 @@ describe('What shows in place of what is not there', () => {
     expect(container.querySelector('.ps-empty-state-text')).toBeNull();
   });
 
+  it('as all a page shows: the large figure, with the action under the words', () => {
+    const { container } = render(
+      <Nothing size="page" icon={<IconMusic />} title="No music yet" action={<Button>Add a folder</Button>}>
+        Your albums will live here.
+      </Nothing>,
+    );
+    expect(container.querySelector('.ps-empty-state--page')).toBeTruthy();
+    expect(container.querySelector('.ps-empty-state-actions button')?.textContent).toBe('Add a folder');
+  });
+
   it('reading: a spinner over the words', () => {
     render(<Reading>Reading your library…</Reading>);
     expect(screen.getByRole('status')).toBeTruthy();

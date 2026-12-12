@@ -225,7 +225,7 @@ export function PlaylistsPage({ library, head, first, start = null, onStarted }:
 
   if (lists.length === 0 && !first) {
     const empty = (
-      <Nothing
+      <Nothing size="page"
         icon={<IconMusic />}
         title={strings.empty.playlists}
         action={
@@ -264,7 +264,7 @@ export function PlaylistsPage({ library, head, first, start = null, onStarted }:
       }
     >
       {shown.length === 0 && (query.trim() || !first) ? (
-        <Nothing icon={<IconSearch />} title={strings.music.nothingFound(query.trim())} />
+        <Nothing size="page" icon={<IconSearch />} title={strings.music.nothingFound(query.trim())} />
       ) : (
         <TitleGrid aria-label={strings.mine.sections.playlists}>
           {query.trim() ? undefined : first}

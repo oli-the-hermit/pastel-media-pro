@@ -51,14 +51,14 @@ interface PageContentProps {
 }
 
 function PageContent({ page, library, onOpenFiles, onLeaveVideo }: PageContentProps) {
-  if (page === 'status') return ProjectStatus ? <Suspense fallback={<Reading>{strings.library.reading}</Reading>}><ProjectStatus /></Suspense> : null;
-  if (page === 'logs') return ProjectLogs ? <Suspense fallback={<Reading>{strings.library.reading}</Reading>}><ProjectLogs /></Suspense> : null;
+  if (page === 'status') return ProjectStatus ? <Suspense fallback={<Reading size="page">{strings.library.reading}</Reading>}><ProjectStatus /></Suspense> : null;
+  if (page === 'logs') return ProjectLogs ? <Suspense fallback={<Reading size="page">{strings.library.reading}</Reading>}><ProjectLogs /></Suspense> : null;
   if (page === 'player') return <PlayerPage library={library} onOpenFiles={onOpenFiles} onLeaveVideo={onLeaveVideo} />;
   // Nothing to read yet: the media pages ask for one folder (ux.md, "capture before organising").
   if ((page === 'music' || page === 'streaming') && library && isEmptyLibrary(library)) return <NoFolders preset={page === 'music' ? 'music' : 'movies'} />;
   if (page === 'streaming') return <StreamingPage library={library} />;
-  if (page === 'music') return library ? <MusicPage library={library} /> : <Reading>{strings.library.reading}</Reading>;
-  if (page === 'playlists') return library ? <LibraryPage library={library} /> : <Reading>{strings.library.reading}</Reading>;
+  if (page === 'music') return library ? <MusicPage library={library} /> : <Reading size="page">{strings.library.reading}</Reading>;
+  if (page === 'playlists') return library ? <LibraryPage library={library} /> : <Reading size="page">{strings.library.reading}</Reading>;
   return <EmptyState>{strings.pages[page].empty}</EmptyState>;
 }
 

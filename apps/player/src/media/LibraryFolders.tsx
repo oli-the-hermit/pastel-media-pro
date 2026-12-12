@@ -49,7 +49,7 @@ export function AddButtons({ preset, primary = false, icons = false }: { preset:
 /** A media page with nothing to show yet: one thing to do (ux.md, "capture before organising"). */
 export function NoFolders({ preset }: { preset: AddPreset }) {
   return (
-    <Nothing
+    <Nothing size="page"
       icon={preset === 'music' ? <IconMusic /> : <IconFileVideo />}
       title={preset === 'music' ? strings.empty.music : strings.empty.videos}
       action={canAddFolders() ? <AddButtons preset={preset} primary /> : undefined}

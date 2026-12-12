@@ -41,7 +41,7 @@ function CantPlay({ failure, onOpenFiles }: { failure: PlayFailure; onOpenFiles:
   // The Open dialog would lie under Big Picture's window: its button is not shown there.
   const bigPicture = useBigPicture();
   return (
-    <Nothing
+    <Nothing size="page"
       role="alert"
       icon={<IconWarning />}
       title={strings.playback.cantPlay}
@@ -150,7 +150,7 @@ export function PlayerPage({ library, onOpenFiles, onLeaveVideo }: PlayerPagePro
   }
   if (playback.failure) return <CantPlay failure={playback.failure} onOpenFiles={onOpenFiles} />;
   return (
-    <Nothing
+    <Nothing size="page"
       icon={<IconPlay />}
       title={strings.empty.player}
       action={

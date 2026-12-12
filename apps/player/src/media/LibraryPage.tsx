@@ -298,7 +298,7 @@ export function LibraryPage({ library }: { library: Library }) {
       count > 0 ? (
         <TitleGrid shape="poster" aria-label={strings.mine.sections[section]}>{org.labels.map(labelTile)}</TitleGrid>
       ) : (
-        <Nothing
+        <Nothing size="page"
           icon={<IconTag />}
           title={strings.empty.labels}
           action={
@@ -331,18 +331,18 @@ export function LibraryPage({ library }: { library: Library }) {
             {titles.map(titleTile)}
           </TitleGrid>
         ) : (
-          <Nothing icon={<IconBookmark />} title={strings.empty.savedTitles}>{strings.mine.noTitles}</Nothing>
+          <Nothing size="page" icon={<IconBookmark />} title={strings.empty.savedTitles}>{strings.mine.noTitles}</Nothing>
         )
       ) : savedView === 'albums' ? (
         albums.length > 0 ? (
           <AlbumsGrid albums={albums} onOpen={setAlbum} />
         ) : (
-          <Nothing icon={<IconHeart />} title={strings.empty.savedAlbums}>{strings.mine.noAlbums}</Nothing>
+          <Nothing size="page" icon={<IconHeart />} title={strings.empty.savedAlbums}>{strings.mine.noAlbums}</Nothing>
         )
       ) : songs.length > 0 ? (
         <SongsList songs={songs} label={strings.mine.liked} bare />
       ) : (
-        <Nothing icon={<IconHeart />} title={strings.empty.likedSongs}>{strings.mine.noSongs}</Nothing>
+        <Nothing size="page" icon={<IconHeart />} title={strings.empty.likedSongs}>{strings.mine.noSongs}</Nothing>
       ),
       { chips: <FilterChips options={SAVED} value={savedView} onChange={setSavedView} ariaLabel={strings.mine.sections.saved} /> },
     );
@@ -358,12 +358,12 @@ export function LibraryPage({ library }: { library: Library }) {
             ))}
           </TitleGrid>
         ) : (
-          <Nothing icon={<IconPlay />} title={strings.empty.continuing}>{strings.mine.noContinuing}</Nothing>
+          <Nothing size="page" icon={<IconPlay />} title={strings.empty.continuing}>{strings.mine.noContinuing}</Nothing>
         )
       ) : rows.length > 0 ? (
         <PlayedList key={historyView} list={rows} history={history} onOpen={openPlayed} />
       ) : (
-        <Nothing icon={<IconClock />} title={historyView === 'songs' ? strings.empty.heard : strings.empty.watched}>{historyView === 'songs' ? strings.mine.noHeard : strings.mine.noWatched}</Nothing>
+        <Nothing size="page" icon={<IconClock />} title={historyView === 'songs' ? strings.empty.heard : strings.empty.watched}>{historyView === 'songs' ? strings.mine.noHeard : strings.mine.noWatched}</Nothing>
       ),
       {
         chips: (
@@ -391,7 +391,7 @@ export function LibraryPage({ library }: { library: Library }) {
   };
   return page(
     nothing ? (
-      <Nothing icon={<IconBookmark />} title={strings.empty.library}>{strings.pages.playlists.empty}</Nothing>
+      <Nothing size="page" icon={<IconBookmark />} title={strings.empty.library}>{strings.pages.playlists.empty}</Nothing>
     ) : (
       <div className="mp-home">
         {continuing.length > 0 ? (

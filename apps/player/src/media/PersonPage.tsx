@@ -84,8 +84,11 @@ function KnownTile({ known, onOpen, ...rest }: { known: Known; onOpen?: () => vo
   );
 }
 
-/** How much of a long text shows before More. */
-const SHORT = 420;
+/** How much of a long text shows before More: about what two columns hold beside the face on a wide page. */
+const SHORT = 720;
+
+/** From here on a text is set in two columns where the page is wide: a shorter one would be two stubs. */
+const COLUMNS = 480;
 
 /** The start of a long text, cut at a word's end. */
 const shortOf = (text: string) => `${text.slice(0, SHORT).replace(/\s+\S*$/, '')}…`;
@@ -137,13 +140,15 @@ export function PersonPage({ person, films, series, history, onOpenFilm, onOpenS
     return film ? () => onOpenFilm(film) : show ? () => onOpenSeries(show) : undefined;
   };
   const long = (about?.biography?.length ?? 0) > SHORT;
+  const shown = about?.biography ? (long && !whole ? shortOf(about.biography) : about.biography) : undefined;
   return (
     <div className="mp-page">
       <PageNav backLabel={backLabel} onBack={onBack} />
       <TitleHeader
         title={person.name}
         facts={about ? factsOf(about) : undefined}
-        summary={about?.biography ? (long && !whole ? shortOf(about.biography) : about.biography) : undefined}
+        summary={shown}
+        summaryColumns={(shown?.length ?? 0) > COLUMNS}
         poster={face ?? undefined}
         posterShape="round"
         icon={<IconUser size={48} />}
