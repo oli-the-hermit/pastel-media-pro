@@ -133,11 +133,42 @@ body {
   color: var(--ps-text-3);
 }
 
-.mp-streaming,
-.mp-settings {
+.mp-streaming {
   display: flex;
   flex-direction: column;
   gap: var(--ps-space-24);
+}
+
+/* A settings page (a tab of Settings, Troubleshooting, About): its parts one under the other, each under the design
+   system's small heading (SettingsPart), with a sentence where it needs one. */
+.mp-settings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-32);
+}
+
+.mp-settings-part {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-20);
+  min-width: 0;
+}
+
+/* The column's gap sets the heading apart; a part with nothing under its heading and sentence still reads. */
+.mp-settings-part .mp-settings-head {
+  margin-bottom: 0;
+}
+
+.mp-settings-note {
+  margin: 0;
+  color: var(--ps-text-2);
+  font-size: var(--ps-font-size-sm);
+}
+
+/* What is so now ("1.2 GB in 3,400 pictures"), as against a sentence that explains. */
+.mp-settings-value {
+  margin: 0;
+  color: var(--ps-text-1);
 }
 
 .mp-title-facts {
@@ -196,16 +227,29 @@ body {
   color: var(--ps-text-2);
 }
 
+/* Its head, as Pastel Studio Pro's: the app's mark, its name, the version and a line, in the middle. */
 .mp-about-head {
   display: flex;
   flex-direction: column;
-  gap: var(--ps-space-4);
+  align-items: center;
+  gap: var(--ps-space-8);
+  color: var(--ps-text-2);
+  text-align: center;
 }
 
-.mp-about-head h2 {
-  margin: 0;
-  font-size: var(--ps-font-size-xl);
+.mp-about-mark {
+  display: grid;
+  place-items: center;
+  width: var(--ps-app-mark-size);
+  height: var(--ps-app-mark-size);
+  border-radius: var(--ps-radius-xl);
+  background: var(--ps-accent-container);
+  color: var(--ps-on-accent-container);
+}
+
+.mp-about-name {
   color: var(--ps-text-1);
+  font-size: var(--ps-font-size-lg);
 }
 
 /* Smaller than the app's own name: TMDB's terms ask for that. */
@@ -217,12 +261,6 @@ body {
 
 .mp-about-url {
   user-select: text;
-}
-
-.mp-about-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--ps-space-8);
 }
 
 .mp-about-text {
@@ -239,7 +277,7 @@ body {
   user-select: text;
 }
 
-/* The input test in About: what arrives from the keyboard, a remote or a controller, as plain lines. */
+/* The input test in Troubleshooting: what arrives from the keyboard, a remote or a controller, as plain lines. */
 .mp-input-test {
   display: grid;
   gap: var(--ps-space-8);
@@ -275,39 +313,7 @@ body {
 
 /* Big Picture's two dialogs (the menu that leaves it, the offer when a controller wakes): what they say, then their
    choices one under the other, so a D-pad goes down through them. */
-.mp-tv-menu {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ps-space-12);
-}
-
-.mp-tv-menu p {
-  margin: 0;
-}
-
-.mp-tv-menu-hint {
-  color: var(--ps-text-2);
-  font-size: var(--ps-font-size-sm);
-}
-
-/* Settings → Online: what goes online, a key that is saved, and the title picker ("Not the right title?"). */
-.mp-online-privacy {
-  margin: 0;
-  color: var(--ps-text-2);
-  max-width: 70ch;
-}
-
-.mp-online-saved {
-  margin: 0;
-  color: var(--ps-text-1);
-}
-
-.mp-online-key {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ps-space-8);
-}
-
+/* The title picker ("Not the right title?"). */
 .mp-match-search {
   display: flex;
   align-items: flex-end;
@@ -348,40 +354,6 @@ body {
   display: flex;
   justify-content: center;
   padding: var(--ps-space-8);
-}
-
-/* Settings → Privacy: a plain sentence, and a part with its own heading (the labels, the PIN). */
-.mp-privacy-note {
-  margin: 0;
-  color: var(--ps-text-2);
-  font-size: var(--ps-font-size-sm);
-}
-
-.mp-privacy-part,
-.mp-settings-part {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ps-space-12);
-}
-
-.mp-privacy-part h3,
-.mp-settings-part h3 {
-  margin: 0;
-  font-size: var(--ps-font-size-md);
-  font-weight: var(--ps-font-weight-semibold);
-}
-
-/* A settings tab made of two parts (Library: the folders, then the pictures kept). */
-.mp-settings-parts {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ps-space-24);
-}
-
-/* Settings → Library: how much the cache holds. */
-.mp-storage-use {
-  margin: 0;
-  color: var(--ps-text-1);
 }
 
 /* "Can't find this file": the dialog's name and old path, the line on a title page, an episode's row. */
@@ -662,61 +634,46 @@ body {
   user-select: text;
 }
 
-/* Help: short sections and the keyboard shortcuts. */
-.mp-help {
+/* Help, as Pastel Studio Pro's: a list of places to go, a way back on each page, and pages of plain text. */
+.mp-help-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-8);
+}
+
+.mp-help-list .mp-note {
+  margin-top: var(--ps-space-8);
+  padding: 0 var(--ps-space-4);
+  user-select: text;
+}
+
+.mp-help-back {
+  align-self: flex-start;
+  margin-bottom: var(--ps-space-12);
+}
+
+.mp-help-text {
   display: flex;
   flex-direction: column;
   gap: var(--ps-space-24);
 }
 
-.mp-help section {
+.mp-help-text section {
   display: flex;
   flex-direction: column;
   gap: var(--ps-space-8);
 }
 
-.mp-help h3 {
+.mp-help-text h3 {
   margin: 0;
   font-size: var(--ps-font-size-md);
   color: var(--ps-text-1);
 }
 
-.mp-help p {
+.mp-help-text p {
+  max-width: 80ch;
   margin: 0;
   color: var(--ps-text-2);
-}
-
-.mp-keys {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ps-space-8);
-  margin: 0;
-}
-
-.mp-keys div {
-  display: flex;
-  align-items: baseline;
-  gap: var(--ps-space-12);
-}
-
-.mp-keys dt {
-  flex: none;
-  width: 10ch;
-}
-
-.mp-keys dd {
-  margin: 0;
-  color: var(--ps-text-2);
-}
-
-.mp-keys kbd {
-  padding: var(--ps-space-2) var(--ps-space-6);
-  border-radius: var(--ps-radius-sm);
-  background: var(--ps-surface-3);
-  color: var(--ps-text-1);
-  font-family: inherit;
-  font-size: var(--ps-font-size-xs);
-  white-space: nowrap;
 }
 
 /* A media page's controls, the same on every page, in two lines (ux.md §6). Each kind of control has a shape of

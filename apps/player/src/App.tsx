@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
-  AccountMenu, AppShell, AppShellPage, EmptyState, IconLogOut, IconPlay, Modal, NavRail, NowPlayingBar, ToastRegion, useDrawer, useSpatialFocus, useToasts,
+  AccountMenu, AppShell, AppShellPage, EmptyState, IconLogOut, IconPlay, NavRail, NowPlayingBar, ToastRegion, useDrawer, useSpatialFocus, useToasts,
 } from '@pastel-studio/react';
 import { ImportProvider } from './media/import/ImportFlow';
 import { ImportQueue } from './media/import/ImportQueue';
@@ -24,7 +24,7 @@ import { AppTopBar } from './shell/AppTopBar';
 import { useBigPictureDialogs } from './shell/BigPictureDialogs';
 import { useBigPictureWindow } from './shell/bigPicture';
 import { useTileSize } from './media/TileSizeSlider';
-import { HelpView } from './shell/HelpView';
+import { HelpDialog } from './shell/HelpDialog';
 import { TvBar } from './shell/TvBar';
 import { TvKeyboard } from './shell/TvKeyboard';
 import { NotifyContext } from './shell/notify';
@@ -250,9 +250,7 @@ function Main({ launchedWithFiles }: { launchedWithFiles: boolean }) {
               {watching ? undefined : <ImportQueue />}
               <ToastRegion toasts={toasts} onDismiss={dismissToast} />
             </div>
-            <Modal isOpen={helpOpen} title={strings.help.title} onClose={() => setHelpOpen(false)} dismissible>
-              <HelpView />
-            </Modal>
+            <HelpDialog open={helpOpen} onClose={() => setHelpOpen(false)} />
             {bigPicture.dialogs}
           </>
         }
