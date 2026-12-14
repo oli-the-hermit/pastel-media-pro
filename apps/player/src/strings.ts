@@ -158,6 +158,7 @@ export const strings = {
   },
   /** Big Picture: the window over the whole screen, for a TV and a controller (Plan 8). */
   privacy: {
+    part: 'Hidden titles',
     intro: 'Hide titles while someone else looks at the screen. A hidden title is in no part of the app, and nothing says that something is missing.',
     limit: 'This hides in the app only. The files stay in their folders, where Windows shows them.',
     shown: 'Show hidden titles for now',
@@ -205,6 +206,7 @@ export const strings = {
     /** The player's page with nothing on it: files are opened in the normal window. */
     nothingPlaying: 'Choose something in one of the sections above.',
     hint: 'The app over the whole screen, for a TV and a controller',
+    part: 'Big Picture',
     menuTitle: 'Big Picture',
     close: 'Close Pastel Media Pro',
     offerTitle: 'Open Big Picture?',
@@ -224,12 +226,17 @@ export const strings = {
   },
   help: {
     title: 'Help',
+    back: 'Help',
+    startTitle: 'Getting started',
+    startDescription: 'How files play, and how your library is filled.',
+    keysDescription: 'The keyboard, a controller and a TV remote.',
+    aboutTitle: 'About',
     playTitle: 'Playing files',
     play: 'Open a song or a video from Windows (Open with, or a double-click once Pastel Media Pro is your player), drop files on the window, or use Open files on the player. Several files play as one queue.',
     libraryTitle: 'Your library',
     library: 'Add the folders with your music and videos in Settings → Library. Music shows your albums; Streaming shows your films and series. Your files are only read, never changed.',
-    keysTitle: 'Keyboard shortcuts',
-    keysHint: 'While something plays, and not while you type.',
+    keysTitle: 'Keys and controller',
+    keysHint: 'While something plays (not while you type)',
     keys: [
       ['Space or K', 'Play or pause'],
       ['← →', 'Back or forward 5 seconds'],
@@ -243,7 +250,7 @@ export const strings = {
       ['Esc', 'In a video, leave full screen; then back, as on a page'],
       ['Media keys', 'Play, pause, stop, next and previous; rewind and fast-forward go 10 seconds. They work everywhere'],
     ],
-    pageKeysHint: 'On every page, and not while you type.',
+    pageKeysHint: 'On every page (not while you type)',
     pageKeys: [
       ['← → ↑ ↓', 'Move between tiles, rows and buttons'],
       ['Home  End', 'In a row or a grid, its first or last tile'],
@@ -277,7 +284,7 @@ export const strings = {
     profileEmpty: 'Your name, picture and PIN will live here.',
     appearance: 'Appearance',
     settings: 'Settings',
-    about: 'About',
+    troubleshooting: 'Troubleshooting',
     switchProfile: 'Switch profile',
     switchProfileLater: 'More profiles arrive in a later version.',
   },
@@ -307,8 +314,11 @@ export const strings = {
    * report is read by whoever tunes the app, so its lines are terse; it holds numbers only.
    */
   speed: {
-    label: 'Speed and input',
-    hint: 'For tuning the app: how long things took since it started, and which keys and controllers reach it. Numbers only, no file names or titles.',
+    reportLabel: 'Speed report',
+    reportHint: 'For tuning the app: how long things took since it started, and which keys and controllers reached it. Numbers only, no file names or titles.',
+    inputLabel: 'Keys and controller',
+    inputHint: 'Shows which keys, and which buttons of a controller or a remote, reach this window.',
+    testStop: 'Stop the test',
     copy: 'Copy speed report',
     copied: 'Speed report copied',
     copyFailed: 'The report could not be copied: select it below instead',
@@ -367,6 +377,7 @@ export const strings = {
     },
   },
   general: {
+    startPart: 'Start',
     startOn: 'Start on',
     startOnHint: 'Where the app opens. Opening a file always starts on the player.',
     startPages: { player: 'Player', music: 'Music', streaming: 'Streaming', last: 'The last page you were on' },
@@ -506,6 +517,7 @@ export const strings = {
     /** On an artist's page: their songs without an album, with those of the albums too little of which is here. */
     otherSongs: 'Other songs',
     /** Settings → Library: how much of an album must be here for it to show in Albums. */
+    albumsPart: 'Albums',
     albumsShown: 'Albums shown',
     albumsShownHint: 'An album shows in Albums when this much of it is in your library. The songs of the others are in Songs and on their artist’s page, and a search still finds the album.',
     albumShares: { 0: 'Every album', 25: 'At least a quarter of its songs', 50: 'At least half of its songs', 75: 'At least three quarters of its songs', 100: 'Complete albums only' },
@@ -789,6 +801,7 @@ export const strings = {
     tmdb: {
       label: 'TMDB key',
       hint: 'Free at themoviedb.org: sign in, open Settings, then API. Paste the API key or the read access token here. It is kept in Windows’ credential manager, not in the app.',
+      kept: 'A TMDB key is saved.',
       saved: 'The key was saved. Your titles are being looked up.',
       removed: 'The key was removed. What was found stays.',
       refused: 'TMDB did not accept this key. Check that all of it was pasted.',
@@ -796,17 +809,18 @@ export const strings = {
     omdb: {
       label: 'OMDb key (optional, for IMDb ratings)',
       hint: 'TMDB has its own score. With a free key from omdbapi.com (1,000 lookups a day), a title shows its IMDb rating instead.',
+      kept: 'An OMDb key is saved: titles show their IMDb rating.',
       saved: 'The key was saved. Ratings come in as titles are looked up again.',
       removed: 'The key was removed.',
       refused: 'OMDb did not accept this key.',
     },
-    keySaved: 'A key is saved.',
     removeKey: 'Remove the key',
     saveKey: 'Save',
     checking: 'Checking…',
     showKey: 'Show the key',
     hideKey: 'Hide the key',
-    progressLabel: 'Your titles',
+    heading: 'Films and series',
+    ratingsHeading: 'IMDb ratings',
     matched: (n: number) => (n === 1 ? '1 title found' : `${n.toLocaleString()} titles found`),
     unmatched: (n: number) => (n === 1 ? '1 not found' : `${n.toLocaleString()} not found`),
     waiting: (n: number) => (n === 1 ? '1 waiting' : `${n.toLocaleString()} waiting`),
@@ -836,7 +850,6 @@ export const strings = {
       lookUp: 'Look up my music',
       lookUpHint:
         'Albums, artists and songs are looked up at MusicBrainz. It sends the artist’s and the album’s name, or the ids in your files’ tags, and nothing else. No key is needed, and your files are never changed.',
-      progressLabel: 'Your albums',
       matched: (n: number) => (n === 1 ? '1 album found' : `${n.toLocaleString()} albums found`),
       troubleOffline: 'No connection to MusicBrainz. Lookups go on by themselves when it is back.',
       troubleService: 'MusicBrainz is having problems. Lookups go on by themselves in a moment.',

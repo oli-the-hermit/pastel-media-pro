@@ -323,7 +323,7 @@ describe('Settings → Online → Music', () => {
   it('is off at first, and asks for nothing but the switch', async () => {
     render(<OnlineSettings />);
     expect((await lookUp()).checked).toBe(false);
-    expect(screen.queryByText(strings.online.music.progressLabel)).toBeNull();
+    expect(screen.queryByRole('button', { name: strings.online.lookUpNow })).toBeNull();
     expect(screen.queryByText(strings.online.music.foldersLabel)).toBeNull();
     // The covers switch is where it was
     expect(screen.getByRole('switch', { name: new RegExp('^' + strings.online.albumCovers) })).toBeTruthy();

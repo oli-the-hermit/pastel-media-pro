@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Button, EmptyState, Field, PasswordField, Select, Switch } from '@pastel-studio/react';
+import { Button, EmptyState, Field, FormActions, ModalForm, PasswordField, Select, Switch } from '@pastel-studio/react';
 import { isDesktop } from '@pastel-studio/desktop';
 import { useNotify } from '../shell/notify';
+import { SettingsPart } from '../shell/SettingsPart';
 import { strings } from '../strings';
 import { NO_PRIVACY, NSFW_LINES, hideLabel, lockPrivacy, readPrivacy, setPin, setPrivacy, unlockPrivacy, type NsfwLine, type PrivacyChoices } from './privacy';
 
@@ -10,8 +11,9 @@ const LINES = NSFW_LINES.map((value) => ({ value, label: p.lines[value] }));
 const PIN_LABELS = { showPassword: p.showPin, hidePassword: p.hidePin };
 
 /**
- * Settings → Privacy: what is hidden while someone else looks at the screen. The page is always there and says
- * nothing by itself: with a PIN it shows one field until the PIN is given, and no label's name before that.
+ * Settings → Privacy: what is hidden while someone else looks at the screen, in three parts (hidden titles, labels,
+ * the PIN). The page is always there and says nothing by itself: with a PIN it shows one small form until the PIN is
+ * given, and no label's name before that.
  */
 export function PrivacySettings() {
   const notify = useNotify();
@@ -47,7 +49,7 @@ export function PrivacySettings() {
       }, failed)
       .finally(() => setBusy(false));
   };
-  /** The same for what needs the PIN in use: a wrong one is said at its field. */
+  /** The same for what needs the PIN in use: a wrong one is said at its field, and what was typed is forgotten. */
   const withPin = (work: Promise<PrivacyChoices>, then?: () => void) => {
     setBusy(true);
     work
@@ -69,70 +71,73 @@ export function PrivacySettings() {
   };
 
   if (choices.locked) {
-    const open = () => pin && withPin(unlockPrivacy(pin));
     return (
-      <div className="mp-settings">
-        <p className="mp-privacy-note">{p.locked}</p>
-        <PasswordField
-          label={p.pin}
-          value={pin}
-          onChange={typePin}
-          error={wrong ? p.wrongPin : undefined}
-          autoComplete="off"
-          labels={PIN_LABELS}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') open();
-          }}
-        />
-        <div className="mp-add">
-          <Button variant="primary" size="sm" disabled={busy || !pin} onClick={open}>
-            {p.unlock}
-          </Button>
-        </div>
-      </div>
+      <ModalForm
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (pin && !busy) withPin(unlockPrivacy(pin));
+        }}
+      >
+        <p className="mp-settings-note">{p.locked}</p>
+        <PasswordField label={p.pin} value={pin} onChange={typePin} error={wrong ? p.wrongPin : undefined} autoComplete="off" labels={PIN_LABELS} />
+        <FormActions dirty={pin !== ''} onCancel={() => typePin('')} primaryLabel={p.unlock} primaryDisabled={busy || !pin} />
+      </ModalForm>
     );
   }
 
   const longEnough = next.length >= 4 && next.length <= 12;
+  const canSetPin = !busy && longEnough && (!choices.hasPin || pin !== '');
   return (
     <div className="mp-settings">
-      <p className="mp-privacy-note">{p.intro}</p>
-      <Switch label={p.shown} hint={p.shownHint} checked={choices.shown} disabled={busy} onChange={(shown) => act(setPrivacy({ shown }))} />
-      <Switch label={p.hideNsfw} hint={p.hideNsfwHint} checked={choices.hideNsfw} disabled={busy} onChange={(hideNsfw) => act(setPrivacy({ hideNsfw }))} />
-      <Field label={p.line} hint={p.lineHint} htmlFor="mp-privacy-line">
-        <Select id="mp-privacy-line" value={choices.line} options={LINES} disabled={busy} onChange={(line) => act(setPrivacy({ line: line as NsfwLine }))} />
-      </Field>
-      <section className="mp-privacy-part" aria-labelledby="mp-privacy-labels">
-        <h3 id="mp-privacy-labels">{p.labels}</h3>
-        <p className="mp-privacy-note">{choices.labels.length > 0 ? p.labelsHint : p.noLabels}</p>
+      <SettingsPart title={p.part} note={p.intro}>
+        <Switch label={p.shown} hint={p.shownHint} checked={choices.shown} disabled={busy} onChange={(shown) => act(setPrivacy({ shown }))} />
+        <Switch label={p.hideNsfw} hint={p.hideNsfwHint} checked={choices.hideNsfw} disabled={busy} onChange={(hideNsfw) => act(setPrivacy({ hideNsfw }))} />
+        <Field label={p.line} hint={p.lineHint} htmlFor="mp-privacy-line">
+          <Select id="mp-privacy-line" value={choices.line} options={LINES} disabled={busy} onChange={(line) => act(setPrivacy({ line: line as NsfwLine }))} />
+        </Field>
+        <p className="mp-settings-note">{p.limit}</p>
+      </SettingsPart>
+      <SettingsPart title={p.labels} note={choices.labels.length > 0 ? p.labelsHint : p.noLabels}>
         {choices.labels.map((l) => (
           <Switch key={l.name} label={l.name} aria-label={p.hideLabel(l.name)} checked={l.hidden} disabled={busy} onChange={(hidden) => act(hideLabel(l.name, hidden))} />
         ))}
-      </section>
-      <section className="mp-privacy-part" aria-labelledby="mp-privacy-pin">
-        <h3 id="mp-privacy-pin">{p.pin}</h3>
-        <p className="mp-privacy-note">{p.pinHint}</p>
-        {choices.hasPin ? (
-          <PasswordField label={p.pinCurrent} value={pin} onChange={typePin} error={wrong ? p.wrongPin : undefined} autoComplete="off" labels={PIN_LABELS} />
-        ) : null}
-        <PasswordField label={p.pinNew} hint={p.pinRule} value={next} onChange={setNext} autoComplete="off" labels={PIN_LABELS} />
-        <div className="mp-add">
-          <Button variant="primary" size="sm" disabled={busy || !longEnough || (choices.hasPin && !pin)} onClick={() => withPin(setPin(pin, next), () => notify(p.pinSaved, 'success'))}>
-            {choices.hasPin ? p.pinChange : p.pinSet}
-          </Button>
+      </SettingsPart>
+      <SettingsPart title={p.pin} note={p.pinHint}>
+        {/* One form: the PIN in use where there is one, the new one, and at its foot what can be done with them. */}
+        <ModalForm
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (canSetPin) withPin(setPin(pin, next), () => notify(p.pinSaved, 'success'));
+          }}
+        >
           {choices.hasPin ? (
-            <>
-              <Button size="sm" disabled={busy || !pin} onClick={() => withPin(setPin(pin, ''), () => notify(p.pinRemoved, 'success'))}>
-                {p.pinRemove}
-              </Button>
-              <Button size="sm" disabled={busy} onClick={() => act(lockPrivacy())}>
-                {p.lock}
-              </Button>
-            </>
+            <PasswordField label={p.pinCurrent} value={pin} onChange={typePin} error={wrong ? p.wrongPin : undefined} autoComplete="off" labels={PIN_LABELS} />
           ) : null}
-        </div>
-      </section>
-      <p className="mp-privacy-note">{p.limit}</p>
+          <PasswordField label={p.pinNew} hint={p.pinRule} value={next} onChange={setNext} autoComplete="off" labels={PIN_LABELS} />
+          <FormActions
+            dirty={pin !== '' || next !== ''}
+            onCancel={() => {
+              typePin('');
+              setNext('');
+            }}
+            primaryLabel={choices.hasPin ? p.pinChange : p.pinSet}
+            primaryDisabled={!canSetPin}
+            leading={
+              choices.hasPin ? (
+                <>
+                  <Button disabled={busy || !pin} onClick={() => withPin(setPin(pin, ''), () => notify(p.pinRemoved, 'success'))}>
+                    {p.pinRemove}
+                  </Button>
+                  {/* withPin, so that a PIN typed here is not left in the field of the page that is shut */}
+                  <Button disabled={busy} onClick={() => withPin(lockPrivacy())}>
+                    {p.lock}
+                  </Button>
+                </>
+              ) : undefined
+            }
+          />
+        </ModalForm>
+      </SettingsPart>
     </div>
   );
 }

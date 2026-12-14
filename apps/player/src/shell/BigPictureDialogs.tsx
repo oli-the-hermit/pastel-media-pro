@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Button, IconFullscreen, IconFullscreenExit, IconLogOut, Modal } from '@pastel-studio/react';
+import { Button, IconFullscreen, IconFullscreenExit, IconLogOut, Modal, ModalForm } from '@pastel-studio/react';
 import { closeWindow } from '@pastel-studio/desktop';
 import { getSettings } from '../settings';
 import { strings } from '../strings';
@@ -61,8 +61,9 @@ export function useBigPictureDialogs(notify: Notify): BigPictureDialogs {
   const b = strings.bigPicture;
   const dialogs = (
     <>
+      {/* Both stay a column of large buttons, for a remote: the one exception to the buttons at a dialog's end (ux.md §6). */}
       <Modal isOpen={menu} title={b.menuTitle} onClose={() => setMenu(false)} dismissible initialFocus={leaveButton}>
-        <div className="mp-tv-menu">
+        <ModalForm as="div">
           <Button
             ref={leaveButton}
             size="lg"
@@ -78,11 +79,10 @@ export function useBigPictureDialogs(notify: Notify): BigPictureDialogs {
           <Button size="lg" block icon={<IconLogOut size={18} />} onClick={() => void closeWindow().catch(() => {})}>
             {b.close}
           </Button>
-        </div>
+        </ModalForm>
       </Modal>
-      <Modal isOpen={offer} title={b.offerTitle} onClose={() => setOffer(false)} dismissible initialFocus={yesButton}>
-        <div className="mp-tv-menu">
-          <p>{b.offer}</p>
+      <Modal isOpen={offer} title={b.offerTitle} description={b.offer} onClose={() => setOffer(false)} dismissible initialFocus={yesButton}>
+        <ModalForm as="div">
           <Button
             ref={yesButton}
             variant="primary"
@@ -99,8 +99,8 @@ export function useBigPictureDialogs(notify: Notify): BigPictureDialogs {
           <Button size="lg" block onClick={() => setOffer(false)}>
             {b.offerNo}
           </Button>
-          <p className="mp-tv-menu-hint">{b.offerHint}</p>
-        </div>
+          <p className="mp-note">{b.offerHint}</p>
+        </ModalForm>
       </Modal>
     </>
   );

@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Button, EmptyState, Field, IconRefresh, PasswordField, Select, Switch } from '@pastel-studio/react';
+import { Button, EmptyState, Field, FormActions, FormError, IconRefresh, ModalForm, Notice, PasswordField, Select, Switch } from '@pastel-studio/react';
 import { isDesktop } from '@pastel-studio/desktop';
 import { useNotify } from '../shell/notify';
+import { SettingsPart } from '../shell/SettingsPart';
 import { LookDialog } from './LookDialog';
 import { strings } from '../strings';
 import { Reading } from './States';
@@ -13,8 +14,8 @@ import {
 const LANGUAGES = Object.entries(strings.online.languages).map(([value, label]) => ({ value, label }));
 
 /**
- * One service's key: a field and Save while there is none; "A key is saved" and Remove once there is. The key
- * itself is never shown again: it lives in the system's keychain.
+ * One service's key: a small form (the field and Save) while there is none; a line saying that one is saved, with
+ * Remove, once there is. The key itself is never shown again: it lives in the system's keychain.
  */
 function KeyField({ service, saved }: { service: Service; saved: boolean }) {
   const notify = useNotify();
@@ -37,18 +38,28 @@ function KeyField({ service, saved }: { service: Service; saved: boolean }) {
   };
   if (saved) {
     return (
-      <Field label={words.label} hint={words.hint} group>
-        <p className="mp-online-saved">{strings.online.keySaved}</p>
-        <div className="mp-add">
-          <Button size="sm" disabled={busy} onClick={() => act(null)}>
-            {strings.online.removeKey}
-          </Button>
-        </div>
-      </Field>
+      <>
+        <Notice
+          tone="success"
+          actions={
+            <Button size="sm" disabled={busy} onClick={() => act(null)}>
+              {strings.online.removeKey}
+            </Button>
+          }
+        >
+          {words.kept}
+        </Notice>
+        {error ? <FormError role="alert">{error}</FormError> : undefined}
+      </>
     );
   }
   return (
-    <div className="mp-online-key">
+    <ModalForm
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (key.trim()) act(key);
+      }}
+    >
       <PasswordField
         label={words.label}
         hint={words.hint}
@@ -58,12 +69,16 @@ function KeyField({ service, saved }: { service: Service; saved: boolean }) {
         autoComplete="off"
         labels={{ showPassword: strings.online.showKey, hidePassword: strings.online.hideKey }}
       />
-      <div className="mp-add">
-        <Button variant="primary" size="sm" disabled={busy || !key.trim()} onClick={() => act(key)}>
-          {busy ? strings.online.checking : strings.online.saveKey}
-        </Button>
-      </div>
-    </div>
+      <FormActions
+        dirty={key !== ''}
+        onCancel={() => {
+          setTyped('');
+          setError('');
+        }}
+        primaryLabel={busy ? strings.online.checking : strings.online.saveKey}
+        primaryDisabled={busy || !key.trim()}
+      />
+    </ModalForm>
   );
 }
 
@@ -81,7 +96,7 @@ function musicProgress(m: MusicStatus): string {
 }
 
 /**
- * The "Music" group: "Look up my music" (off at first, no key), and once it is on how far it is, Look up now, the
+ * The "Music" part: "Look up my music" (off at first, no key), and once it is on how far it is, Look up now, the
  * albums that need a look, and each music folder's own switch. The covers switch stays as it was, under it.
  */
 function MusicGroup({ status, failed }: { status: OnlineStatus; failed: (e: unknown) => void }) {
@@ -89,25 +104,28 @@ function MusicGroup({ status, failed }: { status: OnlineStatus; failed: (e: unkn
   const words = strings.online.music;
   const music = status.music;
   return (
-    <section className="mp-settings-part" aria-labelledby="mp-online-music">
-      <h3 id="mp-online-music">{words.heading}</h3>
+    <SettingsPart title={words.heading}>
       <Switch label={words.lookUp} hint={words.lookUpHint} checked={music.on} onChange={(on) => void setMusic(on).catch(failed)} />
       {music.on ? (
         <>
-          <Field label={words.progressLabel} group>
-            <p className="mp-online-saved">{musicProgress(music)}</p>
-            <div className="mp-add">
-              <Button variant="tonal" size="sm" icon={<IconRefresh />} onClick={() => void lookUpMusicNow().catch(failed)}>
-                {strings.online.lookUpNow}
-              </Button>
-              {music.look > 0 ? (
-                <Button size="sm" onClick={() => setLooking(true)}>
-                  {strings.album.look.open(music.look)}
+          <Notice
+            tone={music.trouble ? 'warning' : 'neutral'}
+            actions={
+              <>
+                <Button variant="tonal" size="sm" icon={<IconRefresh />} onClick={() => void lookUpMusicNow().catch(failed)}>
+                  {strings.online.lookUpNow}
                 </Button>
-              ) : undefined}
-            </div>
-            <LookDialog open={looking} kind="albums" onClose={() => setLooking(false)} />
-          </Field>
+                {music.look > 0 ? (
+                  <Button size="sm" onClick={() => setLooking(true)}>
+                    {strings.album.look.open(music.look)}
+                  </Button>
+                ) : undefined}
+              </>
+            }
+          >
+            {musicProgress(music)}
+          </Notice>
+          <LookDialog open={looking} kind="albums" onClose={() => setLooking(false)} />
           {music.places.length > 0 ? (
             <Field label={words.foldersLabel} hint={words.foldersHint} group>
               {music.places.map((p) => (
@@ -123,13 +141,14 @@ function MusicGroup({ status, failed }: { status: OnlineStatus; failed: (e: unkn
         checked={status.albumCovers}
         onChange={(on) => void setAlbumCovers(on).catch(failed)}
       />
-    </section>
+    </SettingsPart>
   );
 }
 
 /**
- * Settings → Online: what goes online and to whom, the TMDB key that switches it on, the language, each library
- * folder's own switch, Look up now, and the optional OMDb key for IMDb ratings; then the music's own group.
+ * Settings → Online, in three parts. Films and series: what goes online and to whom, the TMDB key that switches it
+ * on, how far the lookups are with Look up now, the language and each library folder's own switch. IMDb ratings: the
+ * optional OMDb key. Then the music's own part.
  */
 export function OnlineSettings() {
   const [looking, setLooking] = useState(false);
@@ -147,41 +166,50 @@ export function OnlineSettings() {
   if (!status) return <Reading>{strings.online.reading}</Reading>;
   return (
     <div className="mp-settings">
-      <p className="mp-online-privacy">{strings.online.privacy}</p>
-      <KeyField service="tmdb" saved={status.tmdbKey} />
-      {status.tmdbKey ? (
-        <>
-          <Field label={strings.online.progressLabel} group>
-            <p className="mp-online-saved">{progress(status)}</p>
-            <div className="mp-add">
-              <Button variant="tonal" size="sm" icon={<IconRefresh />} onClick={() => void lookUpNow().catch(failed)}>
-                {strings.online.lookUpNow}
-              </Button>
-              {status.look > 0 ? (
-                <Button size="sm" onClick={() => setLooking(true)}>
-                  {strings.look.open(status.look)}
-                </Button>
-              ) : undefined}
-            </div>
+      <SettingsPart title={strings.online.heading} note={strings.online.privacy}>
+        <KeyField service="tmdb" saved={status.tmdbKey} />
+        {status.tmdbKey ? (
+          <>
+            <Notice
+              tone={status.trouble ? 'warning' : 'neutral'}
+              actions={
+                <>
+                  <Button variant="tonal" size="sm" icon={<IconRefresh />} onClick={() => void lookUpNow().catch(failed)}>
+                    {strings.online.lookUpNow}
+                  </Button>
+                  {status.look > 0 ? (
+                    <Button size="sm" onClick={() => setLooking(true)}>
+                      {strings.look.open(status.look)}
+                    </Button>
+                  ) : undefined}
+                </>
+              }
+            >
+              {progress(status)}
+            </Notice>
             <LookDialog open={looking} onClose={() => setLooking(false)} />
-          </Field>
-          <Field label={strings.online.languageLabel} hint={strings.online.languageHint} htmlFor="mp-online-language">
-            <Select
-              id="mp-online-language"
-              value={status.language}
-              options={LANGUAGES.some((l) => l.value === status.language) ? LANGUAGES : [...LANGUAGES, { value: status.language, label: status.language }]}
-              onChange={(language) => void setLanguage(language).catch(failed)}
-            />
-          </Field>
-          {status.places.length > 0 ? (
-            <Field label={strings.online.foldersLabel} hint={strings.online.foldersHint} group>
-              {status.places.map((p) => (
-                <Switch key={p.id} label={p.path} checked={p.enabled} onChange={(enabled) => void setPlace(p.id, enabled).catch(failed)} />
-              ))}
+            <Field label={strings.online.languageLabel} hint={strings.online.languageHint} htmlFor="mp-online-language">
+              <Select
+                id="mp-online-language"
+                value={status.language}
+                options={LANGUAGES.some((l) => l.value === status.language) ? LANGUAGES : [...LANGUAGES, { value: status.language, label: status.language }]}
+                onChange={(language) => void setLanguage(language).catch(failed)}
+              />
             </Field>
-          ) : undefined}
+            {status.places.length > 0 ? (
+              <Field label={strings.online.foldersLabel} hint={strings.online.foldersHint} group>
+                {status.places.map((p) => (
+                  <Switch key={p.id} label={p.path} checked={p.enabled} onChange={(enabled) => void setPlace(p.id, enabled).catch(failed)} />
+                ))}
+              </Field>
+            ) : undefined}
+          </>
+        ) : undefined}
+      </SettingsPart>
+      {status.tmdbKey ? (
+        <SettingsPart title={strings.online.ratingsHeading}>
           <KeyField service="omdb" saved={status.omdbKey} />
-        </>
+        </SettingsPart>
       ) : undefined}
       <MusicGroup status={status} failed={failed} />
     </div>

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Button, EmptyState, Field, IconButton, IconClose, IconFile, IconFileVideo, IconFolder, IconFolderPlus, IconMusic, IconRefresh, IconSearch, IconWarning, ListRow, Switch } from '@pastel-studio/react';
+import { Button, EmptyState, IconButton, IconClose, IconFile, IconFileVideo, IconFolder, IconFolderPlus, IconMusic, IconRefresh, IconSearch, IconWarning, ListRow, Switch } from '@pastel-studio/react';
 import { updateSettings, useSettings } from '../settings';
 import { useBigPicture } from '../shell/bigPicture';
 import { useNotify } from '../shell/notify';
+import { SettingsPart } from '../shell/SettingsPart';
 import { strings } from '../strings';
 import { isOver, pickFolderFor, places, relinkPlace, removePlace, rescan, useJobs, type Place } from './import/api';
 import { useImportFlow, type AddPreset } from './import/ImportFlow';
@@ -83,62 +84,59 @@ export function LibraryFoldersSettings() {
   const failed = (e: unknown) => showToast(strings.library.failed(String(e)), 'error');
   if (!canAddFolders()) return <EmptyState>{strings.library.browserOnly}</EmptyState>;
   return (
-    <div className="mp-settings">
-      <Field label={strings.library.foldersLabel} hint={strings.library.foldersHint} group>
-        {/* `undefined`, never `false`: the design system's Field counts `false` as a child and crashes on it. */}
-        {list.length === 0 ? undefined : (
-          <div role="list" className="mp-rows">
-            {list.map((p) => (
-              <ListRow
-                key={p.id}
-                as="div"
-                role="listitem"
-                icon={p.found ? <IconFolder size={18} /> : <IconWarning size={18} />}
-                title={p.path}
-                description={strings.library.folderFacts(p.files, p.missing, strings.library.presets[p.preset] ?? p.preset)}
-                actions={
-                  <>
-                    {p.found ? undefined : (
-                      <IconButton
-                        label={strings.missing.findFolder(folderName(p.path))}
-                        onClick={() =>
-                          void pickFolderFor(strings.missing.findFolderTitle(folderName(p.path)))
-                            .then((folder) => {
-                              if (!folder) return;
-                              return relinkPlace(p.id, folder).then(() => {
-                                reload();
-                                showToast(strings.missing.folderFound(folderName(folder)), 'success');
-                              });
-                            })
-                            .catch(failed)
-                        }
-                      >
-                        <IconSearch size={16} />
-                      </IconButton>
-                    )}
-                    <IconButton label={strings.library.rescan(folderName(p.path))} disabled={!p.found} onClick={() => void rescan(p.id).catch(failed)}>
-                      <IconRefresh size={16} />
-                    </IconButton>
+    <SettingsPart title={strings.library.foldersLabel} note={strings.library.foldersHint}>
+      {list.length === 0 ? undefined : (
+        <div role="list" className="mp-rows">
+          {list.map((p) => (
+            <ListRow
+              key={p.id}
+              as="div"
+              role="listitem"
+              icon={p.found ? <IconFolder size={18} /> : <IconWarning size={18} />}
+              title={p.path}
+              description={strings.library.folderFacts(p.files, p.missing, strings.library.presets[p.preset] ?? p.preset)}
+              actions={
+                <>
+                  {p.found ? undefined : (
                     <IconButton
-                      label={strings.library.remove(p.path)}
+                      label={strings.missing.findFolder(folderName(p.path))}
                       onClick={() =>
-                        void removePlace(p.id).then(() => {
-                          reload();
-                          showToast(strings.library.removed(folderName(p.path)), 'info');
-                        }, failed)
+                        void pickFolderFor(strings.missing.findFolderTitle(folderName(p.path)))
+                          .then((folder) => {
+                            if (!folder) return;
+                            return relinkPlace(p.id, folder).then(() => {
+                              reload();
+                              showToast(strings.missing.folderFound(folderName(folder)), 'success');
+                            });
+                          })
+                          .catch(failed)
                       }
                     >
-                      <IconClose size={16} />
+                      <IconSearch size={16} />
                     </IconButton>
-                  </>
-                }
-              >
-                {p.found ? undefined : <span className="mp-row-warning">{strings.library.gone}</span>}
-              </ListRow>
-            ))}
-          </div>
-        )}
-      </Field>
+                  )}
+                  <IconButton label={strings.library.rescan(folderName(p.path))} disabled={!p.found} onClick={() => void rescan(p.id).catch(failed)}>
+                    <IconRefresh size={16} />
+                  </IconButton>
+                  <IconButton
+                    label={strings.library.remove(p.path)}
+                    onClick={() =>
+                      void removePlace(p.id).then(() => {
+                        reload();
+                        showToast(strings.library.removed(folderName(p.path)), 'info');
+                      }, failed)
+                    }
+                  >
+                    <IconClose size={16} />
+                  </IconButton>
+                </>
+              }
+            >
+              {p.found ? undefined : <span className="mp-row-warning">{strings.library.gone}</span>}
+            </ListRow>
+          ))}
+        </div>
+      )}
       <div className="mp-add">
         <AddButtons preset="everything" />
         {list.length > 1 ? (
@@ -149,6 +147,6 @@ export function LibraryFoldersSettings() {
       </div>
       <Switch label={strings.library.showReview} hint={strings.library.showReviewHint} checked={settings.showReview} onChange={(showReview) => updateSettings({ showReview })} />
       <RemovedFiles />
-    </div>
+    </SettingsPart>
   );
 }

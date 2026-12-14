@@ -124,9 +124,11 @@ describe('Settings → Privacy', () => {
     await userEvent.clear(screen.getByLabelText(p.pin));
     await userEvent.type(screen.getByLabelText(p.pin), '4711{Enter}');
     expect(await screen.findByRole('switch', { name: p.hideLabel('Private') })).toBeTruthy();
-    // Shut again: what was shown for now is hidden with it
+    // Shut again: what was shown for now is hidden with it, and a PIN typed on the page is not left in the field
+    await userEvent.type(screen.getByLabelText(p.pinCurrent), '4711');
     await userEvent.click(screen.getByRole('button', { name: p.lock }));
     await waitFor(() => expect(screen.queryByRole('switch')).toBeNull());
+    expect((screen.getByLabelText(p.pin) as HTMLInputElement).value).toBe('');
   });
 
   it('sets a PIN, and changes or removes it only with the one in use', async () => {
