@@ -313,7 +313,7 @@ export function StreamingPage({ library }: { library: Library | null }) {
       <Menu
         align="end"
         ariaLabel={strings.clips.setKind}
-        triggerClassName="mp-sort mp-bar-menu"
+        triggerClassName="mp-bar-menu"
         trigger={
           <>
             {strings.clips.setKind}
@@ -517,8 +517,8 @@ export function StreamingPage({ library }: { library: Library | null }) {
   // Home is a showcase (ux.md §6, the restyle): its banner and rows are the page, under the first line.
   if (section === 'home') {
     return (
-      <div className="mp-streaming">
-        <div className="mp-page-controls mp-toolbar-lines">{first}</div>
+      <div className="mp-parts">
+        <div className="mp-toolbar-lines">{first}</div>
         {content}
         {look.dialog}
       </div>

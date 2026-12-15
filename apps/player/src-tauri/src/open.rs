@@ -269,6 +269,10 @@ pub async fn open_cover(app: AppHandle, path: String) -> Result<Option<String>, 
 #[tauri::command]
 pub async fn open_pick(app: AppHandle, title: String, audio_label: String, video_label: String) -> Result<Vec<Opened>, String> {
     use tauri_plugin_dialog::DialogExt;
+    if let Some(lines) = crate::import::scripted_pick() {
+        let paths: Vec<PathBuf> = lines.iter().map(PathBuf::from).collect();
+        return Ok(admit(&app.state::<OpenState>(), &paths));
+    }
     let audio = formats::extensions(MediaKind::Audio);
     let video = formats::extensions(MediaKind::Video);
     let all: Vec<&str> = audio.iter().chain(video.iter()).copied().collect();

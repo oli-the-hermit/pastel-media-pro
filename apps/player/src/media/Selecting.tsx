@@ -128,7 +128,7 @@ export function SelectionActions({ selecting, more }: { selecting: Selecting; /*
         <Menu
           align="end"
           ariaLabel={strings.organise.watchlist}
-          triggerClassName="mp-sort mp-bar-menu"
+          triggerClassName="mp-bar-menu"
           trigger={
             <>
               {strings.organise.watchlist}

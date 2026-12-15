@@ -140,7 +140,7 @@ export function MatchDialog({ target, onClose }: { target: MatchTarget | null; o
                 {[found.anyYear && asked.current.year ? strings.match.anyYear(asked.current.year) : '', strings.match.found(found.results.length, found.total)].filter(Boolean).join(' ')}
               </FormHint>
               <div className="mp-match-list">
-                <div role="list" className="mp-match-results" aria-label={strings.match.results}>
+                <div role="list" className="mp-rows" aria-label={strings.match.results}>
                   {found.results.map((c) => (
                     <div role="listitem" key={c.id}>
                       <Result candidate={c} kind={target.kind} disabled={busy} onClick={() => choose(c.id)} />

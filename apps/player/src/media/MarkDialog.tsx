@@ -210,7 +210,7 @@ export function MarkForm({ video, series, chosen: picked, episode: asEpisode, na
             <>
               <Checkbox checked={withOthers} onChange={setWithOthers} label={strings.mark.others(others.length)} />
               {withOthers ? (
-                <div role="list" className="mp-mark-list" aria-label={strings.mark.others(others.length)}>
+                <div role="list" className="mp-rows mp-mark-list" aria-label={strings.mark.others(others.length)}>
                   {others.map((o, i) => {
                     const change = (patch: Partial<Other>) => setOthers(others.map((x, j) => (j === i ? { ...x, ...patch } : x)));
                     return (

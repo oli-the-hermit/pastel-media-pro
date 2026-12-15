@@ -350,7 +350,7 @@ export function FilesForm({ film, series, onClose }: { film: LibVideo; series?: 
           {strings.versions.others(apart.length)}
         </Notice>
       ) : undefined}
-      <div role="list" aria-label={strings.versions.files(rows.length)} className="mp-files">
+      <div role="list" aria-label={strings.versions.files(rows.length)} className="mp-rows">
         {rows.map((r) => (
           <FileRow
             key={r.path}

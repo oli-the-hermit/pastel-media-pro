@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes } from 'react';
 import {
-  AlbumPage, BrowseLayout, Button, Combobox, FilterChips, IconFile, IconInfo, IconLayers, IconMusic, IconPlay, IconSearch, IconShuffle, IconUser, LabelsProvider, Notice,
+  AlbumPage, BrowseLayout, Button, Card, Combobox, FilterChips, IconFile, IconInfo, IconLayers, IconMusic, IconPlay, IconSearch, IconShuffle, IconUser, LabelsProvider, Notice,
   TitleGrid, TitleHeader, TitleTile, Toolbar, ToolbarSpacer, TrackList,
   type ComboboxOption, type MenuItem,
 } from '@pastel-studio/react';
@@ -89,9 +89,9 @@ export function AlbumsGrid({ albums, onOpen }: { albums: AlbumEntry[]; onOpen: (
 
 /**
  * Songs as a list: their number in it, title and artist, album, when they were added, length. The whole list is
- * handed over: the design system's TrackList draws only the rows near the screen once there are many.
+ * handed over: the design system's TrackList draws only the rows near the screen once there are many. `bare` inside a
+ * card that is already there (a shelf's content card), else on a card of its own.
  */
-/** The songs as a list; `bare` inside a card that is already there (a shelf's content card), else on a card of its own. */
 export function SongsList({ songs, label, bare = false }: { songs: LibTrack[]; label: string; bare?: boolean }) {
   const playback = usePlayback();
   const addTo = useAddToPlaylist();
@@ -108,33 +108,32 @@ export function SongsList({ songs, label, bare = false }: { songs: LibTrack[]; l
       })),
     [songs],
   );
-  return (
-    <div className={bare ? undefined : 'mp-songs'}>
-      <TrackList
-        tracks={tracks}
-        ariaLabel={label}
-        columns={{ album: true, added: songs.some((t) => t.addedAt) }}
-        likedIds={liked}
-        onLikedChange={(t, on) => like(t.id, on)}
-        currentId={playback.current?.id}
-        playing={playback.engine.playing}
-        onPlay={(t) => {
-          if (playback.current?.id === t.id) playback.engine.toggle();
-          else playback.playTracks(songs, songs.findIndex((x) => x.id === t.id));
-        }}
-        onPause={playback.engine.pause}
-        onUnavailable={(t) => {
-          const song = byId.get(t.id);
-          if (song) missing.find({ path: song.path, name: song.title });
-        }}
-        rowActions={(t) => {
-          const song = byId.get(t.id);
-          if (song?.missing) return missing.menu({ path: song.path, name: song.title });
-          return song ? [...queueThem([song]), ...addTo([song.path])] : [];
-        }}
-      />
-    </div>
+  const list = (
+    <TrackList
+      tracks={tracks}
+      ariaLabel={label}
+      columns={{ album: true, added: songs.some((t) => t.addedAt) }}
+      likedIds={liked}
+      onLikedChange={(t, on) => like(t.id, on)}
+      currentId={playback.current?.id}
+      playing={playback.engine.playing}
+      onPlay={(t) => {
+        if (playback.current?.id === t.id) playback.engine.toggle();
+        else playback.playTracks(songs, songs.findIndex((x) => x.id === t.id));
+      }}
+      onPause={playback.engine.pause}
+      onUnavailable={(t) => {
+        const song = byId.get(t.id);
+        if (song) missing.find({ path: song.path, name: song.title });
+      }}
+      rowActions={(t) => {
+        const song = byId.get(t.id);
+        if (song?.missing) return missing.menu({ path: song.path, name: song.title });
+        return song ? [...queueThem([song]), ...addTo([song.path])] : [];
+      }}
+    />
   );
+  return bare ? list : <Card padding="sm">{list}</Card>;
 }
 
 /** "Released" is the day an album first came out, whichever edition the files are. */

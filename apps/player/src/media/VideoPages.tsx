@@ -968,7 +968,7 @@ export function SeriesTitle({ series, season: asked, backLabel, onBack, onPerson
     >
       <RemoveTitle title={removing ? { name: series.title || strings.videos.unknownSeries, paths: series.episodes.flatMap((e) => filesOf(e).map((f) => f.path)) } : null} onClose={() => setRemoving(false)} />
       {/* The row names its own region; the list is named here. */}
-      <section className="mp-episodes-section" aria-label={view === 'list' ? seasonName(season) : undefined}>
+      <section className="mp-section" aria-label={view === 'list' ? seasonName(season) : undefined}>
         <div className="mp-season-line">
           {seasons.length > 1 ? (
             <div className="mp-season-pick">
