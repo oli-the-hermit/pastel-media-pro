@@ -332,7 +332,7 @@ export interface HomePick {
   /** The title's id: the film's, or the series'. */
   id: string;
   /** Why it is suggested. */
-  reason: 'continue' | 'new' | 'unwatched';
+  reason: 'continue' | 'new' | 'top' | 'unwatched';
   /** What Play starts: the film, or the series' next episode. */
   video: LibVideo;
   series?: LibSeries;
@@ -345,7 +345,6 @@ export interface Home {
   continuing: HomePick[];
   newFilms: LibVideo[];
   newSeries: LibSeries[];
-  /** Films and series never started: the ones that waited longest first. */
   /** The best of the library by score, the best first: none with fewer than two. */
   topFilms: LibVideo[];
   topSeries: LibSeries[];
@@ -390,8 +389,67 @@ export function continueWatching(all: Shelves, history: History, hidden: Readonl
   return picks.filter((p) => at(p) > (hidden.get(hideKey(p)) ?? -1)).sort(latestFirst(at, name));
 }
 
-/** What Home shows, from the shelves and what was watched. */
-export function buildHome(all: Shelves, history: History, hidden: ReadonlyMap<string, number> = new Map()): Home {
+/**
+ * The titles a banner suggests: three in progress at most, two of the newest, then the best by score where a page
+ * asks for them, then ones that wait; whatever is left fills it.
+ */
+function featuredOf({ continuing, fresh, best, waiting }: { continuing: HomePick[]; fresh: HomePick[]; best: HomePick[]; waiting: HomePick[] }): HomePick[] {
+  const hero: HomePick[] = [];
+  const take = (from: HomePick[], most: number) => {
+    let left = most;
+    for (const p of from) {
+      if (left <= 0 || hero.length >= HERO_MAX) return;
+      if (hero.some((h) => h.id === p.id)) continue;
+      hero.push(p);
+      left -= 1;
+    }
+  };
+  const started = (p: HomePick) => continuing.some((c) => c.id === p.id);
+  take(continuing.filter((p) => p.series || !isClip(p.video)), 3);
+  take(fresh.filter((p) => !started(p)), 2);
+  take(best.filter((p) => !started(p)), HERO_MAX);
+  take(waiting, HERO_MAX);
+  take(continuing, HERO_MAX);
+  take(fresh, HERO_MAX);
+  return hero;
+}
+
+/** Only one shelf of these, and only one category of it when that is said. */
+export function shelfOf(all: Shelves, shelf: 'movies' | 'series', category: string = 'all'): Shelves {
+  const only = category as Category;
+  return shelf === 'movies' ? { films: inCategory(all.films, only), series: [], clips: [] } : { films: [], series: inCategory(all.series, only), clips: [] };
+}
+
+/** The rows Movies or Series opens on (Plan 10's Round Y): Home's, of that shelf alone, and one for every category with several titles. */
+export function buildShelf(all: Shelves, shelf: 'movies' | 'series', history: History, hidden?: ReadonlyMap<string, number>): Home {
+  return buildHome(shelfOf(all, shelf), history, hidden, { categoryRows: Infinity });
+}
+
+/**
+ * What a category's own page shows over its grid (Plan 7's Round J): a banner that takes the best by score after what
+ * is in progress and new, the same rows, and the sagas some film of the category is of, whole.
+ */
+export function buildCategory(all: Shelves, shelf: 'movies' | 'series', category: string, history: History, hidden?: ReadonlyMap<string, number>): Home {
+  const of = shelfOf(all, shelf, category);
+  const here = new Set(of.films);
+  return {
+    ...buildHome(of, history, hidden, { categoryRows: 0, best: true }),
+    sagas: sagasOf(playable(all).films).filter((saga) => saga.films.some((f) => here.has(f))).slice(0, ROW_MAX),
+  };
+}
+
+/**
+ * Whether a shelf can open on its rows: one of them has to lead to the rest of it. A library without dates, scores
+ * and categories has none, and a film left part-way would be a page of its own there, with the others out of sight.
+ */
+export const hasRows = (home: Home): boolean =>
+  [home.newFilms, home.newSeries, home.topFilms, home.topSeries, home.genres, home.seriesGenres].some((row) => row.length > 0);
+
+/**
+ * What Home shows, from the shelves and what was watched; `buildShelf` and `buildCategory` ask it for less.
+ * `categoryRows` is how many categories get a row, `best` whether the banner suggests the best by score.
+ */
+export function buildHome(all: Shelves, history: History, hidden: ReadonlyMap<string, number> = new Map(), { categoryRows = CATEGORY_ROWS, best: suggestBest = false } = {}): Home {
   const shelves = playable(all);
   const film = (reason: HomePick['reason']) => (v: LibVideo): HomePick => ({ id: v.id, reason, video: v });
   const show = (reason: HomePick['reason']) => (s: LibSeries): HomePick | null => {
@@ -421,7 +479,7 @@ export function buildHome(all: Shelves, history: History, hidden: ReadonlyMap<st
     return [...by]
       .filter(([, of]) => of.length >= 2)
       .sort((a, b) => b[1].length - a[1].length || categoryName(a[0]).localeCompare(categoryName(b[0])))
-      .slice(0, CATEGORY_ROWS)
+      .slice(0, categoryRows)
       .map(([category, of]) => ({ category, titles: [...of].sort(byName(nameOf)).slice(0, ROW_MAX) }));
   };
   const genres = largest(shelves.films, videoName).map(({ category, titles }) => ({ category, films: titles }));
@@ -432,23 +490,9 @@ export function buildHome(all: Shelves, history: History, hidden: ReadonlyMap<st
   const topFilms = several(sortVideos(best(shelves.films), 'rating', history));
   const topSeries = several(sortSeries(best(shelves.series), 'rating', history));
 
-  // The banner: three in progress at most, two of the newest, then ones that wait; whatever is left fills it.
   const fresh = [...newFilms.map(film('new')), ...newSeries.map(show('new')).filter(picked)].sort(latestFirst(added, name));
-  const hero: HomePick[] = [];
-  const take = (from: HomePick[], most: number) => {
-    let left = most;
-    for (const p of from) {
-      if (left <= 0 || hero.length >= HERO_MAX) return;
-      if (hero.some((h) => h.id === p.id)) continue;
-      hero.push(p);
-      left -= 1;
-    }
-  };
-  take(continuing.filter((p) => p.series || !isClip(p.video)), 3);
-  take(fresh.filter((p) => !continuing.some((c) => c.id === p.id)), 2);
-  take(waiting, HERO_MAX);
-  take(continuing, HERO_MAX);
-  take(fresh, HERO_MAX);
+  const rated = suggestBest ? [...topFilms.map(film('top')), ...topSeries.map(show('top')).filter(picked)] : [];
+  const hero = featuredOf({ continuing, fresh, best: rated, waiting });
 
   return { hero, continuing: continuing.slice(0, ROW_MAX), newFilms, newSeries, topFilms, topSeries, genres, seriesGenres, sagas: sagasOf(shelves.films).slice(0, ROW_MAX) };
 }
