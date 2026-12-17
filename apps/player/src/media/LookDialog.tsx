@@ -112,7 +112,7 @@ export function LookDialog({ open, kind = 'titles', onClose }: { open: boolean; 
           ) : items.length === 0 ? (
             <EmptyState size="sm" icon={<IconCheck />} title={strings.look.done} />
           ) : (
-            <div role="list" className="mp-look-list" aria-label={strings.look.title}>
+            <div role="list" className="mp-rows mp-look-list" aria-label={strings.look.title}>
               {kind === 'albums'
                 ? (albums ?? []).map((l) => (
                     <AlbumRow

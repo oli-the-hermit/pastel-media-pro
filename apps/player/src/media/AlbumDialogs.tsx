@@ -110,7 +110,7 @@ export function AlbumMatchDialog({ target, onClose }: { target: AlbumTarget | nu
             <>
               <FormHint role="status">{words.found(found.length)}</FormHint>
               <div className="mp-match-list">
-                <div role="list" className="mp-match-results" aria-label={words.results}>
+                <div role="list" className="mp-rows" aria-label={words.results}>
                   {found.map((c) => (
                     <div role="listitem" key={c.id}>
                       <ListRow

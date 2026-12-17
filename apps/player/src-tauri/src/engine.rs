@@ -903,9 +903,11 @@ pub async fn engine_tracks(engine: State<'_, Engine>) -> Result<Value, String> {
 #[tauri::command]
 pub async fn engine_pick_subtitle(app: AppHandle, title: String, label: String) -> Result<bool, String> {
     use tauri_plugin_dialog::DialogExt;
-    let Some(file) = app.dialog().file().set_title(title).add_filter(label, SUBTITLES).blocking_pick_file().and_then(|f| f.into_path().ok()) else {
-        return Ok(false);
+    let file = match crate::import::scripted_pick() {
+        Some(lines) => lines.first().map(std::path::PathBuf::from),
+        None => app.dialog().file().set_title(title).add_filter(label, SUBTITLES).blocking_pick_file().and_then(|f| f.into_path().ok()),
     };
+    let Some(file) = file else { return Ok(false) };
     #[cfg(windows)]
     {
         let engine = app.state::<Engine>();

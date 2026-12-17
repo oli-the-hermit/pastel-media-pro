@@ -506,7 +506,7 @@ describe('Streaming', () => {
     const user = open();
     const tabs = () => screen.getByRole('radiogroup', { name: strings.streaming.categoriesLabel });
     const names = () => within(tabs()).getAllByRole('radio').map((r) => r.textContent);
-    const shown = () => titles(document.querySelector('.ps-title-grid, .mp-streaming') as HTMLElement);
+    const shown = () => titles(document.querySelector('.ps-title-grid, .mp-parts') as HTMLElement);
     expect(screen.queryByRole('radiogroup', { name: strings.streaming.categoriesLabel })).toBeNull();
     await section(user, 'movies');
     expect(names()).toEqual(['All', 'Action', 'Crime', 'Drama']);
