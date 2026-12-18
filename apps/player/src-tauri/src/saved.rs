@@ -1,5 +1,5 @@
-//! What a person keeps in their Library: songs they like, albums, films and series they saved (`saved`). And the titles
-//! they took off Continue watching, which come back when they are watched again.
+//! What a person keeps in their Library: songs they like, albums, films and series they saved, and the upright videos
+//! they like (`saved`). And the titles they took off Continue watching, which come back when they are watched again.
 
 use crate::db::{now, Db};
 use crate::library;
@@ -7,7 +7,8 @@ use rusqlite::{params, Connection};
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 
-const KINDS: [&str; 5] = ["song", "album", "film", "series", "hide"];
+/// "hide" takes a title off Continue watching; "nofeed" keeps an upright video out of its feed.
+const KINDS: [&str; 7] = ["song", "album", "film", "series", "hide", "like", "nofeed"];
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]

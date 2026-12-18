@@ -8,8 +8,8 @@ type HelpPage = 'home' | 'start' | 'shortcuts' | 'about';
 
 const h = strings.help;
 const group = (title: string, keys: readonly (readonly [string, string])[]): ShortcutGroup => ({ title, shortcuts: keys.map(([key, label]) => ({ keys: key, label })) });
-/** Three groups side by side on the wide page: while something plays, on every page, and with a controller. */
-const KEYS = [group(h.keysHint, h.keys), group(h.pageKeysHint, h.pageKeys), group(h.padTitle, h.pad)];
+/** Groups side by side on the wide page: while something plays, on every page, with a controller; then the upright videos' feed. */
+const KEYS = [group(h.keysHint, h.keys), group(h.pageKeysHint, h.pageKeys), group(h.padTitle, h.pad), group(h.feedKeysHint, h.feedKeys)];
 
 /**
  * Help, as Pastel Studio Pro has it: a short list of places to go, each with its page and a way back (ux.md §6).

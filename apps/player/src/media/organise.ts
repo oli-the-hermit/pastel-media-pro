@@ -285,13 +285,13 @@ export function recentOf<T extends { usedAt: number }>(all: readonly T[], few = 
 /** The library's titles that have a label, or are in a collection: each on its shelf, in the shelf's order. */
 export function titlesWith(org: Organised, shelves: Shelves, by: { label: string } | { collection: number }): Shelves {
   const has = (t: OrgTitle) => ('label' in by ? hasLabel(org, t, by.label) : inCollection(org, t, by.collection));
-  return { films: shelves.films.filter((video) => has({ video })), clips: shelves.clips.filter((video) => has({ video })), series: shelves.series.filter((series) => has({ series })) };
+  return { films: shelves.films.filter((video) => has({ video })), clips: shelves.clips.filter((video) => has({ video })), verticals: shelves.verticals.filter((video) => has({ video })), series: shelves.series.filter((series) => has({ series })) };
 }
 
 /** How many titles of the library a label has, and each collection holds. */
 export function countsOf(org: Organised, shelves: Shelves): { labels: ReadonlyMap<string, number>; collections: ReadonlyMap<number, number> } {
   const [labels, collections] = [new Map<string, number>(), new Map<number, number>()];
-  const titles: OrgTitle[] = [...shelves.films.map((video) => ({ video })), ...shelves.clips.map((video) => ({ video })), ...shelves.series.map((series) => ({ series }))];
+  const titles: OrgTitle[] = [...shelves.films.map((video) => ({ video })), ...shelves.clips.map((video) => ({ video })), ...shelves.verticals.map((video) => ({ video })), ...shelves.series.map((series) => ({ series }))];
   for (const t of titles) {
     for (const l of labelsOf(org, t)) labels.set(l, (labels.get(l) ?? 0) + 1);
     for (const c of collectionsOf(org, t)) collections.set(c.id, (collections.get(c.id) ?? 0) + 1);

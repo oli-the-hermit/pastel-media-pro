@@ -38,8 +38,15 @@ const LIBRARY: Library = {
 const home = strings.streaming.home;
 const row = (name: string) => screen.getByRole('region', { name });
 const titles = (list: HTMLElement) => within(list).getAllByRole('button').filter((b) => b.classList.contains('ps-title-tile')).map((b) => b.querySelector('.ps-title-tile-title')?.textContent);
-const section = (user: ReturnType<typeof userEvent.setup>, name: 'movies' | 'series' | 'clips') =>
+const shelf = (user: ReturnType<typeof userEvent.setup>, name: 'movies' | 'series' | 'clips') =>
   user.click(screen.getByRole('radio', { name: strings.streaming.views[name].label }));
+const layout = (name: 'rows' | 'grid') => screen.getByRole('radio', { name: strings.streaming.layouts[name] });
+/** A shelf as its grid: Movies and Series open on rows. */
+const section = async (user: ReturnType<typeof userEvent.setup>, name: 'movies' | 'series' | 'clips') => {
+  await shelf(user, name);
+  if (name !== 'clips') await user.click(layout('grid'));
+};
+const regions = () => screen.getAllByRole('region').filter((r) => r.classList.contains('ps-media-row')).map((r) => within(r).getByRole('heading').textContent);
 
 function open(library: Library = LIBRARY) {
   const user = userEvent.setup();
@@ -104,6 +111,21 @@ describe('Streaming', () => {
 
     await section(user, 'clips');
     expect(titles(screen.getByRole('list', { name: strings.streaming.views.clips.label }))).toEqual(['Coco Jamboo']);
+  });
+
+  it('shows a clip as its picture: the length at its corner, and its name, length and year inside it', async () => {
+    const user = open();
+    await section(user, 'clips');
+    const tile = within(screen.getByRole('list', { name: strings.streaming.views.clips.label })).getByRole('button', { name: 'Coco Jamboo 3:35 · 1996' });
+    expect(tile.className).toContain('ps-title-tile--wide');
+    expect(tile.className).toContain('ps-title-tile--inside');
+    expect(tile.querySelector('.ps-title-tile-badge')!.textContent).toBe('3:35');
+    expect(tile.querySelector('.ps-title-tile-caption .ps-title-tile-subtitle')!.textContent).toBe('3:35 · 1996');
+    // A film's tile keeps its name under its poster
+    await section(user, 'movies');
+    const film = within(screen.getByRole('list', { name: strings.streaming.views.movies.label })).getByRole('button', { name: /^Heat/ });
+    expect(film.className).not.toContain('ps-title-tile--inside');
+    expect(film.querySelector('.ps-title-tile-badge')).toBeNull();
   });
 
   it('sorts a shelf, by the order picked', async () => {
@@ -191,7 +213,7 @@ describe('Streaming', () => {
     expect(categories().getByRole('radio', { name: strings.streaming.allCategories }).getAttribute('aria-checked')).toBe('true');
   });
 
-  it('has rows for the best by score, for what was saved and for a category, whose See all opens the shelf that way', async () => {
+  it('has rows for the best by score, for what was saved and for a category, whose See all opens the category’s page, or the shelf in that order', async () => {
     await setSaved('film', ronin.id, true);
     const user = open();
     expect(titles(row(home.topFilms))).toEqual(['Heat', 'Ronin']);
@@ -201,15 +223,120 @@ describe('Streaming', () => {
     expect(screen.queryByRole('region', { name: home.topSeries })).toBeNull();
 
     await user.click(within(row(home.films('Crime'))).getByRole('button', { name: 'See all' }));
-    expect(screen.getByRole('radio', { name: strings.streaming.views.movies.label }).getAttribute('aria-checked')).toBe('true');
-    expect(screen.getByRole('radio', { name: 'Crime' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByRole('heading', { name: 'Crime' })).toBeTruthy();
+    expect(titles(screen.getByRole('list', { name: strings.streaming.allOf.movies }))).toEqual(['Heat', 'Ronin']);
+    await user.click(back());
+    expect(document.activeElement).toBe(within(row(home.films('Crime'))).getByRole('button', { name: 'See all' }));
 
-    await user.click(screen.getByRole('radio', { name: strings.streaming.views.home.label }));
     await user.click(within(row(home.topFilms)).getByRole('button', { name: 'See all' }));
     // The whole shelf, the best first
     expect(within(screen.getByRole('radiogroup', { name: strings.streaming.categoriesLabel })).getByRole('radio', { name: strings.streaming.allCategories }).getAttribute('aria-checked')).toBe('true');
     expect(titles(screen.getByRole('list', { name: strings.streaming.views.movies.label }))).toEqual(['Heat', 'Ronin']);
     expect(screen.getByRole('button', { name: strings.lists.sortedBy(strings.streaming.sorts.rating) })).toBeTruthy();
+    // One step: Back, which says where it goes, has the focus, and returns to the row with the shelf's order as it was
+    expect(document.activeElement).toBe(back());
+    expect(screen.getByRole('button', { name: strings.nav.backTo(strings.streaming.views.home.label) })).toBe(back());
+    await user.click(back());
+    expect(document.activeElement).toBe(within(row(home.topFilms)).getByRole('button', { name: 'See all' }));
+    await section(user, 'movies');
+    expect(screen.getByRole('button', { name: strings.lists.sortedBy(strings.streaming.sorts.az) })).toBeTruthy();
+  });
+
+  it('opens Movies and Series on rows of their own, and no banner', async () => {
+    const mystery = (title: string) => ({ id: title, title, categories: ['mystery'], episodes: [video(title, { season: 1, episode: 1, duration: 3000, addedAt: 3 })] });
+    const saga = { id: 7, name: 'Night Trains' };
+    const trains = [1, 2].map((i) => video(`Train ${i}`, { year: 1970 + i, duration: 6000, saga, categories: ['horror'] }));
+    recordPlay(heat.path, 900, 10200, false, true);
+    recordPlay(e1.path, 600, 3000, false, true);
+    await setSaved('film', ronin.id, true);
+    const rainy = await createCollection('Rainy day');
+    await setInCollection([{ video: ronin }, { series: LIBRARY.series[0] }], rainy.id, true);
+    await updateCollection(rainy.id, { pinned: true });
+    const user = open({ ...LIBRARY, movies: [...LIBRARY.movies, ...trains], series: [...LIBRARY.series, mystery('Lost'), mystery('Alone')] });
+    const words = strings.streaming.rows;
+
+    await shelf(user, 'movies');
+    // A row for every category with several films, the largest first and then by name
+    expect(regions()).toEqual([home.continuing, words.added, words.saved, words.top, strings.sagas.row, 'Rainy day', 'Crime', 'Horror']);
+    expect(titles(row(home.continuing))).toEqual(['Heat']);
+    expect(titles(row('Rainy day'))).toEqual(['Ronin']);
+    expect(screen.queryByRole('region', { name: home.banner })).toBeNull();
+    expect(layout('rows').getAttribute('aria-checked')).toBe('true');
+    // The order is the grid's
+    expect(screen.queryByRole('button', { name: strings.lists.sortedBy(strings.streaming.sorts.az) })).toBeNull();
+
+    await shelf(user, 'series');
+    expect(regions()).toEqual([home.continuing, words.added, 'Mystery']);
+    expect(titles(row(home.continuing))).toEqual(['Dark']);
+  });
+
+  it('shows the grid in the rows’ place once something narrows the shelf, or it is asked for, and keeps that', async () => {
+    const user = open();
+    const grid = () => screen.queryByRole('list', { name: strings.streaming.views.movies.label });
+    const words = strings.streaming.rows;
+    await shelf(user, 'movies');
+    expect(grid()).toBeNull();
+    // A category, a search: the grid, and the rows again without them
+    const main = document.body.appendChild(document.createElement('div'));
+    main.className = 'ps-app-shell-main';
+    main.scrollTop = 900;
+    await user.click(screen.getByRole('radio', { name: 'Action' }));
+    expect(titles(grid()!)).toEqual(['Ronin']);
+    // It starts at its top
+    expect(main.scrollTop).toBe(0);
+    main.remove();
+    expect(layout('grid').getAttribute('aria-checked')).toBe('true');
+    await user.click(layout('rows'));
+    expect(row(words.added)).toBeTruthy();
+    expect(screen.getByRole('radio', { name: strings.streaming.allCategories }).getAttribute('aria-checked')).toBe('true');
+    await user.type(screen.getByRole('combobox'), 'heat');
+    expect(titles(grid()!)).toEqual(['Heat']);
+    await user.clear(screen.getByRole('combobox'));
+    expect(grid()).toBeNull();
+
+    // A row's See all is the grid this once: the section's own button starts it with its rows again
+    await user.click(within(row(words.top)).getByRole('button', { name: 'See all' }));
+    expect(titles(grid()!)).toEqual(['Heat', 'Ronin']);
+    await shelf(user, 'movies');
+    expect(grid()).toBeNull();
+    expect(back()).toBeNull();
+
+    // The switch is kept between visits, for this shelf alone
+    await user.click(layout('grid'));
+    user.close();
+    const again = open();
+    await shelf(again, 'movies');
+    expect(grid()).toBeTruthy();
+    await shelf(again, 'series');
+    expect(row(words.added)).toBeTruthy();
+  });
+
+  it('has no rows, and no switch, for a shelf that has nothing to make them of', async () => {
+    const user = open({ ...LIBRARY, movies: [video('Alone', { duration: 6000 })], series: [] });
+    await shelf(user, 'movies');
+    expect(titles(screen.getByRole('list', { name: strings.streaming.views.movies.label }))).toEqual(['Alone']);
+    expect(screen.queryByRole('radio', { name: strings.streaming.layouts.rows })).toBeNull();
+  });
+
+  it('keeps a category’s page as it was left while a title opened from it shows', async () => {
+    const user = open();
+    await shelf(user, 'movies');
+    await user.click(within(row('Crime')).getByRole('button', { name: 'See all' }));
+    const grid = () => screen.getByRole('list', { name: strings.streaming.allOf.movies });
+    expect(within(row(home.banner)).getByRole('heading', { name: 'Heat' })).toBeTruthy();
+    expect(regions()).toEqual([strings.streaming.rows.added, strings.streaming.rows.top]);
+    await user.click(screen.getByRole('button', { name: strings.browse.filters.picture }));
+    await user.click(screen.getByRole('menuitemcheckbox', { name: new RegExp(strings.browse.pictures['4k']) }));
+    await user.keyboard('{Escape}');
+    expect(titles(grid())).toEqual(['Ronin']);
+
+    await user.click(within(grid()).getByRole('button', { name: /^Ronin/ }));
+    expect(back().textContent).toBe('Crime');
+    await user.click(back());
+    expect(titles(grid())).toEqual(['Ronin']);
+    expect(document.activeElement).toBe(within(grid()).getByRole('button', { name: /^Ronin/ }));
+    await user.click(back());
+    expect(document.activeElement).toBe(within(row('Crime')).getByRole('button', { name: 'See all' }));
   });
 
   it('finds an episode by its own name from Home, and opens it on its page', async () => {
@@ -349,19 +476,22 @@ describe('Streaming', () => {
     expect(screen.getByRole('heading', { name: 'First train' })).toBeTruthy();
   });
 
-  it('links a title to where it belongs: the shelf on its category, and Back there returns to the title', async () => {
+  it('links a title to where it belongs: its shelf, its category’s page, and Back from each returns to the title', async () => {
     const user = open();
     await user.click(within(row(home.banner)).getByRole('button', { name: home.details }));
-    const links = within(screen.getByRole('navigation', { name: strings.nav.belongs }));
-    expect(links.getAllByRole('button').map((b) => b.textContent)).toEqual([strings.streaming.views.movies.label, strings.streaming.categories.crime]);
-    await user.click(links.getByRole('button', { name: strings.streaming.categories.crime }));
-
-    // The Movies shelf, on Crime
+    const links = () => within(screen.getByRole('navigation', { name: strings.nav.belongs }));
     const checked = (name: string) => screen.getByRole('radio', { name }).getAttribute('aria-checked');
-    const shelf = () => titles(screen.getByRole('list', { name: strings.streaming.views.movies.label }));
+    expect(links().getAllByRole('button').map((b) => b.textContent)).toEqual([strings.streaming.views.movies.label, strings.streaming.categories.crime]);
+    // Its category: a page over the title's
+    await user.click(links().getByRole('button', { name: strings.streaming.categories.crime }));
+    expect(screen.getByRole('heading', { name: strings.streaming.categories.crime })).toBeTruthy();
+    expect(back().textContent).toBe('Heat');
+    await user.click(back());
+
+    // Its section: the Movies shelf
+    await user.click(links().getByRole('button', { name: strings.streaming.views.movies.label }));
     expect(checked(strings.streaming.views.movies.label)).toBe('true');
-    expect(checked(strings.streaming.categories.crime)).toBe('true');
-    expect(shelf()).toEqual(['Heat', 'Ronin']);
+    expect(row(strings.streaming.rows.added)).toBeTruthy();
     // Back, a bare chevron here, says where it goes: the title. Its own Back is still Home
     expect(screen.getByRole('button', { name: strings.nav.backTo('Heat') })).toBe(back());
     await user.click(back());
@@ -369,7 +499,7 @@ describe('Streaming', () => {
     expect(back().textContent).toBe(strings.videos.backHome);
     // Forward follows the link again
     await user.click(forward());
-    expect(shelf()).toEqual(['Heat', 'Ronin']);
+    expect(checked(strings.streaming.views.movies.label)).toBe('true');
     await user.click(back());
     await user.click(back());
     expect(checked(strings.streaming.views.home.label)).toBe('true');

@@ -12,7 +12,7 @@ const heat = video('v1', 'Heat');
 const ronin = video('v2', 'Ronin');
 const dark: LibSeries = { id: 's0', key: 'dark', title: 'Dark', episodes: [video('v10', 'Dark', { season: 1, episode: 1 })] };
 const [h, r, d]: OrgTitle[] = [{ video: heat }, { video: ronin }, { series: dark }];
-const shelves = { films: [heat, ronin], clips: [], series: [dark] };
+const shelves = { films: [heat, ronin], clips: [], verticals: [], series: [dark] };
 
 /** What is kept now, as the pages read it. */
 async function org() {
@@ -113,8 +113,8 @@ describe('A person’s collections', () => {
     await setInCollection([h, d], rainy.id, true);
     await setLabel([r, d], 'noir', true);
     const o = await org();
-    expect(titlesWith(o, shelves, { collection: rainy.id })).toEqual({ films: [heat], clips: [], series: [dark] });
-    expect(titlesWith(o, shelves, { label: 'NOIR' })).toEqual({ films: [ronin], clips: [], series: [dark] });
+    expect(titlesWith(o, shelves, { collection: rainy.id })).toEqual({ films: [heat], clips: [], verticals: [], series: [dark] });
+    expect(titlesWith(o, shelves, { label: 'NOIR' })).toEqual({ films: [ronin], clips: [], verticals: [], series: [dark] });
     const counts = countsOf(o, shelves);
     expect([counts.labels.get('noir'), counts.collections.get(rainy.id)]).toEqual([2, 2]);
     expect(recentOf([{ usedAt: 1, n: 'a' }, { usedAt: 9, n: 'b' }, { usedAt: 5, n: 'c' }], 2).map((x) => x.n)).toEqual(['b', 'c']);

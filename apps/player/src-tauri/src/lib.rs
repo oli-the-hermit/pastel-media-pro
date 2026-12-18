@@ -184,6 +184,7 @@ fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 
         clips::extra_set,
         clips::extra_forget,
         clips::clip_page_open,
+        clips::clip_folder_open,
         organise::organise_list,
         organise::label_set,
         organise::label_rename,

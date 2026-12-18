@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState, type MutableRefObject, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import {
-  IconBookmark, IconButton, IconCheck, IconClose, IconFileVideo, IconInfo, IconLayers, IconMonitor, IconPlay, IconPlaylistAdd, IconTag, Menu, tidyMenuItems, useContextMenuState,
+  IconBookmark, IconButton, IconCheck, IconClose, IconFileImage, IconFileVideo, IconHeart, IconInfo, IconLayers, IconMinus, IconMonitor, IconPlay, IconPlaylistAdd, IconTag, Menu, tidyMenuItems, useContextMenuState,
   type MenuItem, type OpenContextMenu,
 } from '@pastel-studio/react';
 import { isDesktop } from '@pastel-studio/desktop';
@@ -13,9 +14,10 @@ import type { OrgTitle } from './organise';
 import { useNsfwItem } from './nsfwMenu';
 import { useOrganiseDialogs } from './OrganiseDialogs';
 import { copyPaths, playFor } from './parts';
+import { PicturesDialog } from './PicturesDialog';
 import { usePlayVideo } from './playback';
-import { filmSaved, isSaved, saveFilm, seriesKey, setSaved, useSaved } from './saved';
-import { nextEpisode, seriesState, videoName, videoState } from './streaming';
+import { filmSaved, isSaved, keepOffFeed, likeVideo, saveFilm, seriesKey, setSaved, useSaved, videoLiked, videoOffFeed } from './saved';
+import { isClip, isVertical, nextEpisode, seriesState, videoName, videoState } from './streaming';
 import { useWatchlistItems } from './WatchlistActions';
 import { itemOfFilm, itemOfSeries } from './watchlists';
 
@@ -77,6 +79,7 @@ export function QuickMenu({ title, history, onOpen, onHide, openAt }: { title: Q
   const nsfw = useNsfwItem();
   const openMenu = useContext(MenuCtx);
   const [details, setDetails] = useState(false);
+  const [picturing, setPicturing] = useState(false);
   const failed = (e: unknown) => notify(strings.playlists.failed(String(e)), 'error');
   const trying = (work: Promise<unknown>) => void work.catch(failed);
   const name = nameOf(title);
@@ -107,10 +110,16 @@ export function QuickMenu({ title, history, onOpen, onHide, openAt }: { title: Q
       icon: <IconBookmark size={16} />,
       onSelect: () => trying(series ? setSaved('series', seriesKey(series), !kept) : saveFilm(saved, video)),
     },
+    // An upright video is liked: its own list, beside Saved.
+    !series && isVertical(video) && { key: 'like', label: videoLiked(saved, video) ? strings.verticals.unlike : strings.verticals.like, icon: <IconHeart size={16} filled={videoLiked(saved, video)} />, onSelect: () => trying(likeVideo(saved, video)) },
+    // Out of the feed, or back into it: one that is out stays in the section's Hidden group.
+    !series && isVertical(video) && { key: 'feed', label: videoOffFeed(saved, video) ? strings.feed.showAgain : strings.feed.hide, icon: <IconMinus size={16} />, onSelect: () => trying(keepOffFeed(saved, video, !videoOffFeed(saved, video))) },
     { key: 'watchlist', label: strings.watchlists.addTo, icon: <IconPlaylistAdd size={16} />, items: lists(series ? itemOfSeries(series) : itemOfFilm(video)) },
     { key: 'labels', label: strings.organise.labelsMenu, icon: <IconTag size={16} />, onSelect: () => organise.labels([own]) },
     { key: 'collections', label: strings.organise.collectionsMenu, icon: <IconLayers size={16} />, onSelect: () => organise.collections([own]) },
     nsfw(own, name),
+    // A clip's tile is its picture: another frame of the video, or an image of the person's own, from here.
+    !series && isDesktop() && isClip(video) && { key: 'picture', label: strings.pictures.menuOne, icon: <IconFileImage size={16} />, onSelect: () => setPicturing(true) },
     !series && isDesktop() && { key: 'details', label: strings.details.menu, icon: <IconInfo size={16} />, onSelect: () => setDetails(true) },
     !!onHide && { key: 'hide', label: strings.mine.hide, icon: <IconClose size={16} />, onSelect: onHide },
   ]);
@@ -126,7 +135,17 @@ export function QuickMenu({ title, history, onOpen, onHide, openAt }: { title: Q
   return (
     <>
       <Menu align="end" ariaLabel={strings.videos.episodeMenu(name)} items={items} triggerSize="sm" triggerSurface="overlay" />
-      {details && video ? <DetailsDialog video={video} onClose={() => setDetails(false)} /> : undefined}
+      {/* Drawn at the page's end, not in the tile's corner: the patch the menu's button stands on is blurred, and what
+          is blurred keeps a dialog inside it. */}
+      {video && (details || picturing)
+        ? createPortal(
+            <>
+              {details ? <DetailsDialog video={video} onClose={() => setDetails(false)} /> : undefined}
+              {picturing ? <PicturesDialog target={{ kind: 'movie', key: video.path, name }} only="backdrop" onClose={() => setPicturing(false)} /> : undefined}
+            </>,
+            document.body,
+          )
+        : undefined}
     </>
   );
 }
