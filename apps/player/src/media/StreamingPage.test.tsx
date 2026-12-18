@@ -113,6 +113,21 @@ describe('Streaming', () => {
     expect(titles(screen.getByRole('list', { name: strings.streaming.views.clips.label }))).toEqual(['Coco Jamboo']);
   });
 
+  it('shows a clip as its picture: the length at its corner, and its name, length and year inside it', async () => {
+    const user = open();
+    await section(user, 'clips');
+    const tile = within(screen.getByRole('list', { name: strings.streaming.views.clips.label })).getByRole('button', { name: 'Coco Jamboo 3:35 · 1996' });
+    expect(tile.className).toContain('ps-title-tile--wide');
+    expect(tile.className).toContain('ps-title-tile--inside');
+    expect(tile.querySelector('.ps-title-tile-badge')!.textContent).toBe('3:35');
+    expect(tile.querySelector('.ps-title-tile-caption .ps-title-tile-subtitle')!.textContent).toBe('3:35 · 1996');
+    // A film's tile keeps its name under its poster
+    await section(user, 'movies');
+    const film = within(screen.getByRole('list', { name: strings.streaming.views.movies.label })).getByRole('button', { name: /^Heat/ });
+    expect(film.className).not.toContain('ps-title-tile--inside');
+    expect(film.querySelector('.ps-title-tile-badge')).toBeNull();
+  });
+
   it('sorts a shelf, by the order picked', async () => {
     const user = open();
     await section(user, 'movies');

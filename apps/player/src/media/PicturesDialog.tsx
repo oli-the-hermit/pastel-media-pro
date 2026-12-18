@@ -22,7 +22,7 @@ const languageName = (lang: string | null) => (lang ? lang.toUpperCase() : strin
 const sourceOf = (value: string): PickSource | null =>
   value === AUTOMATIC ? { from: 'automatic' } : value.startsWith('tmdb:') ? { from: 'tmdb', path: value.slice(5) } : value.startsWith('made:') ? { from: 'made', hash: value.slice(5) } : null;
 
-function PicturesForm({ target, onClose }: { target: EditTarget; onClose: () => void }) {
+function PicturesForm({ target, only, onClose }: { target: EditTarget; only?: PictureRole; onClose: () => void }) {
   const notify = useNotify();
   const [state, setState] = useState<PictureState[] | 'failed' | null>(null);
   const [role, setRole] = useState<PictureRole | null>(null);
@@ -43,15 +43,18 @@ function PicturesForm({ target, onClose }: { target: EditTarget; onClose: () => 
     void picturesGet({ kind, key }).then(
       (s) => {
         if (!alive) return;
-        setState(s);
-        setRole(s[0]?.role ?? null);
+        // One picture only (a clip's, from its tile): the others are not offered. A title without it shows them all.
+        const one = only ? s.filter((r) => r.role === only) : [];
+        const offered = one.length ? one : s;
+        setState(offered);
+        setRole(offered[0]?.role ?? null);
       },
       () => alive && setState('failed'),
     );
     return () => {
       alive = false;
     };
-  }, [kind, key, tries]);
+  }, [kind, key, only, tries]);
 
   const roles = state !== null && state !== 'failed' ? state : null;
   const shown = roles?.find((r) => r.role === role) ?? null;
@@ -215,12 +218,12 @@ function PicturesForm({ target, onClose }: { target: EditTarget; onClose: () => 
 /**
  * Choose pictures: a title's poster, backdrop and logo (an episode's one picture), each among the one shown now,
  * TMDB's others, frames of the video and an image of the person's own. What they pick is theirs from then on; the
- * automatic one is offered beside it, to go back to.
+ * automatic one is offered beside it, to go back to. `only` offers one of them: a clip's picture, from its tile.
  */
-export function PicturesDialog({ target, onClose }: { target: EditTarget | null; onClose: () => void }) {
+export function PicturesDialog({ target, only, onClose }: { target: EditTarget | null; only?: PictureRole; onClose: () => void }) {
   return (
-    <Modal isOpen={target !== null} title={target?.kind === 'episode' ? strings.pictures.titleOne : strings.pictures.title} description={target?.name} onClose={onClose} size="xl">
-      {target ? <PicturesForm key={`${target.kind}:${target.key}`} target={target} onClose={onClose} /> : undefined}
+    <Modal isOpen={target !== null} title={only || target?.kind === 'episode' ? strings.pictures.titleOne : strings.pictures.title} description={target?.name} onClose={onClose} size="xl">
+      {target ? <PicturesForm key={`${target.kind}:${target.key}`} target={target} only={only} onClose={onClose} /> : undefined}
     </Modal>
   );
 }

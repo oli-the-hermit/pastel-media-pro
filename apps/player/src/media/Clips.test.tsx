@@ -31,7 +31,8 @@ const ronin = video('v2', 'Ronin', { year: 1998, duration: 7300, shelf: 'film' }
 const talk = video('v3', 'Talk', { year: 2024, duration: 2700, shelf: 'clip', clipKind: 'web', channel: 'Slow Talks', uploaded: '2024-03-09', url: 'https://example.org/watch?v=a1' });
 const walk = video('v4', 'Walk', { year: 2023, duration: 1260, shelf: 'clip', clipKind: 'web', channel: 'Slow Walks' });
 const song = video('v5', 'Song', { year: 2019, duration: 240, shelf: 'clip', clipKind: 'music', channel: 'SomeBandVEVO', artist: 'Some Band' });
-const holiday = video('v6', 'Holiday', { duration: 300, shelf: 'clip' });
+// Not downloaded with its day: its file's own (17 July 2021) stands in.
+const holiday = video('v6', 'Holiday', { duration: 300, shelf: 'clip', modified: 1626523200 });
 // A series with an extra of its own: a file the person said is its.
 const pilot = video('v30', 'Dark', { season: 1, episode: 1, episodeTitle: 'Secrets', duration: 3000 });
 const teaser = video('v31', 'Teaser', { shelf: 'clip', extraKind: 'trailer', duration: 90 });
@@ -47,6 +48,9 @@ const invoke = vi.fn(async (cmd?: string, _args?: Record<string, unknown>): Prom
   if (cmd?.endsWith('_list') || cmd === 'people_find') return [];
   if (cmd === 'image_focus') return {};
   if (cmd === 'edit_get') return { fields: {}, categories: null };
+  if (cmd === 'pictures_get')
+    return ['poster', 'backdrop'].map((role) => ({ role, current: `${role}-now`, automatic: `${role}-now`, own: false, source: null, tone: null, automaticTone: null, tmdb: [], chosen: null, frames: true, made: true }));
+  if (cmd === 'picture_frames') return [];
   return null;
 });
 type Internals = { __TAURI_INTERNALS__?: unknown };
@@ -104,7 +108,7 @@ async function whatIsThis(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe('The Clips shelf', () => {
-  it('has the kinds of its clips as tabs, where films have their categories, and wide tiles that say who made each', async () => {
+  it('has the kinds of its clips as tabs, where films have their categories, and wide tiles that are all picture', async () => {
     const user = await open('clips');
     const tabs = () => screen.getByRole('radiogroup', { name: strings.clips.kindsLabel });
     // Only the kinds some clip is of, in their own order; a clip with no kind is under All alone
@@ -112,8 +116,12 @@ describe('The Clips shelf', () => {
     expect(screen.queryByRole('radiogroup', { name: strings.streaming.categoriesLabel })).toBeNull();
     expect(grid('clips').classList.contains('ps-title-grid--wide')).toBe(true);
     expect(titles(grid('clips'))).toEqual(['Holiday', 'Song', 'Talk', 'Walk']);
-    // A music video by its artist, a downloaded video by its channel, then the year
-    expect(seconds(grid('clips'))).toEqual(['', 'Some Band · 2019', 'Slow Talks · 2024', 'Slow Walks · 2023']);
+    // Inside the picture: the length, the day (it was put online, else the file's own, else the year), and who made it:
+    // a music video's artist, a downloaded video's channel
+    const day = (d: Date) => d.toLocaleDateString(undefined, { dateStyle: 'medium' });
+    expect(seconds(grid('clips'))).toEqual([`5:00 · ${day(new Date(1626523200000))}`, '4:00 · 2019 · Some Band', `45:00 · ${day(new Date('2024-03-09T00:00:00'))} · Slow Talks`, '21:00 · 2023 · Slow Walks']);
+    // At rest the picture has its length at its corner, and nothing under it
+    expect(tiles(grid('clips')).map((b) => [b.classList.contains('ps-title-tile--inside'), b.querySelector('.ps-title-tile-badge')?.textContent])).toEqual([[true, '5:00'], [true, '4:00'], [true, '45:00'], [true, '21:00']]);
 
     await user.click(within(tabs()).getByRole('radio', { name: strings.clips.kinds.web }));
     expect(titles(grid('clips'))).toEqual(['Talk', 'Walk']);
@@ -126,6 +134,31 @@ describe('The Clips shelf', () => {
     expect(within(tabs()).getByRole('radio', { name: strings.clips.kinds.web }).getAttribute('aria-checked')).toBe('true');
     await user.click(within(tabs()).getByRole('radio', { name: strings.clips.all }));
     expect(titles(grid('clips'))).toHaveLength(4);
+  });
+
+  it('lets a clip’s picture be chosen from its tile: the one picture, among frames of the video and an image', async () => {
+    const user = await open('clips');
+    const tile = within(grid('clips')).getByRole('button', { name: /^Holiday/ });
+    await user.hover(tile);
+    await user.click(await screen.findByRole('button', { name: strings.videos.episodeMenu('Holiday') }));
+    await user.click(screen.getByRole('menuitem', { name: strings.pictures.menuOne }));
+    const dialog = await screen.findByRole('dialog', { name: strings.pictures.titleOne });
+    // Over the page, not inside the tile's corner (its blurred patch would keep a dialog within it)
+    expect(dialog.closest('.ps-title-tile-frame')).toBeNull();
+    expect(asked('pictures_get')).toEqual({ what: { kind: 'movie', key: holiday.path } });
+    // The wide picture alone: a clip's tile shows no poster
+    expect(await within(dialog).findByRole('radiogroup', { name: strings.pictures.roles.backdrop })).toBeTruthy();
+    expect(within(dialog).queryByRole('radio', { name: strings.pictures.roles.poster })).toBeNull();
+    expect(within(dialog).getByRole('button', { name: strings.pictures.choose })).toBeTruthy();
+  });
+
+  it('has no such item on a film’s tile: its pictures are chosen on its page', async () => {
+    const user = await open('movies');
+    const film = within(grid('movies')).getByRole('button', { name: /^Ronin/ });
+    await user.hover(film);
+    await user.click(await screen.findByRole('button', { name: strings.videos.episodeMenu('Ronin') }));
+    expect(screen.getByRole('menuitem', { name: strings.details.menu })).toBeTruthy();
+    expect(screen.queryByRole('menuitem', { name: strings.pictures.menuOne })).toBeNull();
   });
 
   it('narrows clips by their channel with a chip, and finds one by its channel or its artist', async () => {
