@@ -9,10 +9,8 @@
 // The library shown is the test app's own: Streaming's titles are the stand-in's made-up ones, but Music
 // shows the albums of the test media (media_to_test), real covers and names, which end up in the Figma file.
 //
-// The dev server shows the test build's own pages (Project status, Logs) in the drawer; they are hidden
-// here, so the Figma file shows the drawer as people get it. So is the card of the library's work at the
-// bottom right ("Checking your folders"): it comes and goes with the test app's own folders and would lie
-// over every screen.
+// The card of the library's work at the bottom right ("Checking your folders") is hidden here: it comes and
+// goes with the test app's own folders and would lie over every screen.
 //
 // A screen is taken once the pictures on it have arrived (covers come through the bridge a moment late).
 
@@ -117,13 +115,13 @@ export default {
   app: 'Pastel Media Pro',
   url: 'http://localhost:3310/?bridge=1',
   size: { width: 1440, height: 920 },
-  /** Runs in the page before the app: the theme the app paints in, its own accent, Streaming shown, no test-build pages. */
+  /** Runs in the page before the app: the theme the app paints in, its own accent, Streaming shown, no card of the library's work. */
   prepare: ({ theme }) => {
     localStorage.setItem('pastelmedia_theme_cache', theme);
     localStorage.setItem('pastelmedia_accent_cache', 'solar-lime');
     localStorage.setItem('pastelmedia_settings', JSON.stringify({ showStreaming: true, startOn: 'player' }));
     const hide = document.createElement('style');
-    hide.textContent = '.ps-nav-rail-item[data-key="status"], .ps-nav-rail-item[data-key="logs"], .mp-queue { display: none !important; }';
+    hide.textContent = '.mp-queue { display: none !important; }';
     document.addEventListener('DOMContentLoaded', () => document.head.append(hide));
   },
   ready: async (page) => {
