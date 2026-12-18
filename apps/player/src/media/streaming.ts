@@ -92,28 +92,57 @@ export function shelve(library: Pick<Library, 'movies' | 'series'>, history: His
 
 export const videoName = (v: LibVideo) => v.title || v.fileName;
 
-/** The groups of the upright videos, where a shelf has its categories: all of them, the liked, the new, the unseen, and each kind of clip. */
-export type VerticalGroup = 'all' | 'liked' | 'new' | 'unseen' | ClipKind;
+/**
+ * The groups of the upright videos, where a shelf has its categories: all of them, the liked, the new, the unseen,
+ * each kind of clip, and those taken out of the feed.
+ */
+export type VerticalGroup = 'all' | 'liked' | 'new' | 'unseen' | 'hidden' | ClipKind;
 /** How long an upright video is new: since it joined the library. */
 export const NEW_DAYS = 14;
 
-/** The upright videos of a group. `liked` says whether one is; `now` is in seconds since 1970. */
-export function inVerticalGroup(videos: LibVideo[], group: VerticalGroup, history: History, liked: (v: LibVideo) => boolean, now = Date.now() / 1000): LibVideo[] {
-  if (group === 'all') return videos;
-  if (group === 'liked') return videos.filter(liked);
-  if (group === 'new') return videos.filter((v) => (v.addedAt ?? 0) > now - NEW_DAYS * 86400);
-  if (group === 'unseen') return videos.filter((v) => videoState(v, history) === 'unwatched');
-  return videos.filter((v) => v.clipKind === group);
+/**
+ * The upright videos of a group. `liked` says whether one is; `now` is in seconds since 1970. One taken out of the
+ * feed (`off`) is in no group but its own, Hidden, from where it can be shown again.
+ */
+export function inVerticalGroup(
+  videos: LibVideo[],
+  group: VerticalGroup,
+  history: History,
+  liked: (v: LibVideo) => boolean,
+  now = Date.now() / 1000,
+  off: (v: LibVideo) => boolean = () => false,
+): LibVideo[] {
+  if (group === 'hidden') return videos.filter(off);
+  const shown = videos.filter((v) => !off(v));
+  if (group === 'all') return shown;
+  if (group === 'liked') return shown.filter(liked);
+  if (group === 'new') return shown.filter((v) => (v.addedAt ?? 0) > now - NEW_DAYS * 86400);
+  if (group === 'unseen') return shown.filter((v) => videoState(v, history) === 'unwatched');
+  return shown.filter((v) => v.clipKind === group);
 }
 
 /**
  * The groups these upright videos have, All first: Liked once one is; New and Not seen yet while they leave some
- * out (a group that is all of them says nothing); and the kinds some of them are of.
+ * out (a group that is all of them says nothing); the kinds some of them are of; and Hidden, last, once one was
+ * taken out of the feed.
  */
-export function verticalGroups(videos: LibVideo[], history: History, liked: (v: LibVideo) => boolean, now = Date.now() / 1000): VerticalGroup[] {
-  const count = (group: VerticalGroup) => inVerticalGroup(videos, group, history, liked, now).length;
-  const some = (group: VerticalGroup) => count(group) > 0 && count(group) < videos.length;
-  return ['all', ...(count('liked') > 0 ? (['liked'] as const) : []), ...(['new', 'unseen'] as const).filter(some), ...clipKindsIn(videos)];
+export function verticalGroups(
+  videos: LibVideo[],
+  history: History,
+  liked: (v: LibVideo) => boolean,
+  now = Date.now() / 1000,
+  off: (v: LibVideo) => boolean = () => false,
+): VerticalGroup[] {
+  const shown = videos.filter((v) => !off(v));
+  const count = (group: VerticalGroup) => inVerticalGroup(shown, group, history, liked, now).length;
+  const some = (group: VerticalGroup) => count(group) > 0 && count(group) < shown.length;
+  return [
+    'all',
+    ...(count('liked') > 0 ? (['liked'] as const) : []),
+    ...(['new', 'unseen'] as const).filter(some),
+    ...clipKindsIn(shown),
+    ...(shown.length < videos.length ? (['hidden'] as const) : []),
+  ];
 }
 
 /** A video is in progress once enough of it was seen to pick it up there (history.ts `resumePoint`). A film in parts is one video. */

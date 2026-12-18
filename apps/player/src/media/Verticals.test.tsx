@@ -171,9 +171,43 @@ describe('The upright videos’ section', () => {
     expect(screen.getByRole('button', { name: strings.verticals.shuffle })).toBeTruthy();
   });
 
+  it('opens a video in the feed, with what is shown as its list; its own page is in its menu', async () => {
+    const user = await open();
+    await user.click(within(grid('verticals')).getByRole('button', { name: /Market/ }));
+    await vi.waitFor(() => expect(loaded().at(-1)).toContain('v2.mp4'));
+    // One whose file can't be found opens its page, which offers to find it
+    await user.click(within(grid('verticals')).getByRole('button', { name: /Gone/ }));
+    expect(await screen.findByRole('button', { name: strings.streaming.views.verticals.label })).toBeTruthy();
+    expect(loaded().some((l) => l.includes('v5.mp4'))).toBe(false);
+  });
+
+  it('keeps a video out of the feed from its menu: it is then only in Hidden, from where it is shown again', async () => {
+    const user = await open();
+    expect(within(groups()).queryByRole('radio', { name: strings.verticals.groups.hidden })).toBeNull();
+    await user.hover(within(grid('verticals')).getByRole('button', { name: /^Market/ }));
+    await user.click(await screen.findByRole('button', { name: strings.videos.episodeMenu('Market') }));
+    await user.click(screen.getByRole('menuitem', { name: strings.feed.hide }));
+    await vi.waitFor(() => expect(asked('saved_set')).toEqual({ kind: 'nofeed', key: 'v2', on: true }));
+    expect(titles(grid('verticals'))).toEqual(['Street', 'Dance', 'Concert', 'Gone']);
+    // Hidden is the last group
+    expect(within(groups()).getAllByRole('radio').at(-1)?.textContent).toBe(strings.verticals.groups.hidden);
+    await user.click(group(strings.clips.kinds.short));
+    expect(titles(grid('verticals'))).toEqual(['Street']);
+    await user.click(group(strings.verticals.groups.hidden));
+    expect(titles(grid('verticals'))).toEqual(['Market']);
+    await user.hover(within(grid('verticals')).getByRole('button', { name: /^Market/ }));
+    await user.click(await screen.findByRole('button', { name: strings.videos.episodeMenu('Market') }));
+    await user.click(screen.getByRole('menuitem', { name: strings.feed.showAgain }));
+    await vi.waitFor(() => expect(asked('saved_set')).toEqual({ kind: 'nofeed', key: 'v2', on: false }));
+    // The group went with its last video: all of them show again
+    expect(titles(grid('verticals'))).toHaveLength(5);
+  });
+
   it('is where an upright video’s page says it belongs', async () => {
     const user = await open();
-    await user.click(within(grid('verticals')).getByRole('button', { name: /Dance/ }));
+    await user.hover(within(grid('verticals')).getByRole('button', { name: /^Watched.*Dance|^Dance/ }));
+    await user.click(await screen.findByRole('button', { name: strings.videos.episodeMenu('Dance') }));
+    await user.click(screen.getByRole('menuitem', { name: strings.mine.openTitle }));
     const place = await screen.findByRole('button', { name: strings.streaming.views.verticals.label });
     await user.click(place);
     expect(titles(grid('verticals'))).toHaveLength(5);

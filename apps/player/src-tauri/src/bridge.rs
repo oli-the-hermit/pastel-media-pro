@@ -161,6 +161,8 @@ fn dispatch(app: &AppHandle, queue: &Arc<Queue>, cmd: &str, args: &Value) -> Res
         "extra_forget" => to_value(block(crate::clips::extra_forget(app.clone(), arg(args, "path")?))?),
         // Answers with the address and opens nothing: a check must not put a browser window on the desktop.
         "clip_page_open" => to_value(crate::clips::clip_page(app, &arg::<String>(args, "path")?)?),
+        // The file that would be shown, and no folder is opened: a check never puts a window on the person's desktop.
+        "clip_folder_open" => to_value(crate::clips::clip_file(app, &arg::<String>(args, "path")?)?),
         "organise_list" => to_value(block(crate::organise::organise_list(app.clone()))?),
         "label_set" => to_value(block(crate::organise::label_set(app.clone(), arg(args, "items")?, arg(args, "name")?, arg(args, "on")?))?),
         "label_rename" => to_value(block(crate::organise::label_rename(app.clone(), arg(args, "name")?, arg(args, "to")?))?),

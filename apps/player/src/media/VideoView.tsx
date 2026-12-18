@@ -6,7 +6,7 @@ import { pageKeyFor, pageMouseFor } from '../shell/pageKeys';
 import { strings } from '../strings';
 import { engine } from './engine';
 import type { Library } from './library';
-import { usePlayback } from './playback';
+import { usePlayback, type VideoBox } from './playback';
 import { frameAt, useScrub } from './scrub';
 import { videoName } from './streaming';
 import { useTracks } from './useTracks';
@@ -26,7 +26,7 @@ const SCRUB_SIZE = 240;
  * the page, where the design system's own timer (VideoPlayer `autoHide`) kept being woken with nothing moving.
  * A pause, a move, a press or a key brings the controls back; an open menu or dialog keeps them, and so does `held`.
  */
-function useWatchingIdle(playing: boolean, held: boolean): boolean {
+export function useWatchingIdle(playing: boolean, held: boolean): boolean {
   const [idle, setIdle] = useState(false);
   const isPlaying = useRef(playing);
   isPlaying.current = playing && !held;
@@ -79,7 +79,7 @@ function useWatchingIdle(playing: boolean, held: boolean): boolean {
  * screen of the page's own (leaving that one would take the window out of full screen too). The player's button
  * then says "exit full screen", and does: it leaves Big Picture.
  */
-function useFullScreen(): { active: boolean; onToggle: () => void; leftAt: { current: number } } {
+export function useFullScreen(): { active: boolean; onToggle: () => void; leftAt: { current: number } } {
   const [active, setActive] = useState(false);
   const bigPicture = useBigPicture();
   // When full screen was last left: the Esc that left it is not also a Back.
@@ -116,7 +116,47 @@ function useFullScreen(): { active: boolean; onToggle: () => void; leftAt: { cur
 }
 
 /** A key that left full screen may still arrive after it: for this long it does nothing more. */
-const JUST_LEFT_MS = 400;
+export const JUST_LEFT_MS = 400;
+
+/**
+ * Puts the picture where `hole` is, and keeps it there as the page changes size. In the desktop app mpv is told
+ * where the hole is as margins of the window (spike S7); in the browser the playback's video element is moved into
+ * the hole's box.
+ */
+export function useVideoHole(hole: React.RefObject<HTMLElement>, setVideoBox: (box: VideoBox) => void): void {
+  useEffect(() => {
+    const native = isDesktop();
+    const apply = () => {
+      const r = hole.current?.getBoundingClientRect();
+      if (!native) {
+        setVideoBox(r ? { left: r.left, top: r.top, width: r.width, height: r.height } : null);
+        return;
+      }
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      const m = r ? [r.left / w, 1 - r.right / w, r.top / h, 1 - r.bottom / h] : [0, 0, 0, 0];
+      ['left', 'right', 'top', 'bottom'].forEach((side, i) => void engine.set(`video-margin-ratio-${side}`, String(Math.max(0, m[i]))).catch(() => {}));
+    };
+    apply();
+    const ro = new ResizeObserver(apply);
+    if (hole.current) ro.observe(hole.current);
+    window.addEventListener('resize', apply);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', apply);
+      if (!native) setVideoBox(null);
+    };
+  }, [hole, setVideoBox]);
+}
+
+/** The page is see-through only while there is a picture behind it. */
+export function usePictureBehind(ready: boolean): void {
+  useEffect(() => {
+    if (!ready) return;
+    document.documentElement.classList.add('mp-video-on');
+    return () => document.documentElement.classList.remove('mp-video-on');
+  }, [ready]);
+}
 
 /** How high the controls stand over the picture, about: subtitles move up out of their way while they show. */
 const DOCK = 120;
@@ -130,8 +170,7 @@ interface VideoViewProps {
 /**
  * The playing video, filling the page. The picture is drawn behind the page: the player's middle is a hole, and
  * the page turns see-through there once the picture is up. Until then the player is solid, with the design
- * system's spinner. In the desktop app mpv is told where the hole is as margins of the window (spike S7); in the
- * browser the playback's video element is moved into the hole's box.
+ * system's spinner (`useVideoHole`, `usePictureBehind`).
  */
 export function VideoView({ library = null, onBack }: VideoViewProps) {
   const playback = usePlayback();
@@ -217,36 +256,8 @@ export function VideoView({ library = null, onBack }: VideoViewProps) {
     void engine.set('sub-pos', String(100 - lift)).catch(() => {});
   }, [raised]);
 
-  useEffect(() => {
-    const native = isDesktop();
-    const apply = () => {
-      const r = hole.current?.getBoundingClientRect();
-      if (!native) {
-        setVideoBox(r ? { left: r.left, top: r.top, width: r.width, height: r.height } : null);
-        return;
-      }
-      const w = window.innerWidth;
-      const h = window.innerHeight;
-      const m = r ? [r.left / w, 1 - r.right / w, r.top / h, 1 - r.bottom / h] : [0, 0, 0, 0];
-      ['left', 'right', 'top', 'bottom'].forEach((side, i) => void engine.set(`video-margin-ratio-${side}`, String(Math.max(0, m[i]))).catch(() => {}));
-    };
-    apply();
-    const ro = new ResizeObserver(apply);
-    if (hole.current) ro.observe(hole.current);
-    window.addEventListener('resize', apply);
-    return () => {
-      ro.disconnect();
-      window.removeEventListener('resize', apply);
-      if (!native) setVideoBox(null);
-    };
-  }, [setVideoBox]);
-
-  // The page is see-through only while there is a picture behind it.
-  useEffect(() => {
-    if (!ready) return;
-    document.documentElement.classList.add('mp-video-on');
-    return () => document.documentElement.classList.remove('mp-video-on');
-  }, [ready]);
+  useVideoHole(hole, setVideoBox);
+  usePictureBehind(ready);
 
   // Loading: the surface shows its spinner (it does while a playing video waits), not the big Play button.
   const engineState = playback.engine;

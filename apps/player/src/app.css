@@ -121,6 +121,225 @@ body {
   height: 100%;
 }
 
+/* ── The upright videos' feed (FeedView) ─────────────────────────────────────────────────────────────────────────
+   One video at a time in a 9:16 frame as tall as the page, black around it. As in the player, the picture is drawn
+   behind the page: the frame is a hole onto it, and the black around the frame is the hole's own shadow, cut where
+   the feed ends. In full screen the feed lies over the whole window (`.mp-full-screen .mp-video`, above). */
+.mp-feed {
+  /* As long as FeedView keeps the picture that slides away (its SLIDE_MS). */
+  --mp-feed-slide: var(--ps-dur-3);
+
+  position: relative;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  container-type: size;
+  border-radius: var(--ps-radius-2xl);
+  background: var(--mp-video-black);
+  color: var(--ps-media-on-overlay);
+}
+.mp-feed:focus-visible {
+  outline: none;
+}
+/* With the picture up, the page around the feed stays solid, as around the player. */
+.mp-feed.has-picture {
+  background: transparent;
+  box-shadow: 0 0 0 100vmax var(--ps-bg);
+}
+.mp-full-screen .mp-feed {
+  border-radius: 0;
+}
+.mp-feed.is-idle,
+.mp-feed.is-idle .mp-feed-picture {
+  cursor: none;
+}
+.mp-feed-frame {
+  position: relative;
+  height: min(100cqh, 100cqw * 16 / 9);
+  aspect-ratio: 9 / 16;
+}
+.mp-feed-hole {
+  position: relative;
+  overflow: hidden;
+  background: var(--mp-video-black);
+  box-shadow: 0 0 0 100vmax var(--mp-video-black);
+}
+.mp-feed-hole[data-ready] {
+  background: transparent;
+}
+/* A video's own still, until its picture is up: drawn whole, as the engine draws the video. The one of the video
+   that was left slides away, and the next one's comes in after it. */
+.mp-feed-still {
+  position: absolute;
+  inset: 0;
+  background-color: var(--mp-video-black);
+  background-repeat: no-repeat;
+  background-position: 50% 50%;
+  background-size: contain;
+}
+.mp-feed-still.is-arriving-up {
+  animation: mp-feed-from-below var(--mp-feed-slide) var(--ps-ease-decel) both;
+}
+.mp-feed-still.is-arriving-down {
+  animation: mp-feed-from-above var(--mp-feed-slide) var(--ps-ease-decel) both;
+}
+.mp-feed-still.is-leaving-up {
+  animation: mp-feed-to-above var(--mp-feed-slide) var(--ps-ease-decel) both;
+}
+.mp-feed-still.is-leaving-down {
+  animation: mp-feed-to-below var(--mp-feed-slide) var(--ps-ease-decel) both;
+}
+@keyframes mp-feed-from-below {
+  from { transform: translateY(100%); }
+}
+@keyframes mp-feed-from-above {
+  from { transform: translateY(-100%); }
+}
+@keyframes mp-feed-to-above {
+  to { transform: translateY(-100%); }
+}
+@keyframes mp-feed-to-below {
+  to { transform: translateY(100%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mp-feed-still { animation: none; }
+  .mp-feed-still[class*='is-leaving'] { display: none; }
+}
+/* Over the picture: a click or a tap plays or pauses; a finger drawn up or down changes the video. */
+.mp-feed-picture {
+  position: absolute;
+  inset: 0;
+  cursor: pointer;
+  touch-action: none;
+}
+/* What stands in the picture's middle: the spinner while a video is on its way, Play while it is paused. */
+.mp-feed-mark {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+/* The spinner only once the wait is felt: a video that opens at once shows none. */
+.mp-feed-wait {
+  opacity: 0;
+  animation: mp-feed-shown var(--ps-dur-1) var(--ps-dur-progress) forwards;
+}
+@keyframes mp-feed-shown {
+  to { opacity: 1; }
+}
+/* Everything over and beside the picture goes when nothing moved for a while, and for good with the eye (H). */
+.mp-feed-chrome,
+.mp-feed-corner {
+  transition: opacity var(--ps-transition);
+}
+.mp-feed.is-idle .mp-feed-chrome,
+.mp-feed.is-idle .mp-feed-corner {
+  opacity: 0;
+  pointer-events: none;
+}
+.mp-feed.is-bare .mp-feed-chrome {
+  visibility: hidden;
+}
+.mp-feed-meta {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-4);
+  padding: calc(var(--ps-space-48) * 2) var(--ps-space-16) var(--ps-space-32);
+  pointer-events: none;
+}
+/* A rise of the dock's own tone under the name, so it reads on any picture. */
+.mp-feed-meta::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--ps-media-overlay);
+  mask-image: linear-gradient(to top, black 20%, transparent);
+}
+.mp-feed-name,
+.mp-feed-line {
+  position: relative;
+  overflow: hidden;
+}
+.mp-feed-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: var(--ps-font-size-lg);
+  font-weight: var(--ps-font-weight-semibold);
+}
+.mp-feed-line {
+  color: var(--ps-media-on-overlay-2);
+  font-size: var(--ps-font-size-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mp-feed-seek {
+  position: absolute;
+  right: var(--ps-space-12);
+  bottom: var(--ps-space-8);
+  left: var(--ps-space-12);
+}
+/* The buttons stand beside the frame; in a window too narrow for that, inside it at its end. */
+.mp-feed-side {
+  position: absolute;
+  bottom: var(--ps-space-24);
+  left: calc(100% + var(--ps-space-16));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--ps-space-12);
+}
+@container (max-aspect-ratio: 9 / 10) {
+  .mp-feed-side {
+    right: var(--ps-space-12);
+    bottom: calc(var(--ps-space-48) * 2);
+    left: auto;
+  }
+}
+.mp-feed-place {
+  position: absolute;
+  top: var(--ps-space-16);
+  left: var(--ps-space-24);
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-2);
+  font-size: var(--ps-font-size-sm);
+  font-weight: var(--ps-font-weight-medium);
+  pointer-events: none;
+}
+.mp-feed-count {
+  color: var(--ps-media-on-overlay-2);
+  font-size: var(--ps-font-size-xs);
+  font-weight: normal;
+}
+.mp-feed-corner {
+  position: absolute;
+  top: var(--ps-space-16);
+  right: var(--ps-space-16);
+  display: flex;
+  gap: var(--ps-space-8);
+}
+/* "Hidden from the feed. Undo", over the picture's foot for a few seconds. */
+.mp-feed-undo {
+  position: absolute;
+  bottom: calc(var(--ps-space-48) * 2);
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: var(--ps-space-12);
+  padding: var(--ps-space-8) var(--ps-space-16);
+  border-radius: var(--ps-radius-pill);
+  background: var(--ps-media-overlay);
+  font-size: var(--ps-font-size-sm);
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+
 .mp-page {
   display: flex;
   flex-direction: column;

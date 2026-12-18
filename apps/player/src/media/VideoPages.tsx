@@ -533,7 +533,7 @@ const sameWatch = (paths: string[], a: History, b: History) => a === b || paths.
  * it. A frame made for another video, or another title played, leaves it alone: a grid of 1,500 redraws one tile.
  */
 const GridVideo = memo(
-  function GridVideo({ video, history, shape, current, picking, selected, onPress }: {
+  function GridVideo({ video, history, shape, current, picking, selected, onPress, onPage }: {
     video: LibVideo;
     history: History;
     shape: 'poster' | 'wide' | 'tall';
@@ -542,6 +542,8 @@ const GridVideo = memo(
     selected: boolean | undefined;
     /** Never changes (`useLatest`). */
     onPress: (video: LibVideo, range: boolean) => void;
+    /** Never changes either: the way to the video's page, in its menu, when a click does something else. */
+    onPage?: (video: LibVideo) => void;
   }) {
     return (
       <VideoTile
@@ -551,14 +553,14 @@ const GridVideo = memo(
         subtitle={shape === 'poster' ? undefined : clipLine(video)}
         inside={shape !== 'poster'}
         current={current}
-        quick={!picking}
+        quick={picking ? false : onPage ? { onOpen: () => onPage(video) } : true}
         selected={selected}
         onClick={(e) => onPress(video, e.shiftKey)}
       />
     );
   },
   (a, b) =>
-    a.video === b.video && a.shape === b.shape && a.current === b.current && a.picking === b.picking && a.selected === b.selected && a.onPress === b.onPress && sameWatch(watchPaths(b.video), a.history, b.history),
+    a.video === b.video && a.shape === b.shape && a.current === b.current && a.picking === b.picking && a.selected === b.selected && a.onPress === b.onPress && a.onPage === b.onPage && sameWatch(watchPaths(b.video), a.history, b.history),
 );
 
 /** A grid's tile of a series, drawn again only for what it shows (see `GridVideo`): what was watched of any of its episodes. */
@@ -580,11 +582,13 @@ const GridSeries = memo(
  * Films or clips as a grid of posters; one opens on its title page. While several are being chosen (`selecting`), a
  * click ticks a tile instead, with Shift for a range, and the tiles have no actions of their own.
  */
-export function VideoGrid({ videos, history, label, onOpen, selecting, shape = 'poster' }: {
+export function VideoGrid({ videos, history, label, onOpen, onPage, selecting, shape = 'poster' }: {
   videos: LibVideo[];
   history: History;
   label: string;
   onOpen: (video: LibVideo) => void;
+  /** Where a click does not open the video's page (the upright videos' feed): its menu's way to that page. */
+  onPage?: (video: LibVideo) => void;
   selecting?: Selecting;
   /** `wide` for clips, `tall` for upright videos: their pictures are thumbnails and frames, not posters, and the tile is all picture (its name and facts inside it). */
   shape?: 'poster' | 'wide' | 'tall';
@@ -592,10 +596,11 @@ export function VideoGrid({ videos, history, label, onOpen, selecting, shape = '
   const playing = usePlayback().video?.id;
   const picking = selecting?.on ? selecting : undefined;
   const press = useLatest((v: LibVideo, range: boolean) => (picking ? picking.toggle({ video: v }, range) : onOpen(v)));
+  const page = useLatest((v: LibVideo) => onPage?.(v));
   return (
     <TitleGrid shape={shape} aria-label={label}>
       {videos.map((v) => (
-        <GridVideo key={v.id} video={v} history={history} shape={shape} current={playing === v.id} picking={!!picking} selected={picking?.has({ video: v })} onPress={press} />
+        <GridVideo key={v.id} video={v} history={history} shape={shape} current={playing === v.id} picking={!!picking} selected={picking?.has({ video: v })} onPress={press} onPage={onPage ? page : undefined} />
       ))}
     </TitleGrid>
   );

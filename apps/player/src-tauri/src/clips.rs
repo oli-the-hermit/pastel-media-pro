@@ -338,6 +338,26 @@ pub fn clip_page(app: &AppHandle, path: &str) -> Result<String, String> {
     page_of(&conn, library::video_id(&conn, path)?)
 }
 
+/// The file to show in its folder: only a video the library holds, by the path the library has for it.
+pub fn clip_file(app: &AppHandle, path: &str) -> Result<String, String> {
+    library::ensure_ready(app)?;
+    let db = app.state::<Db>();
+    let conn = db.conn()?;
+    library::video_id(&conn, path).map(|_| path.to_string())
+}
+
+/// Shows a video's file in its folder, in the computer's own file manager. Only a file of the library is shown:
+/// the window names a path, and nothing else on the disk can be opened this way.
+#[tauri::command]
+pub async fn clip_folder_open(app: AppHandle, path: String) -> Result<(), String> {
+    // In Big Picture the folder would open under the window (the page hides the menu's line).
+    if crate::tv::is_on(&app) {
+        return Err("Big Picture is on".into());
+    }
+    let file = clip_file(&app, &path)?;
+    tauri_plugin_opener::reveal_item_in_dir(file).map_err(|e| e.to_string())
+}
+
 /// The kind of clip these files are: "music", "web", "home", "short", or nothing for what the app says.
 #[tauri::command]
 pub async fn clip_kind_set(app: AppHandle, paths: Vec<String>, kind: Option<String>) -> Result<(), String> {

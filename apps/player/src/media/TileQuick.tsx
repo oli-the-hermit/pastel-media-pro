@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useState, type MutableRefObject, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  IconBookmark, IconButton, IconCheck, IconClose, IconFileImage, IconFileVideo, IconHeart, IconInfo, IconLayers, IconMonitor, IconPlay, IconPlaylistAdd, IconTag, Menu, tidyMenuItems, useContextMenuState,
+  IconBookmark, IconButton, IconCheck, IconClose, IconFileImage, IconFileVideo, IconHeart, IconInfo, IconLayers, IconMinus, IconMonitor, IconPlay, IconPlaylistAdd, IconTag, Menu, tidyMenuItems, useContextMenuState,
   type MenuItem, type OpenContextMenu,
 } from '@pastel-studio/react';
 import { isDesktop } from '@pastel-studio/desktop';
@@ -16,7 +16,7 @@ import { useOrganiseDialogs } from './OrganiseDialogs';
 import { copyPaths, playFor } from './parts';
 import { PicturesDialog } from './PicturesDialog';
 import { usePlayVideo } from './playback';
-import { filmSaved, isSaved, likeVideo, saveFilm, seriesKey, setSaved, useSaved, videoLiked } from './saved';
+import { filmSaved, isSaved, keepOffFeed, likeVideo, saveFilm, seriesKey, setSaved, useSaved, videoLiked, videoOffFeed } from './saved';
 import { isClip, isVertical, nextEpisode, seriesState, videoName, videoState } from './streaming';
 import { useWatchlistItems } from './WatchlistActions';
 import { itemOfFilm, itemOfSeries } from './watchlists';
@@ -112,6 +112,8 @@ export function QuickMenu({ title, history, onOpen, onHide, openAt }: { title: Q
     },
     // An upright video is liked: its own list, beside Saved.
     !series && isVertical(video) && { key: 'like', label: videoLiked(saved, video) ? strings.verticals.unlike : strings.verticals.like, icon: <IconHeart size={16} filled={videoLiked(saved, video)} />, onSelect: () => trying(likeVideo(saved, video)) },
+    // Out of the feed, or back into it: one that is out stays in the section's Hidden group.
+    !series && isVertical(video) && { key: 'feed', label: videoOffFeed(saved, video) ? strings.feed.showAgain : strings.feed.hide, icon: <IconMinus size={16} />, onSelect: () => trying(keepOffFeed(saved, video, !videoOffFeed(saved, video))) },
     { key: 'watchlist', label: strings.watchlists.addTo, icon: <IconPlaylistAdd size={16} />, items: lists(series ? itemOfSeries(series) : itemOfFilm(video)) },
     { key: 'labels', label: strings.organise.labelsMenu, icon: <IconTag size={16} />, onSelect: () => organise.labels([own]) },
     { key: 'collections', label: strings.organise.collectionsMenu, icon: <IconLayers size={16} />, onSelect: () => organise.collections([own]) },

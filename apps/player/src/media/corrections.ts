@@ -94,6 +94,11 @@ export const openClipPage = async (path: string) => {
   // Not in Big Picture: the browser would open under the window.
   if (!blockedInBigPicture()) await invoke<void>('clip_page_open', { path });
 };
+/** Shows a video's file in its folder, in the computer's own file manager: only a file of the library. */
+export const openClipFolder = async (path: string) => {
+  // Not in Big Picture: the folder would open under the window.
+  if (!blockedInBigPicture()) await invoke<void>('clip_folder_open', { path });
+};
 /** The app says again whether a file is an extra. */
 export const forgetExtra = (path: string) => invoke<void>('extra_forget', { path });
 /** A title to edit: a film or an episode by its file's path, a series by its key. */

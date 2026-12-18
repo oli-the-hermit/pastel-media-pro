@@ -8,7 +8,8 @@ import { isDesktop } from '@pastel-studio/desktop';
 import type { LibSeries, LibVideo } from './library';
 import { filesOf } from './parts';
 
-export type SavedKind = 'song' | 'album' | 'film' | 'series' | 'hide' | 'like';
+/** `hide` takes a title off Continue watching; `nofeed` keeps an upright video out of its feed. */
+export type SavedKind = 'song' | 'album' | 'film' | 'series' | 'hide' | 'like' | 'nofeed';
 
 export interface Saved {
   kind: SavedKind;
@@ -131,6 +132,16 @@ export async function likeVideo(saved: ReadonlyMap<string, Saved>, video: LibVid
   const by = filmKeys(video).filter((k) => isSaved(saved, 'like', k));
   if (by.length === 0) return setSaved('like', video.id, true);
   for (const key of by) await setSaved('like', key, false);
+}
+
+/** Whether an upright video was taken out of the feed, whichever of its files it was taken out by. */
+export const videoOffFeed = (saved: ReadonlyMap<string, Saved>, video: LibVideo) => filmKeys(video).some((k) => isSaved(saved, 'nofeed', k));
+
+/** Takes an upright video out of the feed, or shows it there again. */
+export async function keepOffFeed(saved: ReadonlyMap<string, Saved>, video: LibVideo, off: boolean): Promise<void> {
+  const by = filmKeys(video).filter((k) => isSaved(saved, 'nofeed', k));
+  if (off) return by.length === 0 ? setSaved('nofeed', video.id, true) : undefined;
+  for (const key of by) await setSaved('nofeed', key, false);
 }
 
 /** For tests: forget everything. */

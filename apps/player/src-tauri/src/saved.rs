@@ -7,7 +7,8 @@ use rusqlite::{params, Connection};
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 
-const KINDS: [&str; 6] = ["song", "album", "film", "series", "hide", "like"];
+/// "hide" takes a title off Continue watching; "nofeed" keeps an upright video out of its feed.
+const KINDS: [&str; 7] = ["song", "album", "film", "series", "hide", "like", "nofeed"];
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]

@@ -32,7 +32,7 @@ import { PageNav } from './PageNav';
 import { useLatest } from './steady';
 import { pageScroller, useTitles } from './useTitles';
 import { usePlayVideo } from './playback';
-import { seriesKey, useSaved, videoLiked } from './saved';
+import { seriesKey, useSaved, videoLiked, videoOffFeed } from './saved';
 import { CastCard, EpisodeTile, SeriesGrid, VideoGrid } from './VideoPages';
 import { WatchlistTile } from './WatchlistPages';
 import { useWatchlists } from './watchlists';
@@ -67,7 +67,7 @@ function restoreViews(value: unknown): Views {
   return { shelves: Object.fromEntries(SHELVES.map((shelf) => [shelf, restoreView(shelves[shelf])])) as Record<Shelf, ShelfView> };
 }
 /** A group of the upright videos by its name: one of its own, or a kind of clip. */
-const groupName = (g: VerticalGroup) => (g === 'all' || g === 'liked' || g === 'new' || g === 'unseen' ? strings.verticals.groups[g] : strings.clips.kinds[g]);
+const groupName = (g: VerticalGroup) => (g === 'all' || g === 'liked' || g === 'new' || g === 'unseen' || g === 'hidden' ? strings.verticals.groups[g] : strings.clips.kinds[g]);
 /** Back, from a title's page: where it was opened. */
 const BACK: Record<StreamingSection, string> = {
   home: strings.videos.backHome,
@@ -220,7 +220,9 @@ export function StreamingPage({ library }: { library: Library | null }) {
   const kind = section === 'clips' ? kinds.find((k) => k === view.category) ?? 'all' : 'all';
   // The upright videos have their groups there: one that has nothing left shows them all again.
   const liked = useMemo(() => (v: LibVideo) => videoLiked(saved, v), [saved]);
-  const groups = useMemo(() => verticalGroups(shelves.verticals, history, liked), [shelves, history, liked]);
+  // One taken out of the feed is only in the group of the hidden ones.
+  const offFeed = useMemo(() => (v: LibVideo) => videoOffFeed(saved, v), [saved]);
+  const groups = useMemo(() => verticalGroups(shelves.verticals, history, liked, undefined, offFeed), [shelves, history, liked, offFeed]);
   const group: VerticalGroup = section === 'verticals' ? groups.find((g) => g === view.category) ?? 'all' : 'all';
   const notify = useNotify();
   // What the open shelf has before Saved and its filters: found, of the category (or the kind of clip).
@@ -228,10 +230,10 @@ export function StreamingPage({ library }: { library: Library | null }) {
     () => ({
       films: inCategory(found.films, section === 'movies' ? category : 'all'),
       clips: kind === 'all' ? found.clips : found.clips.filter((c) => c.clipKind === kind),
-      verticals: inVerticalGroup(found.verticals, group, history, liked),
+      verticals: inVerticalGroup(found.verticals, group, history, liked, undefined, offFeed),
       series: inCategory(found.series, section === 'series' ? category : 'all'),
     }),
-    [found, section, category, kind, group, history, liked],
+    [found, section, category, kind, group, history, liked, offFeed],
   );
   // Each kind in its grid's order; the shelf that is open is also narrowed by what was saved and its filters.
   const ofFilms = useNarrowedVideos(ofShelf.films, section === 'movies' ? view : null, sort, history);
@@ -347,7 +349,24 @@ export function StreamingPage({ library }: { library: Library | null }) {
   const filmsGrid = <VideoGrid videos={films} history={history} label={strings.streaming.views.movies.label} onOpen={openVideo} selecting={selecting} />;
   const seriesGrid = <SeriesGrid series={series} history={history} label={strings.streaming.views.series.label} onOpen={openSeries} selecting={selecting} />;
   const clipsGrid = <VideoGrid videos={clips} history={history} label={strings.streaming.views.clips.label} onOpen={openVideo} selecting={selecting} shape="wide" />;
-  const verticalsGrid = <VideoGrid videos={verticals} history={history} label={strings.streaming.views.verticals.label} onOpen={openVideo} selecting={selecting} shape="tall" />;
+  // An upright video opens in the feed, with the ones shown around it a wheel's turn away: in their order, or
+  // shuffled. Its own page is in its menu. One whose file can't be found opens its page, which offers to find it.
+  const feed = verticals.filter((v) => !v.missing);
+  const feedName = group === 'all' ? strings.streaming.views.verticals.label : strings.feed.of(strings.streaming.views.verticals.label, groupName(group));
+  const playFeed = (list: LibVideo[], first: LibVideo | undefined = list[0]) => {
+    if (first) playVideo(first, { source: { list, feed: { name: feedName } }, fromStart: true });
+  };
+  const verticalsGrid = (
+    <VideoGrid
+      videos={verticals}
+      history={history}
+      label={strings.streaming.views.verticals.label}
+      onOpen={(v) => (v.missing ? openVideo(v) : playFeed(feed, v))}
+      onPage={openVideo}
+      selecting={selecting}
+      shape="tall"
+    />
+  );
   // What the rows of Home and of a shelf open. "See all" of a category is its page; of an order, or of what was saved,
   // that shelf's grid, and Back there returns to the rows as they were.
   const rowsOpen: RowsOpen = {
@@ -625,13 +644,8 @@ export function StreamingPage({ library }: { library: Library | null }) {
         ariaLabel={strings.verticals.groupsLabel}
       />
     ) : undefined;
-  // What is shown of the upright videos plays as one list, in its order or shuffled: the next one follows by itself.
-  const feed = section === 'verticals' ? verticals.filter((v) => !v.missing) : [];
-  const playFeed = (list: LibVideo[]) => {
-    if (list[0]) playVideo(list[0], { source: { list }, fromStart: true });
-  };
   const feedButtons =
-    feed.length > 0 && !selecting.on ? (
+    section === 'verticals' && feed.length > 0 && !selecting.on ? (
       <>
         <Button size="sm" icon={<IconPlay />} onClick={() => playFeed(feed)}>
           {strings.verticals.playAll}

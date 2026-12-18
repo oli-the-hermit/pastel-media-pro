@@ -135,6 +135,12 @@ describe('the shelves', () => {
     expect(inVerticalGroup([a, b, c], 'liked', seen, (v) => v === b, now)).toEqual([b]);
     expect(inVerticalGroup([a, b, c], 'web', seen, none, now)).toEqual([b]);
     expect(inVerticalGroup([a, b, c], 'all', seen, none, now)).toEqual([a, b, c]);
+    // One taken out of the feed is in no group but Hidden, which comes last; the other groups count without it
+    const off = (v: LibVideo) => v === a;
+    expect(verticalGroups([a, b, c], seen, none, now, off)).toEqual(['all', 'unseen', 'web', 'hidden']);
+    expect(inVerticalGroup([a, b, c], 'all', seen, none, now, off)).toEqual([b, c]);
+    expect(inVerticalGroup([a, b, c], 'short', seen, none, now, off)).toEqual([]);
+    expect(inVerticalGroup([a, b, c], 'hidden', seen, none, now, off)).toEqual([a]);
   });
 
   it('puts short videos with Clips and the rest, also the ones of unknown length, with Movies', () => {
