@@ -1,7 +1,4 @@
 {
   "productName": "Pastel Media Pro Dev",
-  "identifier": "com.pastelmedia.player.dev",
-  "build": {
-    "beforeBuildCommand": "npm run build:status"
-  }
+  "identifier": "com.pastelmedia.player.dev"
 }

@@ -1,49 +1,8 @@
 use tauri::{DragDropEvent, Manager, WindowEvent};
 
-/// Debug builds: a line on the test build's Logs page (dev_log.rs), as `dev_log!(Warn, "online", "...", ..)`.
-/// A release build has none: the words are not even put together.
-macro_rules! dev_log {
-    ($level:ident, $area:expr, $($arg:tt)*) => {{
-        #[cfg(debug_assertions)]
-        $crate::dev_log::push($crate::dev_log::Level::$level, $area, format!($($arg)*));
-    }};
-}
-
-/// Debug builds: a span on the Logs page, from `$began` (an `Instant`) until now; `$items` an `Option<u64>`.
-macro_rules! dev_span {
-    ($area:expr, $name:expr, $began:expr, $items:expr) => {{
-        #[cfg(debug_assertions)]
-        $crate::dev_log::span($area, $name, $began, $items);
-        #[cfg(not(debug_assertions))]
-        let _: (&_, Option<u64>) = (&$began, $items);
-    }};
-}
-
-/// Debug builds: a span that starts here and ends at `dev_end!` with the same key (a job's start and its end).
-macro_rules! dev_begin {
-    ($($key:tt)*) => {{
-        #[cfg(debug_assertions)]
-        $crate::dev_log::begin(format!($($key)*));
-    }};
-}
-
-macro_rules! dev_end {
-    ($key:expr, $area:expr, $name:expr, $items:expr) => {{
-        #[cfg(debug_assertions)]
-        $crate::dev_log::end(&$key, $area, $name, $items);
-    }};
-}
-
-
 mod albums;
 #[cfg(debug_assertions)]
 mod bridge;
-// The test build's "Project status" page: the project's notes, read from disk (never in a release build).
-#[cfg(debug_assertions)]
-mod dev_docs;
-// The test build's "Logs" page: what the app did, kept in memory (never in a release build).
-#[cfg(debug_assertions)]
-mod dev_log;
 pub mod art;
 pub mod cache;
 mod categories;
@@ -155,8 +114,6 @@ pub fn run() {
         .manage(tv::Tv::default())
         .manage(privacy::Privacy::default())
         .setup(|app| {
-            #[cfg(debug_assertions)]
-            dev_log::catch_panics();
             // Where library.db lives; it is opened on the library's first use, not now (D16).
             if let Ok(dir) = app.path().app_data_dir() {
                 app.state::<db::Db>().set_path(dir.join("library.db"));
@@ -196,10 +153,9 @@ pub fn run() {
         .expect("error while running the Pastel Media Pro desktop app");
 }
 
-/// The commands the window may call. A debug build adds those of the "Project status" and "Logs" pages
-/// (dev_docs.rs, dev_log.rs).
+/// The commands the window may call.
 fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static {
-    let app = typed(tauri::generate_handler![
+    tauri::generate_handler![
         engine::engine_load,
         engine::engine_command,
         engine::engine_set,
@@ -327,34 +283,5 @@ fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 
         privacy::privacy_unlock,
         privacy::privacy_lock,
         privacy::nsfw_mark,
-    ]);
-    #[cfg(debug_assertions)]
-    {
-        let dev = typed(tauri::generate_handler![
-            dev_docs::dev_docs_list,
-            dev_docs::dev_docs_read,
-            dev_docs::dev_docs_status,
-            dev_log::dev_log_since,
-            dev_log::dev_log_clear,
-            dev_log::dev_log_build,
-            dev_log::dev_runs_list,
-            dev_log::dev_runs_read,
-            dev_log::dev_runs_save,
-        ]);
-        move |invoke: tauri::ipc::Invoke<tauri::Wry>| {
-            let command = invoke.message.command();
-            if dev_docs::COMMANDS.contains(&command) || dev_log::COMMANDS.contains(&command) {
-                dev(invoke)
-            } else {
-                app(invoke)
-            }
-        }
-    }
-    #[cfg(not(debug_assertions))]
-    app
-}
-
-/// Gives a generated handler its type, so it can be kept in a variable.
-fn typed<F: Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static>(handler: F) -> F {
-    handler
+    ]
 }

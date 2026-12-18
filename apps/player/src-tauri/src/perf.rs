@@ -188,7 +188,6 @@ pub struct Perf {
 /// A picture was answered (`bytes`: none when it was not there). `began` is when the request reached the app.
 pub fn picture(app: &AppHandle, path: &str, began: Instant, bytes: Option<usize>) {
     let took = ms(began);
-    dev_span!("pictures", if bytes.is_none() { "picture not there" } else if path.contains("scrub/") { "timeline sheet" } else { "picture" }, began, None);
     let perf = app.state::<Perf>();
     let mut p = perf.pictures.lock().unwrap();
     p.count += 1;
@@ -213,7 +212,6 @@ pub fn library_read(app: &AppHandle, began: Instant, songs: usize, films: usize,
         reads.pop_front();
     }
     reads.push_back(Read { ms: ms(began), songs, films, series });
-    dev_span!("library", "library read", began, Some((songs + films + series) as u64));
 }
 
 /// The library was asked for; `kept` when what was read before answered.
@@ -237,15 +235,7 @@ pub fn woke(app: &AppHandle, began: Instant) {
 pub fn event(app: &AppHandle, id: i32) -> bool {
     let perf = app.state::<Perf>();
     let mut marks = perf.marks.lock().unwrap();
-    let first = marks.event(id);
-    #[cfg(debug_assertions)]
-    if first {
-        if let Some(s) = marks.starts.back() {
-            dev_span!("player", "video start", s.begun, None);
-            dev_log!(Info, "player", "A {} file started: first frame after {} ms", s.kind, s.shown.unwrap_or_default());
-        }
-    }
-    first
+    marks.event(id)
 }
 
 /// The window painted for the first time.
