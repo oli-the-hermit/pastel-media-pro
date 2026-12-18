@@ -6,14 +6,20 @@
 import { strings } from '../strings';
 import { lines } from './import/filters';
 
-export type FilterKey = 'decade' | 'score' | 'picture' | 'age' | 'channel' | 'label' | 'collection';
-export const FILTER_KEYS: FilterKey[] = ['decade', 'score', 'picture', 'age', 'channel', 'label', 'collection'];
+export type FilterKey = 'decade' | 'score' | 'picture' | 'age' | 'channel' | 'folder' | 'label' | 'collection';
+export const FILTER_KEYS: FilterKey[] = ['decade', 'score', 'picture', 'age', 'channel', 'folder', 'label', 'collection'];
 /** The values chosen of each filter; none of one narrows nothing by it. */
 export type Filters = Record<FilterKey, string[]>;
-export const NO_FILTERS: Filters = { decade: [], score: [], picture: [], age: [], channel: [], label: [], collection: [] };
+export const NO_FILTERS: Filters = { decade: [], score: [], picture: [], age: [], channel: [], folder: [], label: [], collection: [] };
 
-/** A title's own labels and the collections it is in, by name: they are kept apart from the library (organise.ts). */
-export type Own<T> = (title: T) => { label: string[]; collection: string[] };
+/**
+ * A title's own labels and the collections it is in, by name: they are kept apart from the library (organise.ts). And
+ * its folder's name, on the shelves that are narrowed by folder (the upright videos'): a film is in a folder of its own.
+ */
+export type Own<T> = (title: T) => { label: string[]; collection: string[]; folder?: string[] };
+
+/** The name of the folder a file is in. */
+export const folderOf = (path: string): string => path.split(/[\\/]/).slice(-2, -1)[0] ?? '';
 
 interface Picture {
   width?: number | null;
@@ -65,6 +71,7 @@ export function valuesOf<T extends Filterable>(t: T, own?: Own<T>): Filters {
     picture: [...new Set((t.versions?.length ? t.versions : [t]).flatMap(pictureOf))],
     age: age ? [age] : [],
     channel: t.channel?.trim() ? [t.channel.trim()] : [],
+    folder: mine?.folder ?? [],
     label: mine?.label ?? [],
     collection: mine?.collection ?? [],
   };
@@ -84,7 +91,7 @@ function inOrder(key: FilterKey, values: string[]): string[] {
   if (key === 'decade') return values.sort((a, b) => Number(b) - Number(a));
   if (key === 'score') return SCORES.filter((v) => values.includes(v));
   if (key === 'picture') return PICTURES.filter((v) => values.includes(v));
-  if (key === 'label' || key === 'collection' || key === 'channel') return values.sort(numbered.compare);
+  if (key === 'label' || key === 'collection' || key === 'channel' || key === 'folder') return values.sort(numbered.compare);
   const known = (v: string) => (AGES.indexOf(v) + 1 || AGES.length + 1);
   return values.sort((a, b) => known(a) - known(b) || numbered.compare(a, b));
 }

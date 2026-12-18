@@ -144,6 +144,9 @@ pub struct LibVideo {
     /// When it joined the library, in seconds since 1970. For a file read without the database (the web version's
     /// test library): when it was last changed, which stands in for it.
     pub added_at: i64,
+    /// When the file itself was last changed, in seconds since 1970; 0 when it is not known. A clip that was not
+    /// downloaded with its day shows this one.
+    pub modified: i64,
     /// The file isn't where the library has it ("Can't find this file").
     pub missing: bool,
     /// The file's size in bytes; 0 when it is not known.
@@ -870,6 +873,7 @@ pub fn scan_all(roots: &[PathBuf]) -> (Library, HashMap<String, Vec<PathBuf>>) {
                     width: probed.width,
                     height: probed.height,
                     added_at: changed(p),
+                    modified: changed(p),
                     ..Default::default()
                 },
                 kind: parsed.kind,
@@ -1072,7 +1076,7 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
                     (SELECT rating FROM metadata WHERE file_id = f.id AND source = 'omdb'),
                     (SELECT rating FROM metadata WHERE file_id = f.id AND source = 'tmdb'),
                     (SELECT external_id FROM metadata WHERE file_id = f.id AND source = 'tmdb'),
-                    o.external_id, f.size, k.hdr, k.channels, k.audio, k.subtitles
+                    o.external_id, f.size, k.hdr, k.channels, k.audio, k.subtitles, f.mtime
              FROM videos v JOIN files f ON f.id = v.file_id
              LEFT JOIN places p ON p.id = f.place_id
              LEFT JOIN overrides o ON o.file_id = f.id
@@ -1144,6 +1148,7 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
                     genres: r.get::<_, Option<String>>(18)?.map(|g| g.split(", ").map(String::from).collect()).unwrap_or_default(),
                     categories: vec![],
                     added_at: r.get(20)?,
+                    modified: r.get::<_, Option<i64>>(35)?.unwrap_or(0),
                     size: r.get::<_, i64>(30)?.max(0) as u64,
                     hdr: r.get(31)?,
                     channels: r.get(32)?,
@@ -2127,6 +2132,8 @@ mod tests {
         let heat = lib.movies.iter().find(|m| m.id == "v2").unwrap();
         assert_eq!(heat.versions.iter().map(|v| v.id.as_str()).collect::<Vec<_>>(), ["v2", "v3", "v1"], "the best picture first");
         assert_eq!((heat.poster.as_deref(), heat.added_at, heat.versions[0].edition.as_deref()), (Some("p"), 9, Some("Director's cut")));
+        // The day its file was last changed comes with it: a clip with no day of its own shows it
+        assert_eq!(heat.modified, 1);
         // The best one can't be found: the next one is the film's file
         conn.execute("UPDATE files SET missing = 1 WHERE id = 2", []).unwrap();
         let (lib, _) = from_db(&conn).unwrap();

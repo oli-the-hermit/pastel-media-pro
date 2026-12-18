@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Play } from './history';
 import type { LibSeries, LibVersion, LibVideo } from './library';
 import {
-  buildHome, clipKindsIn, sagasOf, episodesOf, genresOf, nextEpisode, searchEpisodes, searchStreaming, seriesState, shelve, sortSeries, sortVideos, suggestStreaming, videoState, withPeople,
+  buildCategory, buildHome, buildShelf, clipKindsIn, hasRows, inVerticalGroup, isUpright, isVertical, sagasOf, episodesOf, genresOf, nextEpisode, searchEpisodes, searchStreaming, seriesState, shelve, sortSeries, sortVideos, suggestStreaming, verticalGroups, videoState, withPeople,
 } from './streaming';
 
 let n = 0;
@@ -101,6 +101,42 @@ describe('the shelves', () => {
     expect([found.films, found.clips]).toEqual([[short], [long]]);
   });
 
+  it('puts the upright clips in a section of their own, and not with Clips', () => {
+    const up = { width: 1080, height: 1920 };
+    const phone = video('Phone', { ...up, duration: 40, shelf: 'clip' });
+    const long = video('Long and upright', { ...up, duration: 9000, shelf: 'clip' });
+    const said = video('A film, the person says', { ...up, duration: 9000, shelf: 'film' });
+    const wide = video('Wide', { width: 1920, height: 1080, duration: 40, shelf: 'clip' });
+    // The web version's library says no shelf: an upright video is a clip there too, however long
+    const web = video('Web', { ...up, duration: 9000 });
+    const found = shelve({ movies: [phone, long, said, wide, web], series: [] });
+    expect([found.verticals, found.clips, found.films]).toEqual([[phone, long, web], [wide], [said]]);
+    expect([isVertical(phone), isVertical(said), isVertical(wide), isUpright({ width: 1080, height: 1080 }), isUpright({})]).toEqual([true, false, false, false, false]);
+    // Found by a search, and suggested, as their own kind
+    expect(searchStreaming(found, 'upright').verticals).toEqual([long]);
+    expect(suggestStreaming(found, 'phone').map((s) => [s.kind, s.label])).toEqual([['vertical', 'Phone']]);
+  });
+
+  it('groups the upright videos: the liked, the new, the unseen and their kinds, each only while it says something', () => {
+    const now = 1_800_000_000;
+    const day = 86400;
+    const a = video('A', { addedAt: now - 2 * day, clipKind: 'short' });
+    const b = video('B', { addedAt: now - 20 * day, clipKind: 'web' });
+    const c = video('C', { addedAt: now - 40 * day });
+    const seen = new Map<string, Play>([[c.path, { path: c.path, position: 10, duration: 10, finished: true, count: 1, lastPlayedAt: now }]]);
+    const none = () => false;
+    expect(verticalGroups([a, b, c], seen, none, now)).toEqual(['all', 'new', 'unseen', 'web', 'short']);
+    expect(verticalGroups([a, b, c], seen, (v) => v === b, now)).toEqual(['all', 'liked', 'new', 'unseen', 'web', 'short']);
+    // All of them new, none of them seen: neither group says more than All
+    expect(verticalGroups([a], new Map(), none, now)).toEqual(['all', 'short']);
+    expect(verticalGroups([], new Map(), none, now)).toEqual(['all']);
+    expect(inVerticalGroup([a, b, c], 'new', seen, none, now)).toEqual([a]);
+    expect(inVerticalGroup([a, b, c], 'unseen', seen, none, now)).toEqual([a, b]);
+    expect(inVerticalGroup([a, b, c], 'liked', seen, (v) => v === b, now)).toEqual([b]);
+    expect(inVerticalGroup([a, b, c], 'web', seen, none, now)).toEqual([b]);
+    expect(inVerticalGroup([a, b, c], 'all', seen, none, now)).toEqual([a, b, c]);
+  });
+
   it('puts short videos with Clips and the rest, also the ones of unknown length, with Movies', () => {
     expect(shelves.clips).toEqual([jamboo]);
     expect(shelves.films).toEqual([heat, ronin, quiet, unknown]);
@@ -182,7 +218,7 @@ describe('the search', () => {
     const spirited = video('Spirited Away', { year: 2001, duration: 7500, originalTitle: 'Sen to Chihiro no Kamikakushi' });
     const mine = video('Friday film', { duration: 7000, said: { title: 'Le Samouraï', year: 1967 } });
     const heist: LibSeries = { id: 's5', title: 'Money Heist', originalTitle: 'La casa de papel', episodes: [ep(1, 1)] };
-    const all = { films: [spirited, mine, heat], clips: [], series: [heist, dark] };
+    const all = { films: [spirited, mine, heat], clips: [], verticals: [], series: [heist, dark] };
     expect(searchStreaming(all, 'chihiro').films).toEqual([spirited]);
     expect(searchStreaming(all, 'samourai').films).toEqual([mine]);
     expect(searchStreaming(all, 'casa papel').series).toEqual([heist]);
@@ -202,7 +238,7 @@ describe('the search', () => {
     const [secrets, lies, double, special] = [named(1, 1, 'Secrets'), named(1, 2, 'Lies and Secrets'), named(2, 1, 'Double Lives'), named(0, 1, 'Secret origins')];
     const show: LibSeries = { id: 's7', key: 'dark', title: 'Dark', poster: 'dark-poster', episodes: [special, secrets, lies, double] };
     const other: LibSeries = { id: 's8', key: 'lost', title: 'Lost', episodes: [video('Lost', { season: 1, episode: 4, episodeTitle: 'Walkabout secret' })] };
-    const all = { films: [heat], clips: [], series: [show, other] };
+    const all = { films: [heat], clips: [], verticals: [], series: [show, other] };
 
     // In the order they are watched (a special after the seasons), those that start with it first
     expect(searchEpisodes(all, 'secret').map((f) => [f.series.title, f.episode.episodeTitle])).toEqual([
@@ -274,6 +310,51 @@ describe('Home', () => {
   });
 });
 
+describe('a shelf’s own rows', () => {
+  const category = (name: string, n: number) => Array.from({ length: n }, (_, i) => video(`${name} ${i}`, { duration: 6000, categories: [name] }));
+
+  it('are of that shelf alone, with one for every category several titles are of', () => {
+    const films = ['action', 'comedy', 'drama', 'horror', 'war', 'western'].flatMap((c, i) => category(c, i + 1));
+    const all = { ...shelves, films };
+    // Home keeps to the four largest; Movies has them all, but the one with a single film
+    expect(buildHome(all, none).genres.map((g) => g.category)).toEqual(['western', 'war', 'horror', 'drama']);
+    const movies = buildShelf(all, 'movies', none);
+    expect(movies.genres.map((g) => g.category)).toEqual(['western', 'war', 'horror', 'drama', 'comedy']);
+    expect([movies.newSeries, movies.topSeries, movies.seriesGenres]).toEqual([[], [], []]);
+
+    const history = new Map([play(heat, 900, 5), play(e1, 3000, 9, true), play(jamboo, 60, 7)]);
+    expect(buildShelf(shelves, 'movies', history).continuing.map((p) => p.id)).toEqual([heat.id]);
+    expect(buildShelf(shelves, 'series', history).continuing.map((p) => p.id)).toEqual([dark.id]);
+  });
+
+  it('are none where nothing is known of the titles', () => {
+    const alone = video('Alone', { duration: 6000 });
+    expect(hasRows(buildShelf({ ...shelves, films: [alone] }, 'movies', none))).toBe(false);
+    // Continue watching alone would hide the others
+    const started = buildShelf({ ...shelves, films: [alone, video('Another', { duration: 6000 })] }, 'movies', new Map([play(alone, 900, 5)]));
+    expect(started.continuing).toHaveLength(1);
+    expect(hasRows(started)).toBe(false);
+    expect(hasRows(buildShelf(shelves, 'movies', none))).toBe(true);
+  });
+
+  it('on a category’s page are of its titles; the banner takes the best after the new ones, and a saga is whole', () => {
+    const saga = { id: 7, name: 'The saga' };
+    const films = [
+      ...Array.from({ length: 5 }, (_, i) => video(`Old ${i}`, { year: 1980 + i, duration: 6000, addedAt: 1 + i, categories: ['crime'], rating: i === 1 ? 9 : 5 })),
+      video('In the saga', { year: 1990, duration: 6000, categories: ['crime'], saga }),
+      video('Its other film', { year: 1991, duration: 6000, categories: ['comedy'], saga }),
+    ];
+    const page = buildCategory({ ...shelves, films }, 'movies', 'crime', none);
+    expect(page.genres).toEqual([]);
+    expect(page.sagas.map((s) => s.films.length)).toEqual([2]);
+    expect(page.hero.slice(0, 2).map((p) => [p.reason, p.video.title])).toEqual([['new', 'Old 4'], ['new', 'Old 3']]);
+    expect(page.hero.some((p) => p.video.title === 'Its other film')).toBe(false);
+    // Two films over the mark make it a list of the best
+    const rated = films.map((f) => (f.title === 'Old 0' ? { ...f, rating: 8 } : f));
+    expect(buildCategory({ ...shelves, films: rated }, 'movies', 'crime', none).hero.slice(2, 4).map((p) => [p.reason, p.video.title])).toEqual([['top', 'Old 1'], ['top', 'Old 0']]);
+  });
+});
+
 it('shows a title’s genres as they were found, or the categories the person chose for it, by name', () => {
   expect(genresOf(heat)).toEqual(['Crime', 'Thriller']);
   expect(genresOf({ genres: ['Crimen'], categories: ['crime'] })).toEqual(['Crimen']);
@@ -299,7 +380,7 @@ it('gathers the films of a saga in the order they came out, where two or more ar
     ['The saga', ['A new start', 'The return', 'Undated']],
   ]);
   // Home has a row of them
-  expect(buildHome({ films, clips: [], series: [] }, new Map()).sagas.map((c) => c.id)).toEqual([3, 7]);
+  expect(buildHome({ films, clips: [], verticals: [], series: [] }, new Map()).sagas.map((c) => c.id)).toEqual([3, 7]);
   expect(sagasOf([])).toEqual([]);
 });
 

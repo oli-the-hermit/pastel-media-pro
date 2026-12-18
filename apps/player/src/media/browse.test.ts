@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { strings } from '../strings';
-import { NO_FILTERS, NO_VIEW, anyFilter, filterOptions, narrow, offered, restoreView, valuesOf, type Filterable, type Filters } from './browse';
+import { NO_FILTERS, NO_VIEW, anyFilter, filterOptions, folderOf, narrow, offered, restoreView, valuesOf, type Filterable, type Filters } from './browse';
 
 const film = (name: string, more: Filterable): Filterable & { name: string } => ({ name, ...more });
 const FILMS = [
@@ -102,6 +102,18 @@ describe('The filters of a shelf', () => {
     // One is enough to offer: most titles have none
     expect(options.collection).toEqual([{ value: 'Rainy day', label: 'Rainy day', count: 1 }]);
     expect(filterOptions(FILMS, NO_FILTERS).label).toEqual([]);
+  });
+
+  it('narrows by the folder a file is in, where the shelf says it: a film is in a folder of its own', () => {
+    expect([folderOf('D:\\Videos\\Phone\\a.mp4'), folderOf('/home/me/Phone/a.mp4'), folderOf('a.mp4')]).toEqual(['Phone', 'Phone', '']);
+    const clips = [film('A', {}), film('B', {}), film('C', {})];
+    const where: Record<string, string> = { A: 'Phone', B: 'Phone', C: 'Trip 2' };
+    const own = (t: { name: string }) => ({ label: [], collection: [], folder: [where[t.name]] });
+    expect(filterOptions(clips, NO_FILTERS, own).folder).toEqual([{ value: 'Phone', label: 'Phone', count: 2 }, { value: 'Trip 2', label: 'Trip 2', count: 1 }]);
+    expect(names(narrow(clips, only({ folder: ['Trip 2'] }), own))).toEqual(['C']);
+    // Not said: nothing to choose from
+    expect(filterOptions(clips, NO_FILTERS).folder).toEqual([]);
+    expect(restoreView({ category: 'all', saved: false, filters: { folder: ['Phone'] } }).filters.folder).toEqual(['Phone']);
   });
 
   it('narrows downloaded videos by who put them online, once there are two channels to choose from', () => {
