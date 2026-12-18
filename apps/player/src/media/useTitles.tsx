@@ -24,7 +24,7 @@ import { useWatchlists, type WatchTitle } from './watchlists';
 export type Opened = { kind: 'video' | 'series'; id: string; episode?: string; season?: number };
 
 /** A shelf of Streaming, and what it is narrowed to: where a title's parent links lead. */
-export type ShelfLink = (shelf: 'movies' | 'series' | 'clips', category: string) => void;
+export type ShelfLink = (shelf: 'movies' | 'series' | 'clips' | 'verticals', category: string) => void;
 
 type Page = Opened | { kind: 'category'; shelf: 'movies' | 'series'; key: string; state?: CategoryState } | { kind: 'person'; person: PersonRef } | { kind: 'saga'; id: number } | { kind: 'label'; name: string } | { kind: 'collection'; id: number } | { kind: 'watchlist'; id: number };
 
@@ -80,7 +80,7 @@ export function useTitles({ library, shelves, history, backLabel, toShelf }: {
   history: ReadonlyMap<string, Play>;
   backLabel: string;
   /** Shows a shelf on a category, and returns how to undo that: where a title's parent links lead. */
-  toShelf?: (shelf: 'movies' | 'series' | 'clips', category: string) => () => void;
+  toShelf?: (shelf: 'movies' | 'series' | 'clips' | 'verticals', category: string) => () => void;
 }) {
   const [layers, setLayers] = useState<Layer[]>([]);
   const [ahead, setAhead] = useState<Ahead[]>([]);
@@ -244,7 +244,7 @@ export function useTitles({ library, shelves, history, backLabel, toShelf }: {
   // The same film, even when another of its files is the best one now.
   const videoOf = (id: string) => {
     const is = (v: LibVideo) => v.id === id || hasFile(v, { id });
-    return shelves.films.find(is) ?? shelves.clips.find(is);
+    return shelves.films.find(is) ?? shelves.clips.find(is) ?? shelves.verticals.find(is);
   };
   // A series is kept by its key: its id is its place in the list, which changes with the library.
   const keyOf = (id: string) => {
@@ -273,8 +273,8 @@ export function useTitles({ library, shelves, history, backLabel, toShelf }: {
   // Back, from the page on top: the name of the page under it, or where the first one was opened.
   const label = layers.length > 1 ? (nameOf(layers[layers.length - 2]) ?? strings.videos.backTitle) : backLabel;
   const film = (v: LibVideo) => push({ kind: 'video', id: v.id }, v.id);
-  // A category has a page of its own; the whole of a shelf, and a kind of clip, are places of the tab.
-  const onShelf: ShelfLink | undefined = toShelf ? (shelf, category) => (shelf === 'clips' || category === 'all' ? jump(() => toShelf(shelf, category)) : openCategory(shelf, category)) : undefined;
+  // A category has a page of its own; the whole of a shelf, a kind of clip and a group of upright videos are places of the tab.
+  const onShelf: ShelfLink | undefined = toShelf ? (shelf, category) => (shelf === 'clips' || shelf === 'verticals' || category === 'all' ? jump(() => toShelf(shelf, category)) : openCategory(shelf, category)) : undefined;
 
   let view: ReactNode = null;
   if (!library || !top) {

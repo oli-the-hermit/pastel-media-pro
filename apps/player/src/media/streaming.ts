@@ -10,8 +10,8 @@ import { byName, firstFew, fold, latestFirst, matcher } from './listing';
 import { filesOf, partsOf, playFor } from './parts';
 
 /** Streaming's sections: Home, the three shelves, then the person's own collections and watchlists (ux.md §6, 2026-12-09). */
-export type StreamingSection = 'home' | 'movies' | 'series' | 'clips' | 'collections' | 'watchlists';
-export const STREAMING_SECTIONS: StreamingSection[] = ['home', 'movies', 'series', 'clips', 'collections', 'watchlists'];
+export type StreamingSection = 'home' | 'movies' | 'series' | 'clips' | 'verticals' | 'collections' | 'watchlists';
+export const STREAMING_SECTIONS: StreamingSection[] = ['home', 'movies', 'series', 'clips', 'verticals', 'collections', 'watchlists'];
 
 export type WatchState = 'unwatched' | 'progress' | 'watched';
 
@@ -36,6 +36,8 @@ type History = ReadonlyMap<string, Play>;
 export interface Shelves {
   films: LibVideo[];
   clips: LibVideo[];
+  /** The upright clips (Plan 11): they have a section of their own, and are not among `clips`. */
+  verticals: LibVideo[];
   series: LibSeries[];
 }
 
@@ -44,12 +46,16 @@ export const CLIP_KINDS: ClipKind[] = ['music', 'web', 'home', 'short'];
 /** The kinds these clips have, in that order. */
 export const clipKindsIn = (clips: LibVideo[]): ClipKind[] => CLIP_KINDS.filter((k) => clips.some((c) => c.clipKind === k));
 
+/** Taller than wide, as a phone films. */
+export const isUpright = (v: { width?: number | null; height?: number | null }) => !!v.width && !!v.height && v.height > v.width;
 /**
  * The shelf the desktop app put it on (one rule, in clips.rs: what the person said, a film TMDB knows, a downloaded
  * video, else its length). Without that (the web version's library), a video whose length is known and short; one
  * whose length is not known stays a film.
  */
-export const isClip = (v: LibVideo) => (v.shelf ? v.shelf === 'clip' : v.duration != null && v.duration > 0 && v.duration < CLIP_MAX);
+export const isClip = (v: LibVideo) => (v.shelf ? v.shelf === 'clip' : isUpright(v) || (v.duration != null && v.duration > 0 && v.duration < CLIP_MAX));
+/** An upright clip, whatever its length: it is in the upright videos' section, and only there. */
+export const isVertical = (v: LibVideo) => isClip(v) && isUpright(v);
 
 /** A film, or an episode, as one of its versions: the same title, with that file's path, length and picture. */
 export function asVersion(v: LibVideo, of: LibVersion): LibVideo {
@@ -80,10 +86,35 @@ const NO_HISTORY: History = new Map();
 /** The library's videos on their shelves. */
 export function shelve(library: Pick<Library, 'movies' | 'series'>, history: History = NO_HISTORY): Shelves {
   const movies = library.movies.map((v) => lastWatchedVersion(v, history));
-  return { films: movies.filter((v) => !isClip(v)), clips: movies.filter(isClip), series: library.series.map((s) => standing(s, history)) };
+  const clips = movies.filter(isClip);
+  return { films: movies.filter((v) => !isClip(v)), clips: clips.filter((v) => !isUpright(v)), verticals: clips.filter(isUpright), series: library.series.map((s) => standing(s, history)) };
 }
 
 export const videoName = (v: LibVideo) => v.title || v.fileName;
+
+/** The groups of the upright videos, where a shelf has its categories: all of them, the liked, the new, the unseen, and each kind of clip. */
+export type VerticalGroup = 'all' | 'liked' | 'new' | 'unseen' | ClipKind;
+/** How long an upright video is new: since it joined the library. */
+export const NEW_DAYS = 14;
+
+/** The upright videos of a group. `liked` says whether one is; `now` is in seconds since 1970. */
+export function inVerticalGroup(videos: LibVideo[], group: VerticalGroup, history: History, liked: (v: LibVideo) => boolean, now = Date.now() / 1000): LibVideo[] {
+  if (group === 'all') return videos;
+  if (group === 'liked') return videos.filter(liked);
+  if (group === 'new') return videos.filter((v) => (v.addedAt ?? 0) > now - NEW_DAYS * 86400);
+  if (group === 'unseen') return videos.filter((v) => videoState(v, history) === 'unwatched');
+  return videos.filter((v) => v.clipKind === group);
+}
+
+/**
+ * The groups these upright videos have, All first: Liked once one is; New and Not seen yet while they leave some
+ * out (a group that is all of them says nothing); and the kinds some of them are of.
+ */
+export function verticalGroups(videos: LibVideo[], history: History, liked: (v: LibVideo) => boolean, now = Date.now() / 1000): VerticalGroup[] {
+  const count = (group: VerticalGroup) => inVerticalGroup(videos, group, history, liked, now).length;
+  const some = (group: VerticalGroup) => count(group) > 0 && count(group) < videos.length;
+  return ['all', ...(count('liked') > 0 ? (['liked'] as const) : []), ...(['new', 'unseen'] as const).filter(some), ...clipKindsIn(videos)];
+}
 
 /** A video is in progress once enough of it was seen to pick it up there (history.ts `resumePoint`). A film in parts is one video. */
 export function videoState(v: LibVideo, history: History): WatchState {
@@ -218,6 +249,7 @@ export function searchStreaming(shelves: Shelves, query: string, also?: AlsoBy):
   return {
     films: shelves.films.filter(video),
     clips: shelves.clips.filter(video),
+    verticals: shelves.verticals.filter(video),
     series: shelves.series.filter(
       (s) => match(`${s.title} ${otherNames(s)} ${s.year ?? ''} ${genresOf(s).join(' ')} ${also?.series(s) ?? ''}`) || s.episodes.some((e) => !!e.episodeTitle && match(e.episodeTitle)),
     ),
@@ -256,12 +288,13 @@ export function withPeople(found: Shelves, all: Shelves, people: { films: string
   return {
     films: also(found.films, all.films.filter(theirs)),
     clips: also(found.clips, all.clips.filter(theirs)),
+    verticals: also(found.verticals, all.verticals.filter(theirs)),
     series: also(found.series, all.series.filter((s) => !!s.key && series.has(s.key))),
   };
 }
 
 export interface StreamingSuggestion {
-  kind: 'film' | 'series' | 'episode' | 'clip';
+  kind: 'film' | 'series' | 'episode' | 'clip' | 'vertical';
   /** The title's id; an episode's is its file's path. */
   id: string;
   label: string;
@@ -278,11 +311,11 @@ export function suggestStreaming(shelves: Shelves, query: string, each = 4): Str
   if (!matcher(query)) return [];
   const found = searchStreaming(shelves, query);
   // A film by its year; a downloaded clip by who made it.
-  const video = (kind: 'film' | 'clip') => (v: LibVideo): StreamingSuggestion => ({
+  const video = (kind: 'film' | 'clip' | 'vertical') => (v: LibVideo): StreamingSuggestion => ({
     kind,
     id: v.id,
     label: videoName(v),
-    detail: (kind === 'clip' ? (v.artist ?? v.channel) : undefined) ?? (v.year ? String(v.year) : ''),
+    detail: (kind !== 'film' ? (v.artist ?? v.channel) : undefined) ?? (v.year ? String(v.year) : ''),
     picture: v.poster ?? v.backdrop ?? v.still ?? null,
   });
   return [
@@ -297,6 +330,7 @@ export function suggestStreaming(shelves: Shelves, query: string, each = 4): Str
       picture: episode.still ?? series.poster ?? series.backdrop ?? null,
     })),
     ...firstFew(found.clips, query, videoName, each).map(video('clip')),
+    ...firstFew(found.verticals, query, videoName, each).map(video('vertical')),
   ];
 }
 
@@ -368,6 +402,7 @@ function playable(all: Shelves): Shelves {
   return {
     films: all.films.filter((v) => !v.missing),
     clips: all.clips.filter((v) => !v.missing),
+    verticals: all.verticals.filter((v) => !v.missing),
     series: all.series.map((s) => ({ ...s, episodes: s.episodes.filter((e) => !e.missing) })).filter((s) => s.episodes.length > 0),
   };
 }
@@ -417,7 +452,7 @@ function featuredOf({ continuing, fresh, best, waiting }: { continuing: HomePick
 /** Only one shelf of these, and only one category of it when that is said. */
 export function shelfOf(all: Shelves, shelf: 'movies' | 'series', category: string = 'all'): Shelves {
   const only = category as Category;
-  return shelf === 'movies' ? { films: inCategory(all.films, only), series: [], clips: [] } : { films: [], series: inCategory(all.series, only), clips: [] };
+  return shelf === 'movies' ? { films: inCategory(all.films, only), series: [], clips: [], verticals: [] } : { films: [], series: inCategory(all.series, only), clips: [], verticals: [] };
 }
 
 /** The rows Movies or Series opens on (Plan 10's Round Y): Home's, of that shelf alone, and one for every category with several titles. */

@@ -153,7 +153,7 @@ export function PinnedRows({ shelves, history, onOpen, onCollection }: { shelves
           key={collection.id}
           row={`collection-${collection.id}`}
           title={collection.name}
-          titles={[...ofFilms(titles.films), ...ofSeries(titles.series), ...ofFilms(titles.clips)]}
+          titles={[...ofFilms(titles.films), ...ofSeries(titles.series), ...ofFilms(titles.clips), ...ofFilms(titles.verticals)]}
           history={history}
           onOpen={onOpen}
           onSeeAll={(from) => onCollection(collection.id, from)}

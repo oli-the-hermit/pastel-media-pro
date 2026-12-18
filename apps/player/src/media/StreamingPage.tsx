@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  IconSearch, IconBookmark, BrowseLayout, Button, Combobox, FilterChips, IconButton, IconChevronDown, IconFileVideo, IconLayers, IconMonitor, IconPlus, IconTag, IconUser, IconWarning,
+  IconSearch, IconBookmark, BrowseLayout, Button, Combobox, FilterChips, IconButton, IconChevronDown, IconFileVideo, IconLayers, IconMonitor, IconPlay, IconPlus, IconShuffle, IconTag, IconUser, IconWarning,
   MediaRow, Menu, SegmentedControl, TitleGrid, Toolbar, ToolbarDivider, ToolbarGroup, type ComboboxOption,
 } from '@pastel-studio/react';
 import { useNotify } from '../shell/notify';
@@ -9,8 +9,8 @@ import { setClipKind } from './corrections';
 import { useHistory } from './history';
 import { AddButtons } from './LibraryFolders';
 import { Nothing, Reading } from './States';
-import { EMPTY_LIBRARY, usePosters, type Library } from './library';
-import { matcher } from './listing';
+import { EMPTY_LIBRARY, usePosters, type LibVideo, type Library } from './library';
+import { matcher, shuffled } from './listing';
 import { NarrowingChips, narrows, ownOf, useNarrowedSeries, useNarrowedVideos } from './narrowing';
 import { countsOf, titlesWith, useOrganise, type OrgTitle } from './organise';
 import { OrganisedTile } from './OrganisedPage';
@@ -23,27 +23,31 @@ import { SortMenu } from './SortMenu';
 import { TileSizeSlider } from './TileSizeSlider';
 import { NO_VIEW, restoreView, type ShelfView } from './browse';
 import {
-  CLIP_KINDS, SERIES_SORTS, STREAMING_SECTIONS, VIDEO_SORTS, buildShelf, categoriesIn, clipKindsIn, hasRows, hiddenOf, inCategory, searchEpisodes, searchStreaming, shelve,
-  suggestStreaming, withPeople, type AlsoBy, type Category, type StreamingSection, type VideoSort,
+  CLIP_KINDS, SERIES_SORTS, STREAMING_SECTIONS, VIDEO_SORTS, buildShelf, categoriesIn, clipKindsIn, hasRows, hiddenOf, inCategory, inVerticalGroup, searchEpisodes, searchStreaming, shelve,
+  suggestStreaming, verticalGroups, withPeople, type AlsoBy, type Category, type StreamingSection, type VerticalGroup, type VideoSort,
 } from './streaming';
 import { ShelfRows, StreamingHome, type RowsOpen } from './StreamingHome';
 import type { OpenTitle } from './TitleRows';
 import { PageNav } from './PageNav';
 import { useLatest } from './steady';
 import { pageScroller, useTitles } from './useTitles';
-import { seriesKey, useSaved } from './saved';
+import { usePlayVideo } from './playback';
+import { seriesKey, useSaved, videoLiked } from './saved';
 import { CastCard, EpisodeTile, SeriesGrid, VideoGrid } from './VideoPages';
 import { WatchlistTile } from './WatchlistPages';
 import { useWatchlists } from './watchlists';
 import { useWatchlistDialogs } from './WatchlistActions';
 
-type Shelf = 'movies' | 'series' | 'clips';
+type Shelf = 'movies' | 'series' | 'clips' | 'verticals';
 
 const SECTIONS = STREAMING_SECTIONS.map((value) => ({ value, label: strings.streaming.views[value].label }));
-const DEFAULT_SORTS: Record<Shelf, VideoSort> = { movies: 'az', series: 'az', clips: 'az' };
-const SHELVES: Shelf[] = ['movies', 'series', 'clips'];
+// The upright videos open with the latest first: they are a feed more than a catalogue.
+const DEFAULT_SORTS: Record<Shelf, VideoSort> = { movies: 'az', series: 'az', clips: 'az', verticals: 'added' };
+const SHELVES: Shelf[] = ['movies', 'series', 'clips', 'verticals'];
+/** The shelves of clips: a grid of pictures, with the kinds of clip where the others have categories. */
+const isClipShelf = (section: StreamingSection): section is 'clips' | 'verticals' => section === 'clips' || section === 'verticals';
 const isShelf = (section: StreamingSection): section is Shelf => (SHELVES as StreamingSection[]).includes(section);
-/** The shelves that open on rows, and can be a grid instead; clips are always one. */
+/** The shelves that open on rows, and can be a grid instead; clips and upright videos are always one. */
 type RowShelf = 'movies' | 'series';
 type Layout = 'rows' | 'grid';
 const LAYOUTS = (['rows', 'grid'] as const).map((value) => ({ value, label: strings.streaming.layouts[value] }));
@@ -62,12 +66,15 @@ function restoreViews(value: unknown): Views {
   const shelves = kept.shelves && typeof kept.shelves === 'object' ? kept.shelves : {};
   return { shelves: Object.fromEntries(SHELVES.map((shelf) => [shelf, restoreView(shelves[shelf])])) as Record<Shelf, ShelfView> };
 }
+/** A group of the upright videos by its name: one of its own, or a kind of clip. */
+const groupName = (g: VerticalGroup) => (g === 'all' || g === 'liked' || g === 'new' || g === 'unseen' ? strings.verticals.groups[g] : strings.clips.kinds[g]);
 /** Back, from a title's page: where it was opened. */
 const BACK: Record<StreamingSection, string> = {
   home: strings.videos.backHome,
   movies: strings.videos.allMovies,
   series: strings.videos.allSeries,
   clips: strings.videos.allClips,
+  verticals: strings.videos.allVerticals,
   collections: strings.streaming.views.collections.label,
   watchlists: strings.streaming.views.watchlists.label,
 };
@@ -97,15 +104,17 @@ function useLook() {
 }
 
 /**
- * Streaming (D15): films, series and clips. Its sections are Home (a banner and rows of suggestions) and the three
- * shelves. Home is a showcase: the sections, then the search with Add a folder / Add files as bare icons at its end,
+ * Streaming (D15): films, series, clips and upright videos. Its sections are Home (a banner and rows of suggestions)
+ * and the four shelves. Home is a showcase: the sections, then the search with Add a folder / Add files as bare icons at its end,
  * over its banner and rows. A shelf is in two cards (ux.md §6, the restyle): the toolbar card holds the sections and
  * the categories (or the kinds of clip) as tabs, then what was watched as chips, Saved and a chip per filter, the
  * tile size, the sort, the search and what acts on the library; the content card holds the tiles. How a shelf was
  * narrowed is kept between visits, like its sort. Movies and Series open on rows (Plan 10's Round Y): the grid is
  * one click away on the toolbar card's switch, and shows by itself while a category, a filter, Saved or a search
  * narrows the shelf, or a row's "See all" led to it. The search looks through all three shelves: on Home it lists
- * what it finds of each (and the episodes it finds by their own name), on a shelf it narrows that shelf.
+ * what it finds of each (and the episodes it finds by their own name), on a shelf it narrows that shelf. The upright
+ * videos (Plan 11's Round AA) have groups where the others have categories (the liked, the new, the unseen, each kind
+ * of clip), a filter by folder, and Play all and Shuffle for what is shown.
  */
 export function StreamingPage({ library }: { library: Library | null }) {
   const [section, setSection] = useState<StreamingSection>('home');
@@ -116,7 +125,10 @@ export function StreamingPage({ library }: { library: Library | null }) {
   const setView = (shelf: Shelf, change: Partial<ShelfView>) => setKept({ ...views, shelves: { ...views.shelves, [shelf]: { ...views.shelves[shelf], ...change } } });
   const view = isShelf(section) ? views.shelves[section] : NO_VIEW;
   const saved = useSaved();
-  const [sorts, setSorts] = useRemembered<Record<Shelf, VideoSort>>('pastelmedia_streaming_sort', DEFAULT_SORTS, (v) => !!v && typeof v === 'object');
+  const playVideo = usePlayVideo();
+  const [keptSorts, setSorts] = useRemembered<Partial<Record<Shelf, VideoSort>>>('pastelmedia_streaming_sort', DEFAULT_SORTS, (v) => !!v && typeof v === 'object');
+  // What an older version kept has no order for a shelf that came later.
+  const sorts = useMemo<Record<Shelf, VideoSort>>(() => ({ ...DEFAULT_SORTS, ...keptSorts }), [keptSorts]);
   const [layouts, setLayouts] = useRemembered<Record<RowShelf, Layout>>('pastelmedia_streaming_layout', DEFAULT_LAYOUTS, isLayouts);
   /** The shelf whose grid a row's "See all" asked for: until its rows are asked for again, whatever is kept. */
   const [seeing, setSeeing] = useState<RowShelf | null>(null);
@@ -206,27 +218,33 @@ export function StreamingPage({ library }: { library: Library | null }) {
   // Clips have their kinds where films have their categories: only the kinds some clip is of.
   const kinds = useMemo(() => clipKindsIn(shelves.clips), [shelves]);
   const kind = section === 'clips' ? kinds.find((k) => k === view.category) ?? 'all' : 'all';
+  // The upright videos have their groups there: one that has nothing left shows them all again.
+  const liked = useMemo(() => (v: LibVideo) => videoLiked(saved, v), [saved]);
+  const groups = useMemo(() => verticalGroups(shelves.verticals, history, liked), [shelves, history, liked]);
+  const group: VerticalGroup = section === 'verticals' ? groups.find((g) => g === view.category) ?? 'all' : 'all';
   const notify = useNotify();
   // What the open shelf has before Saved and its filters: found, of the category (or the kind of clip).
   const ofShelf = useMemo(
     () => ({
       films: inCategory(found.films, section === 'movies' ? category : 'all'),
       clips: kind === 'all' ? found.clips : found.clips.filter((c) => c.clipKind === kind),
+      verticals: inVerticalGroup(found.verticals, group, history, liked),
       series: inCategory(found.series, section === 'series' ? category : 'all'),
     }),
-    [found, section, category, kind],
+    [found, section, category, kind, group, history, liked],
   );
   // Each kind in its grid's order; the shelf that is open is also narrowed by what was saved and its filters.
   const ofFilms = useNarrowedVideos(ofShelf.films, section === 'movies' ? view : null, sort, history);
   const ofClips = useNarrowedVideos(ofShelf.clips, section === 'clips' ? view : null, sort, history);
+  const ofVerticals = useNarrowedVideos(ofShelf.verticals, section === 'verticals' ? view : null, sort, history, true);
   const ofSeries = useNarrowedSeries(ofShelf.series, section === 'series' ? view : null, sort, history);
-  const [films, clips, series] = [ofFilms.titles, ofClips.titles, ofSeries.titles];
-  const narrowed = section === 'series' ? ofSeries : section === 'clips' ? ofClips : ofFilms;
+  const [films, clips, verticals, series] = [ofFilms.titles, ofClips.titles, ofVerticals.titles, ofSeries.titles];
+  const narrowed = section === 'series' ? ofSeries : section === 'clips' ? ofClips : section === 'verticals' ? ofVerticals : ofFilms;
 
   // Several titles of the open shelf can be ticked, to act on them together.
   const shown = useMemo<OrgTitle[]>(
-    () => (section === 'movies' ? films.map((video) => ({ video })) : section === 'clips' ? clips.map((video) => ({ video })) : section === 'series' ? series.map((s) => ({ series: s })) : []),
-    [section, films, clips, series],
+    () => (section === 'movies' ? films.map((video) => ({ video })) : section === 'clips' ? clips.map((video) => ({ video })) : section === 'verticals' ? verticals.map((video) => ({ video })) : section === 'series' ? series.map((s) => ({ series: s })) : []),
+    [section, films, clips, verticals, series],
   );
   const selecting = useSelecting(shown);
   selectingStop.current = selecting.stop;
@@ -329,6 +347,7 @@ export function StreamingPage({ library }: { library: Library | null }) {
   const filmsGrid = <VideoGrid videos={films} history={history} label={strings.streaming.views.movies.label} onOpen={openVideo} selecting={selecting} />;
   const seriesGrid = <SeriesGrid series={series} history={history} label={strings.streaming.views.series.label} onOpen={openSeries} selecting={selecting} />;
   const clipsGrid = <VideoGrid videos={clips} history={history} label={strings.streaming.views.clips.label} onOpen={openVideo} selecting={selecting} shape="wide" />;
+  const verticalsGrid = <VideoGrid videos={verticals} history={history} label={strings.streaming.views.verticals.label} onOpen={openVideo} selecting={selecting} shape="tall" />;
   // What the rows of Home and of a shelf open. "See all" of a category is its page; of an order, or of what was saved,
   // that shelf's grid, and Back there returns to the rows as they were.
   const rowsOpen: RowsOpen = {
@@ -358,7 +377,7 @@ export function StreamingPage({ library }: { library: Library | null }) {
   };
   // The kind of the clips that are ticked: said for them all at once.
   const kindMenu =
-    section === 'clips' && selecting.titles.length > 0 ? (
+    isClipShelf(section) && selecting.titles.length > 0 ? (
       <Menu
         align="end"
         ariaLabel={strings.clips.setKind}
@@ -399,6 +418,7 @@ export function StreamingPage({ library }: { library: Library | null }) {
       { key: 'film', count: films.length, grid: filmsGrid },
       { key: 'series', count: series.length, grid: seriesGrid },
       { key: 'clip', count: clips.length, grid: clipsGrid },
+      { key: 'vertical', count: verticals.length, grid: verticalsGrid },
     ] as const;
     const faces = people.length > 0 && (
       <MediaRow key="people" title={strings.streaming.people}>
@@ -428,12 +448,13 @@ export function StreamingPage({ library }: { library: Library | null }) {
         {p.grid}
       </section>
     );
-    // Films and series, then the episodes found by their own name, then clips.
-    const [filmsAndSeries, clipsOnly] = [parts.filter((p) => p.count > 0 && p.key !== 'clip'), parts.filter((p) => p.count > 0 && p.key === 'clip')];
+    // Films and series, then the episodes found by their own name, then clips and upright videos.
+    const isClips = (p: (typeof parts)[number]) => p.key === 'clip' || p.key === 'vertical';
+    const [filmsAndSeries, clipsOnly] = [parts.filter((p) => p.count > 0 && !isClips(p)), parts.filter((p) => p.count > 0 && isClips(p))];
     content = parts.some((p) => p.count > 0) || episodes.length > 0 ? [faces, ...filmsAndSeries.map(block), named, ...clipsOnly.map(block)] : nothing;
   } else if (isShelf(section)) {
     const [all, count, grid] =
-      section === 'movies' ? [shelves.films.length, films.length, filmsGrid] : section === 'series' ? [shelves.series.length, series.length, seriesGrid] : [shelves.clips.length, clips.length, clipsGrid];
+      section === 'movies' ? [shelves.films.length, films.length, filmsGrid] : section === 'series' ? [shelves.series.length, series.length, seriesGrid] : section === 'verticals' ? [shelves.verticals.length, verticals.length, verticalsGrid] : [shelves.clips.length, clips.length, clipsGrid];
     content = all === 0 ? <Nothing size="page" icon={section === 'series' ? <IconMonitor /> : <IconFileVideo />} title={strings.empty[section]}>{strings.streaming.views[section].empty}</Nothing> : layout === 'rows' && rows && isRowShelf(section) ? <ShelfRows shelf={section} home={rows} shelves={shelves} history={history} {...rowsOpen} /> : count === 0 ? nothing : grid;
   }
 
@@ -576,7 +597,7 @@ export function StreamingPage({ library }: { library: Library | null }) {
     );
   }
 
-  // A shelf: under the first line its categories (or the kinds of clip) as chips, then Saved and a chip per filter,
+  // A shelf: under the first line its categories (or the kinds of clip, or the upright videos' groups) as chips, then Saved and a chip per filter,
   // the tile size at the end; the tiles in the content card.
   const categories =
     (section === 'movies' || section === 'series') && tabs.length > 0 ? (
@@ -596,6 +617,29 @@ export function StreamingPage({ library }: { library: Library | null }) {
         onChange={(k: string) => setView('clips', { category: k })}
         ariaLabel={strings.clips.kindsLabel}
       />
+    ) : section === 'verticals' && groups.length > 1 ? (
+      <FilterChips
+        options={groups.map((g) => ({ value: g as string, label: groupName(g) }))}
+        value={group}
+        onChange={(g: string) => setView('verticals', { category: g })}
+        ariaLabel={strings.verticals.groupsLabel}
+      />
+    ) : undefined;
+  // What is shown of the upright videos plays as one list, in its order or shuffled: the next one follows by itself.
+  const feed = section === 'verticals' ? verticals.filter((v) => !v.missing) : [];
+  const playFeed = (list: LibVideo[]) => {
+    if (list[0]) playVideo(list[0], { source: { list }, fromStart: true });
+  };
+  const feedButtons =
+    feed.length > 0 && !selecting.on ? (
+      <>
+        <Button size="sm" icon={<IconPlay />} onClick={() => playFeed(feed)}>
+          {strings.verticals.playAll}
+        </Button>
+        <Button size="sm" icon={<IconShuffle />} onClick={() => playFeed(shuffled(feed))}>
+          {strings.verticals.shuffle}
+        </Button>
+      </>
     ) : undefined;
   return (
     <>
@@ -608,6 +652,7 @@ export function StreamingPage({ library }: { library: Library | null }) {
               {categories}
               <NarrowingChips of={narrowed} view={view} onView={(change) => setView(section, change)} />
               <ToolbarGroup className="mp-toolbar-tail">
+                {feedButtons}
                 <TileSizeSlider />
                 {rows && isRowShelf(section) ? <SegmentedControl options={LAYOUTS} value={layout} onChange={(to) => setLayout(section, to)} ariaLabel={strings.streaming.layoutLabel} /> : undefined}
               </ToolbarGroup>

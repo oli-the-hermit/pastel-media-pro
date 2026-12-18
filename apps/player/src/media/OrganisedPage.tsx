@@ -21,7 +21,7 @@ export type OrganisedBy = { label: string } | { collection: number };
 
 /** A label or a collection as a tile: its name, how many titles, and the posters of its first four. */
 export function OrganisedTile({ name, titles, pinned = false, id, icon, onOpen, ...rest }: { name: string; titles: Shelves; pinned?: boolean; id: string; icon: 'label' | 'collection'; onOpen: () => void } & Pick<ButtonHTMLAttributes<HTMLButtonElement>, 'tabIndex'>) {
-  const all = useMemo(() => [...titles.films, ...titles.series, ...titles.clips], [titles]);
+  const all = useMemo(() => [...titles.films, ...titles.series, ...titles.clips, ...titles.verticals], [titles]);
   const posters = usePosters(useMemo(() => all.slice(0, 4).map((t) => t.poster ?? t.backdrop ?? null), [all]), 'tile');
   return (
     <TitleTile
@@ -66,7 +66,7 @@ export function OrganisedPage({ by, shelves, history, onOpenFilm, onOpenSeries, 
   const dialogs = useOrganiseDialogs();
   const collectionMenu = useCollectionMenu();
   const found = useMemo(() => titlesWith(org, shelves, by), [org, shelves, by]);
-  const listed = useMemo<OrgTitle[]>(() => [...found.films.map((video) => ({ video })), ...found.series.map((series) => ({ series })), ...found.clips.map((video) => ({ video }))], [found]);
+  const listed = useMemo<OrgTitle[]>(() => [...found.films.map((video) => ({ video })), ...found.series.map((series) => ({ series })), ...found.clips.map((video) => ({ video })), ...found.verticals.map((video) => ({ video }))], [found]);
   const selecting = useSelecting(listed);
 
   const collection = 'collection' in by ? org.collections.find((c) => c.id === by.collection) : undefined;
@@ -85,7 +85,8 @@ export function OrganisedPage({ by, shelves, history, onOpenFilm, onOpenSeries, 
     { key: 'film', count: found.films.length, grid: <VideoGrid videos={found.films} history={history} label={strings.streaming.kinds.film} onOpen={onOpenFilm} selecting={selecting} /> },
     { key: 'series', count: found.series.length, grid: <SeriesGrid series={found.series} history={history} label={strings.streaming.kinds.series} onOpen={onOpenSeries} selecting={selecting} /> },
     { key: 'clip', count: found.clips.length, grid: <VideoGrid videos={found.clips} history={history} label={strings.streaming.kinds.clip} onOpen={onOpenFilm} selecting={selecting} /> },
-  ].filter((p) => p.count > 0) as { key: 'film' | 'series' | 'clip'; count: number; grid: JSX.Element }[];
+    { key: 'vertical', count: found.verticals.length, grid: <VideoGrid videos={found.verticals} history={history} label={strings.streaming.kinds.vertical} onOpen={onOpenFilm} selecting={selecting} shape="tall" /> },
+  ].filter((p) => p.count > 0) as { key: 'film' | 'series' | 'clip' | 'vertical'; count: number; grid: JSX.Element }[];
 
   // A shelf (ux.md §6, the restyle): Back, then Select and the menu of the label or the collection, in the toolbar
   // card; what it is, its name and its titles in the content card.

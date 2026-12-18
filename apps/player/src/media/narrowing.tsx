@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { FilterMenu, FilterToggle, MediaBadge, TextButton } from '@pastel-studio/react';
 import { strings } from '../strings';
-import { FILTER_KEYS, NO_FILTERS, anyFilter, filterOptions, narrow, offered, type FilterKey, type FilterOption, type Filterable, type Filters, type ShelfView } from './browse';
+import { FILTER_KEYS, NO_FILTERS, anyFilter, filterOptions, folderOf, narrow, offered, type FilterKey, type FilterOption, type Filterable, type Filters, type ShelfView } from './browse';
 import type { Play } from './history';
 import type { LibSeries, LibVideo } from './library';
 import { collectionsOf, labelsOf, useOrganise, type OrgTitle, type Organised } from './organise';
@@ -35,12 +35,13 @@ export interface Narrowed<T> {
 
 /**
  * Titles narrowed by a view (only what was saved, then its filters; its category is the caller's), in an order.
- * Without a view they are only put in order: a search that lists several kinds narrows none of them.
+ * Without a view they are only put in order: a search that lists several kinds narrows none of them. With `folders`
+ * the videos are narrowed by the folder they are in, too.
  */
-function useNarrowed<T extends LibVideo | LibSeries>(kind: Kind<T>, titles: T[], view: ShelfView | null, sort: VideoSort, history: History): Narrowed<T> {
+function useNarrowed<T extends LibVideo | LibSeries>(kind: Kind<T>, titles: T[], view: ShelfView | null, sort: VideoSort, history: History, folders = false): Narrowed<T> {
   const saved = useSaved();
   const org = useOrganise();
-  const own = useMemo(() => (t: T) => ownOf(org, kind.title(t)), [org, kind]);
+  const own = useMemo(() => (t: T) => ({ ...ownOf(org, kind.title(t)), folder: folders && 'path' in t ? [folderOf(t.path)].filter(Boolean) : [] }), [org, kind, folders]);
   const on = view !== null;
   const kept = useMemo(() => (on ? titles.filter((t) => kind.saved(saved, t)) : []), [on, kind, titles, saved]);
   const listed = view?.saved ? kept : titles;
@@ -50,7 +51,7 @@ function useNarrowed<T extends LibVideo | LibSeries>(kind: Kind<T>, titles: T[],
   const shown = useMemo(() => kind.sort(narrow(listed, chosen, own), sort, history), [kind, listed, chosen, own, sort, history]);
   return { titles: shown, saved: kept.length, choices, chosen };
 }
-export const useNarrowedVideos = (titles: LibVideo[], view: ShelfView | null, sort: VideoSort, history: History) => useNarrowed(VIDEOS, titles, view, sort, history);
+export const useNarrowedVideos = (titles: LibVideo[], view: ShelfView | null, sort: VideoSort, history: History, folders = false) => useNarrowed(VIDEOS, titles, view, sort, history, folders);
 export const useNarrowedSeries = (titles: LibSeries[], view: ShelfView | null, sort: VideoSort, history: History) => useNarrowed(SERIES, titles, view, sort, history);
 
 /** Whether a view leaves anything out, whatever its category. */

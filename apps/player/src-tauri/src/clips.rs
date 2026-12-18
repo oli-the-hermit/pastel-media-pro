@@ -51,24 +51,30 @@ fn web_rows(conn: &Connection) -> rusqlite::Result<HashMap<i64, Web>> {
         .collect()
 }
 
+/// Taller than wide, as a phone films: the pages put an upright clip in its own section, not in Clips.
+fn upright(m: &LibVideo) -> bool {
+    matches!((m.width, m.height), (Some(w), Some(h)) if h > w)
+}
+
 /// Whether TMDB is asked about a video. Never about what the person called a clip, nor a video yt-dlp downloaded;
-/// always about what they called a film; otherwise not about a short video with no year in its name (a clip or a
-/// home video). A short video with a year is asked about: it is a film once TMDB knows it.
+/// always about what they called a film; otherwise not about a short or an upright video with no year in its name
+/// (a clip or a home video). A short video with a year is asked about: it is a film once TMDB knows it.
 pub fn looked_up(m: &LibVideo) -> bool {
     match m.said_shelf.as_deref() {
         Some("clip") => false,
         Some(_) => true,
-        None => !m.web && !(m.year.is_none() && m.duration.is_some_and(|d| d < CLIP_SECONDS)),
+        None => !m.web && !(m.year.is_none() && (upright(m) || m.duration.is_some_and(|d| d < CLIP_SECONDS))),
     }
 }
 
 /// The one rule for what a clip is: what the person said; else a film TMDB knows is a film; else a video yt-dlp
-/// downloaded is a clip; else a video whose length is known and under twenty minutes is one.
+/// downloaded is a clip; else an upright video is one, however long; else a video whose length is known and under
+/// twenty minutes is one.
 fn is_clip(m: &LibVideo) -> bool {
     match m.said_shelf.as_deref() {
         Some(said) => said == "clip",
         None if m.matched => false,
-        None => m.web || m.duration.is_some_and(|d| d > 0.0 && d < CLIP_SECONDS),
+        None => m.web || upright(m) || m.duration.is_some_and(|d| d > 0.0 && d < CLIP_SECONDS),
     }
 }
 
@@ -78,8 +84,7 @@ fn kind_of(m: &LibVideo, web: Option<&Web>) -> Option<&'static str> {
     if let Some(w) = web {
         return Some(if (w.artist.is_some() && w.track.is_some()) || w.music { "music" } else { "web" });
     }
-    let upright = matches!((m.width, m.height), (Some(w), Some(h)) if h > w);
-    (upright && m.duration.is_some_and(|d| d > 0.0 && d <= SHORT_SECONDS)).then_some("short")
+    (upright(m) && m.duration.is_some_and(|d| d > 0.0 && d <= SHORT_SECONDS)).then_some("short")
 }
 
 /// What an extra can be, in the order a film's page shows them: a release's sample last.
@@ -450,6 +455,19 @@ mod tests {
         assert_eq!((shown(&l, "v10"), looked_up(of(&l, "v10"))), (("clip", None), false));
         assert_eq!((shown(&l, "v2"), looked_up(of(&l, "v2"))), (("film", None), true));
         assert_eq!((shown(&l, "v5"), looked_up(of(&l, "v5"))), (("film", None), true), "a downloaded film the person calls one");
+    }
+
+    #[test]
+    fn an_upright_video_is_a_clip_however_long_it_is() {
+        let conn = videos();
+        conn.execute("UPDATE videos SET width = 1080, height = 1920 WHERE file_id IN (1, 3, 10)", []).unwrap();
+        let l = lib(&conn);
+        assert_eq!((shown(&l, "v10"), looked_up(of(&l, "v10"))), (("clip", None), false), "filmed upright, an hour and a half: a clip, and TMDB is not asked");
+        assert_eq!((shown(&l, "v3"), looked_up(of(&l, "v3"))), (("clip", None), true), "upright with a year: a clip until TMDB knows it");
+        assert_eq!(shown(&l, "v1"), ("film", None), "a film TMDB knows stays a film, whatever its shape");
+        // What the person says is over it
+        conn.execute_batch("INSERT INTO overrides(file_id, kind) VALUES (10, 'movie')").unwrap();
+        assert_eq!(shown(&lib(&conn), "v10"), ("film", None));
     }
 
     #[test]

@@ -35,7 +35,7 @@ import { RemoveTitle } from './removing';
 import { DoubtNote } from './VersionsDialog';
 import { itemOfFilm, itemOfSeries, type WatchItem } from './watchlists';
 import { useWatchlistItems } from './WatchlistActions';
-import { asVersion, categoriesIn, categoryName, genresOf, isClip, leftOf, nextEpisode, sagasOf, seriesProgress, seriesState, videoName, videoState } from './streaming';
+import { asVersion, categoriesIn, categoryName, genresOf, isClip, isVertical, leftOf, nextEpisode, sagasOf, seriesProgress, seriesState, videoName, videoState } from './streaming';
 import type { ShelfLink } from './useTitles';
 
 type History = ReadonlyMap<string, Play>;
@@ -453,7 +453,7 @@ function useQuick(title: QuickTitle, history: History, quick: Quick | undefined,
 }
 
 /**
- * A film, a clip or an episode as a tile: its poster (a frame for the `wide` shape), how far it was watched and the
+ * A film, a clip or an episode as a tile: its poster (a frame for the `wide` and `tall` shapes), how far it was watched and the
  * mark of one watched to its end. `id` is the tile's own, which the focus returns to after its page closes.
  * `quick` gives it its quick actions: for a film or a clip, not for an episode.
  */
@@ -474,7 +474,7 @@ export function VideoTile({ video, history, id, shape = 'poster', title, subtitl
   inside?: boolean;
 }) {
   // A film with no poster of its own shows the middle of its backdrop (a frame of the video) rather than nothing.
-  const image = usePoster(shape === 'wide' ? (video.backdrop ?? video.still ?? video.poster) : (video.poster ?? video.backdrop ?? video.still));
+  const image = usePoster(shape === 'wide' || shape === 'tall' ? (video.backdrop ?? video.still ?? video.poster) : (video.poster ?? video.backdrop ?? video.still));
   const play = playFor(video, history);
   const over = useQuick(typeof quick === 'object' && quick.series ? { series: quick.series, episode: video } : { video }, history, quick, !video.missing);
   return (
@@ -536,7 +536,7 @@ const GridVideo = memo(
   function GridVideo({ video, history, shape, current, picking, selected, onPress }: {
     video: LibVideo;
     history: History;
-    shape: 'poster' | 'wide';
+    shape: 'poster' | 'wide' | 'tall';
     current: boolean;
     picking: boolean;
     selected: boolean | undefined;
@@ -548,8 +548,8 @@ const GridVideo = memo(
         video={video}
         history={history}
         shape={shape}
-        subtitle={shape === 'wide' ? clipLine(video) : undefined}
-        inside={shape === 'wide'}
+        subtitle={shape === 'poster' ? undefined : clipLine(video)}
+        inside={shape !== 'poster'}
         current={current}
         quick={!picking}
         selected={selected}
@@ -586,8 +586,8 @@ export function VideoGrid({ videos, history, label, onOpen, selecting, shape = '
   label: string;
   onOpen: (video: LibVideo) => void;
   selecting?: Selecting;
-  /** `wide` for clips: their pictures are thumbnails and frames, not posters, and the tile is all picture (its name and facts inside it). */
-  shape?: 'poster' | 'wide';
+  /** `wide` for clips, `tall` for upright videos: their pictures are thumbnails and frames, not posters, and the tile is all picture (its name and facts inside it). */
+  shape?: 'poster' | 'wide' | 'tall';
 }) {
   const playing = usePlayback().video?.id;
   const picking = selecting?.on ? selecting : undefined;
@@ -615,15 +615,16 @@ export function SeriesGrid({ series, history, label, onOpen, selecting }: { seri
 }
 
 /** A place a title belongs to: a shelf of Streaming on one of its categories (or the whole of it), or its saga. */
-type Place = { id: string; label: string; shelf?: { shelf: 'movies' | 'series' | 'clips'; category: string }; saga?: number };
+type Place = { id: string; label: string; shelf?: { shelf: 'movies' | 'series' | 'clips' | 'verticals'; category: string }; saga?: number };
 
-/** A film's places: Movies, its first category, its saga when that has a page (two of its films or more). A clip's: Clips, its kind. */
+/** A film's places: Movies, its first category, its saga when that has a page (two of its films or more). A clip's: Clips (an upright one's: its own section), its kind. */
 export function placesOfVideo(video: LibVideo, films: LibVideo[], sagas = true): Place[] {
   if (isClip(video)) {
     const kind = video.clipKind;
+    const shelf: 'verticals' | 'clips' = isVertical(video) ? 'verticals' : 'clips';
     return [
-      { id: 'shelf', label: strings.streaming.views.clips.label, shelf: { shelf: 'clips', category: 'all' } },
-      ...(kind ? [{ id: 'category', label: strings.clips.kinds[kind], shelf: { shelf: 'clips' as const, category: kind } }] : []),
+      { id: 'shelf', label: strings.streaming.views[shelf].label, shelf: { shelf, category: 'all' } },
+      ...(kind ? [{ id: 'category', label: strings.clips.kinds[kind], shelf: { shelf, category: kind } }] : []),
     ];
   }
   const [category] = categoriesIn([video]);

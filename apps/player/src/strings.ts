@@ -18,6 +18,7 @@ export const strings = {
     movies: 'No films yet',
     series: 'No series yet',
     clips: 'No clips yet',
+    verticals: 'No upright videos yet',
     labels: 'No labels yet',
     collections: 'No collections yet',
     watchlists: 'No watchlists yet',
@@ -64,6 +65,8 @@ export const strings = {
       movies: { label: 'Movies', empty: 'Your films will live here.' },
       series: { label: 'Series', empty: 'Your series will live here, season by season.' },
       clips: { label: 'Clips', empty: 'Music videos, recordings and other short videos will live here.' },
+      /** The upright videos' section. Its name is not settled (Plan 11): it is said here, and in `kinds` and `allVerticals`. */
+      verticals: { label: 'Verticals', empty: 'Videos filmed upright, as on a phone, will live here.' },
       collections: { label: 'Collections', empty: '' },
       watchlists: { label: 'Watchlists', empty: '' },
     },
@@ -73,7 +76,7 @@ export const strings = {
     searchCollections: 'Search your collections',
     searchWatchlists: 'Search your watchlists',
     /** The headings in the search's suggestions, and over what a search finds on Home. */
-    kinds: { film: 'Films', series: 'Series', episode: 'Episodes', clip: 'Clips' },
+    kinds: { film: 'Films', series: 'Series', episode: 'Episodes', clip: 'Clips', vertical: 'Verticals' },
     /** The person's own, found by their names. */
     yours: 'Your labels and collections',
     /** The tabs of Movies and Series. TMDB pairs some genres of series (the last three). */
@@ -140,7 +143,7 @@ export const strings = {
   },
   /** What a shelf is narrowed by: one chip each, with a ticked list. */
   browse: {
-    filters: { decade: 'Decade', score: 'Score', picture: 'Resolution', age: 'Age rating', channel: 'Channel', label: 'Labels', collection: 'Collections' },
+    filters: { decade: 'Decade', score: 'Score', picture: 'Resolution', age: 'Age rating', channel: 'Channel', folder: 'Folder', label: 'Labels', collection: 'Collections' },
     decade: (start: string) => `${start}s`,
     scores: { '8': '8 and up', '7': '7 to 8', '6': '6 to 7', low: 'Under 6' },
     pictures: { '4k': 'Ultra HD', fhd: 'Full HD', hd: 'HD', sd: 'SD', hdr: 'High dynamic range' },
@@ -678,6 +681,15 @@ export const strings = {
     findFilm: 'Find the film or series',
     extraMenu: (name: string) => `More for ${name}`,
   },
+  /** The upright videos' section: its groups, where a shelf has its categories, and what plays a group. */
+  verticals: {
+    groupsLabel: 'Group',
+    groups: { all: 'All', liked: 'Liked', new: 'New', unseen: 'Not seen yet' },
+    playAll: 'Play all',
+    shuffle: 'Shuffle',
+    like: 'Like',
+    unlike: 'Unlike',
+  },
   /** A title's files. */
   versions: {
     title: 'Files',
@@ -1082,6 +1094,7 @@ export const strings = {
     allSeries: 'All series',
     allMovies: 'All films',
     allClips: 'All clips',
+    allVerticals: 'All verticals',
     /** Back, from a title opened on Home or from a search there. */
     backHome: 'Home',
     film: 'Film',
