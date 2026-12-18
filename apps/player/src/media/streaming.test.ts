@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Play } from './history';
 import type { LibSeries, LibVersion, LibVideo } from './library';
 import {
-  buildHome, clipKindsIn, sagasOf, episodesOf, genresOf, nextEpisode, searchEpisodes, searchStreaming, seriesState, shelve, sortSeries, sortVideos, suggestStreaming, videoState, withPeople,
+  buildCategory, buildHome, buildShelf, clipKindsIn, hasRows, sagasOf, episodesOf, genresOf, nextEpisode, searchEpisodes, searchStreaming, seriesState, shelve, sortSeries, sortVideos, suggestStreaming, videoState, withPeople,
 } from './streaming';
 
 let n = 0;
@@ -271,6 +271,51 @@ describe('Home', () => {
     expect(buildHome(shelves, none).topSeries).toEqual([]);
     const [a, b] = [{ ...dark, rating: 8.7 }, { ...lost, rating: 9.1 }];
     expect(buildHome({ ...shelves, series: [a, b] }, none).topSeries).toEqual([b, a]);
+  });
+});
+
+describe('a shelf’s own rows', () => {
+  const category = (name: string, n: number) => Array.from({ length: n }, (_, i) => video(`${name} ${i}`, { duration: 6000, categories: [name] }));
+
+  it('are of that shelf alone, with one for every category several titles are of', () => {
+    const films = ['action', 'comedy', 'drama', 'horror', 'war', 'western'].flatMap((c, i) => category(c, i + 1));
+    const all = { ...shelves, films };
+    // Home keeps to the four largest; Movies has them all, but the one with a single film
+    expect(buildHome(all, none).genres.map((g) => g.category)).toEqual(['western', 'war', 'horror', 'drama']);
+    const movies = buildShelf(all, 'movies', none);
+    expect(movies.genres.map((g) => g.category)).toEqual(['western', 'war', 'horror', 'drama', 'comedy']);
+    expect([movies.newSeries, movies.topSeries, movies.seriesGenres]).toEqual([[], [], []]);
+
+    const history = new Map([play(heat, 900, 5), play(e1, 3000, 9, true), play(jamboo, 60, 7)]);
+    expect(buildShelf(shelves, 'movies', history).continuing.map((p) => p.id)).toEqual([heat.id]);
+    expect(buildShelf(shelves, 'series', history).continuing.map((p) => p.id)).toEqual([dark.id]);
+  });
+
+  it('are none where nothing is known of the titles', () => {
+    const alone = video('Alone', { duration: 6000 });
+    expect(hasRows(buildShelf({ ...shelves, films: [alone] }, 'movies', none))).toBe(false);
+    // Continue watching alone would hide the others
+    const started = buildShelf({ ...shelves, films: [alone, video('Another', { duration: 6000 })] }, 'movies', new Map([play(alone, 900, 5)]));
+    expect(started.continuing).toHaveLength(1);
+    expect(hasRows(started)).toBe(false);
+    expect(hasRows(buildShelf(shelves, 'movies', none))).toBe(true);
+  });
+
+  it('on a category’s page are of its titles; the banner takes the best after the new ones, and a saga is whole', () => {
+    const saga = { id: 7, name: 'The saga' };
+    const films = [
+      ...Array.from({ length: 5 }, (_, i) => video(`Old ${i}`, { year: 1980 + i, duration: 6000, addedAt: 1 + i, categories: ['crime'], rating: i === 1 ? 9 : 5 })),
+      video('In the saga', { year: 1990, duration: 6000, categories: ['crime'], saga }),
+      video('Its other film', { year: 1991, duration: 6000, categories: ['comedy'], saga }),
+    ];
+    const page = buildCategory({ ...shelves, films }, 'movies', 'crime', none);
+    expect(page.genres).toEqual([]);
+    expect(page.sagas.map((s) => s.films.length)).toEqual([2]);
+    expect(page.hero.slice(0, 2).map((p) => [p.reason, p.video.title])).toEqual([['new', 'Old 4'], ['new', 'Old 3']]);
+    expect(page.hero.some((p) => p.video.title === 'Its other film')).toBe(false);
+    // Two films over the mark make it a list of the best
+    const rated = films.map((f) => (f.title === 'Old 0' ? { ...f, rating: 8 } : f));
+    expect(buildCategory({ ...shelves, films: rated }, 'movies', 'crime', none).hero.slice(2, 4).map((p) => [p.reason, p.video.title])).toEqual([['top', 'Old 1'], ['top', 'Old 0']]);
   });
 });
 

@@ -110,7 +110,7 @@ export const strings = {
     nothingFound: (query: string) => (query ? `Nothing found for “${query}”` : 'Nothing here matches this filter'),
     home: {
       banner: 'Suggested for you',
-      reasons: { continue: 'Continue watching', new: 'New in your library', unwatched: 'Not watched yet' },
+      reasons: { continue: 'Continue watching', new: 'New in your library', top: 'Top rated', unwatched: 'Not watched yet' },
       continuing: 'Continue watching',
       newFilms: 'Recently added films',
       newSeries: 'Recently added series',
@@ -122,6 +122,13 @@ export const strings = {
       series: (category: string) => `${category} series`,
       details: 'Details',
     },
+    /** The rows Movies, Series and a category's page open on: the section says the kind already. */
+    rows: { added: 'Recently added', saved: 'Saved', top: 'Top rated' },
+    /** How Movies and Series show their titles. */
+    layoutLabel: 'Show titles as',
+    layouts: { rows: 'Rows', grid: 'Grid' },
+    /** A category's own page: the heading over everything in it. */
+    allOf: { movies: 'All films', series: 'All series' },
   },
   /** Films that belong together, as TMDB has them: a row on Home, and a page of their own. */
   sagas: {
