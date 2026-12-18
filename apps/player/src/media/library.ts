@@ -96,6 +96,8 @@ export interface LibVideo {
   matched?: boolean;
   /** When it joined the library, in seconds since 1970; 0 or absent for a file that isn't in it. */
   addedAt?: number;
+  /** When the file itself was last changed, in seconds since 1970; 0 or absent when it is not known. */
+  modified?: number;
   /** The file isn't where the library has it ("Can't find this file"). */
   missing?: boolean;
   /** In bytes; 0 when it is not known. */

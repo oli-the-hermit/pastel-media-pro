@@ -739,6 +739,8 @@ body {
   }
   .mp-toolbar-line--centred > .mp-toolbar-end { justify-self: end; }
 }
+/* A category's grid, at the end of its page: its toolbar card stays under the strip with Back, which stays too. */
+.mp-category-grid { --ps-browse-top: calc(var(--ps-icon-button-size-sm) + var(--ps-space-4)); }
 /* Parts of a page or of a shelf's content (a day of the history, a label's films and series; Streaming's Home under
    its first line). */
 .mp-parts {

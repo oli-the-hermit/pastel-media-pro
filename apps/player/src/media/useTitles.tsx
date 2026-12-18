@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { CategoryPage, NEW_CATEGORY, type CategoryState } from './CategoryPage';
 import { SagaPage } from './SagaPage';
 import { EpisodeTitle } from './EpisodePage';
 import type { Play } from './history';
@@ -8,7 +9,7 @@ import { OrganisedPage } from './OrganisedPage';
 import { PageHistory } from './PageNav';
 import { PersonPage, type PersonRef } from './PersonPage';
 import { seriesKey } from './saved';
-import { sagasOf, videoName, type Shelves } from './streaming';
+import { categoryName, sagasOf, shelfOf, videoName, type Shelves } from './streaming';
 import { strings } from '../strings';
 import { SeriesTitle, VideoTitle, seasonOf } from './VideoPages';
 import { hasFile } from './parts';
@@ -25,20 +26,21 @@ export type Opened = { kind: 'video' | 'series'; id: string; episode?: string; s
 /** A shelf of Streaming, and what it is narrowed to: where a title's parent links lead. */
 export type ShelfLink = (shelf: 'movies' | 'series' | 'clips', category: string) => void;
 
-type Page = Opened | { kind: 'person'; person: PersonRef } | { kind: 'saga'; id: number } | { kind: 'label'; name: string } | { kind: 'collection'; id: number } | { kind: 'watchlist'; id: number };
+type Page = Opened | { kind: 'category'; shelf: 'movies' | 'series'; key: string; state?: CategoryState } | { kind: 'person'; person: PersonRef } | { kind: 'saga'; id: number } | { kind: 'label'; name: string } | { kind: 'collection'; id: number } | { kind: 'watchlist'; id: number };
 
 /**
- * One page over another: a title's, someone's, a saga's (by TMDB's number of it), one of the person's own labels,
- * collections or watchlists; `from` is the tile that opened it, `scroll` how far the page under it was scrolled then.
+ * One page over another: a title's, someone's, a category's (with how it was left), a saga's (by TMDB's number of
+ * it), one of the person's own labels, collections or watchlists; `from` is the tile that opened it, `scroll` how far the page under it was scrolled then.
  */
 type Layer = Page & { from?: string; scroll?: number };
 
 /**
  * The pages that were open when a link led away from them, to another place of the tab (a shelf on a category):
- * `go` shows that place and returns how to undo it. `before` is the jump made before this one, if its pages are
- * still to be come back to.
+ * `go` shows that place and returns how to undo it. `name` is the place it led away from, when no page was open
+ * there, and `from` what was pressed. `before` is the jump made before this one, if its pages are still to be come
+ * back to.
  */
-type Jump = { layers: Layer[]; scroll: number; go: () => () => void; undo: () => void; before: Jump | null };
+type Jump = { layers: Layer[]; scroll: number; go: () => () => void; undo: () => void; name?: string; from?: string; before: Jump | null };
 
 /** What Back left, for Forward: a page (put on top, or in the top one's place), or a jump away from these pages. */
 type Ahead = { layer: Layer; swap?: boolean } | { jump: Jump };
@@ -56,18 +58,20 @@ export function pageScroller(from?: Element | null): HTMLElement | null {
   return (from ?? document.querySelector('[data-mp-page="active"]'))?.closest<HTMLElement>(MAIN) ?? document.querySelector<HTMLElement>(MAIN);
 }
 
-/** The tile (or button) with this id, in the page these titles are opened over. */
+/** The tile (or button) with this id, in the page these titles are opened over; `row:` and its name is a row's "See all". */
 function tileOf(within: ParentNode, id: string): HTMLElement | undefined {
-  return Array.from(within.querySelectorAll<HTMLElement>(`[data-tile-id="${CSS.escape(id)}"]`)).find((el) => !el.closest('[hidden], [inert]'));
+  const at = id.startsWith('row:') ? `[data-row-id="${CSS.escape(id.slice(4))}"] .ps-media-row-see-all` : `[data-tile-id="${CSS.escape(id)}"]`;
+  return Array.from(within.querySelectorAll<HTMLElement>(at)).find((el) => !el.closest('[hidden], [inert]'));
 }
 
 /**
- * Titles, people, sagas, labels, collections and watchlists opened on pages of their own, one over another, over the
+ * Titles, people, categories, sagas, labels, collections and watchlists opened on pages of their own, one over another, over the
  * page that opened the first: a film's page, someone of its cast over it, another of their films over that. Back
  * leaves the page on top and shows the one under it, scrolled where it was, with the focus on the tile that was
  * opened (a keyboard user keeps their place); Forward returns to the page Back just left, until something new is
  * opened (ux.md §6, 2026-12-10). An episode's page takes the place of its series' and gives it back. A link that
- * leads away from these pages (`toShelf`: a title's section or category) is one step of the same history. `view` is
+ * leads away from these pages (`toShelf`: a title's section, a kind of clip; `leave`: a row's "See all") is one step of
+ * the same history. `view` is
  * the page on top, or nothing.
  */
 export function useTitles({ library, shelves, history, backLabel, toShelf }: {
@@ -127,12 +131,12 @@ export function useTitles({ library, shelves, history, backLabel, toShelf }: {
     setLayers([...layers.slice(0, -1), { ...to, from: top.from, scroll: top.scroll }]);
   };
   /** Leaves these pages for another place of the tab: one step, which Back there takes back. */
-  const jump = (go: () => () => void) => {
+  const jump = (go: () => () => void, name?: string, from?: string) => {
     const scroll = scroller()?.scrollTop ?? 0;
     const undo = go();
     place.current = 0;
     toRootBack.current = true;
-    setLeft({ layers, scroll, go, undo, before: left });
+    setLeft({ layers, scroll, go, undo, name, from, before: left });
     setAhead([]);
     setLayers([]);
   };
@@ -141,6 +145,7 @@ export function useTitles({ library, shelves, history, backLabel, toShelf }: {
     if (!left) return;
     left.undo();
     place.current = left.scroll;
+    returnTo.current = left.from ?? null;
     setAhead([...ahead, { jump: left }]);
     setLayers(left.layers);
     setLeft(left.before);
@@ -163,6 +168,7 @@ export function useTitles({ library, shelves, history, backLabel, toShelf }: {
   const open = useCallback((title: Opened, from?: string) => push(title, from), [push]);
   const openPerson = useCallback((p: PersonRef, from?: string) => push({ kind: 'person', person: { id: p.id, name: p.name, face: p.face } }, from ?? `person:${p.id}`), [push]);
   const openSaga = useCallback((id: number, from?: string) => push({ kind: 'saga', id }, from), [push]);
+  const openCategory = useCallback((shelf: 'movies' | 'series', key: string, from?: string) => push({ kind: 'category', shelf, key }, from), [push]);
   const openLabel = useCallback((name: string, from?: string) => push({ kind: 'label', name }, from ?? `label:${name}`), [push]);
   const openCollection = useCallback((id: number, from?: string) => push({ kind: 'collection', id }, from ?? `collection:${id}`), [push]);
   const openWatchlist = useCallback((id: number, from?: string) => push({ kind: 'watchlist', id }, from ?? `watchlist:${id}`), [push]);
@@ -205,7 +211,8 @@ export function useTitles({ library, shelves, history, backLabel, toShelf }: {
   useEffect(() => {
     if (toRootBack.current) {
       toRootBack.current = false;
-      host.current?.querySelector<HTMLElement>('[data-back]')?.focus({ preventScroll: true });
+      // No page was opened yet when a row's "See all" is the first thing pressed: the tab that shows, then.
+      (host.current ?? document.querySelector('[data-mp-page="active"]') ?? document).querySelector<HTMLElement>('[data-back]')?.focus({ preventScroll: true });
     }
     const id = returnTo.current;
     if (id === null) return;
@@ -239,6 +246,11 @@ export function useTitles({ library, shelves, history, backLabel, toShelf }: {
     const is = (v: LibVideo) => v.id === id || hasFile(v, { id });
     return shelves.films.find(is) ?? shelves.clips.find(is);
   };
+  // A series is kept by its key: its id is its place in the list, which changes with the library.
+  const keyOf = (id: string) => {
+    const show = shelves.series.find((s) => s.id === id);
+    return show ? seriesKey(show) : id;
+  };
   const seriesOf = (key: string) => shelves.series.find((s) => seriesKey(s) === key);
   /** What a page is called, for the Back button of the page over it. */
   const nameOf = (page: Page | undefined): string | undefined => {
@@ -252,6 +264,7 @@ export function useTitles({ library, shelves, history, backLabel, toShelf }: {
       return show && (show.title || strings.videos.unknownSeries);
     }
     if (page.kind === 'person') return page.person.name;
+    if (page.kind === 'category') return categoryName(page.key);
     if (page.kind === 'saga') return sagasOf(shelves.films).find((c) => c.id === page.id)?.name;
     if (page.kind === 'label') return page.name;
     if (page.kind === 'collection') return org.collections.find((c) => c.id === page.id)?.name;
@@ -260,11 +273,32 @@ export function useTitles({ library, shelves, history, backLabel, toShelf }: {
   // Back, from the page on top: the name of the page under it, or where the first one was opened.
   const label = layers.length > 1 ? (nameOf(layers[layers.length - 2]) ?? strings.videos.backTitle) : backLabel;
   const film = (v: LibVideo) => push({ kind: 'video', id: v.id }, v.id);
-  const onShelf: ShelfLink | undefined = toShelf ? (shelf, category) => jump(() => toShelf(shelf, category)) : undefined;
+  // A category has a page of its own; the whole of a shelf, and a kind of clip, are places of the tab.
+  const onShelf: ShelfLink | undefined = toShelf ? (shelf, category) => (shelf === 'clips' || category === 'all' ? jump(() => toShelf(shelf, category)) : openCategory(shelf, category)) : undefined;
 
   let view: ReactNode = null;
   if (!library || !top) {
     view = null;
+  } else if (top.kind === 'category') {
+    const { shelf, key, state = NEW_CATEGORY } = top;
+    const there = shelfOf(shelves, shelf, key);
+    if (there.films.length + there.series.length > 0) {
+      view = (
+        <CategoryPage
+          key={`category:${shelf}:${key}`}
+          shelf={shelf}
+          category={key}
+          shelves={shelves}
+          history={history}
+          state={state}
+          onState={(change) => setLayers((all) => all.map((l, i) => (i === all.length - 1 && l.kind === 'category' ? { ...l, state: { ...(l.state ?? NEW_CATEGORY), ...change } } : l)))}
+          onOpen={(title, from) => push(title.kind === 'video' ? title : { kind: 'series', id: keyOf(title.id) }, from)}
+          onSaga={openSaga}
+          onBack={back}
+          backLabel={label}
+        />
+      );
+    }
   } else if (top.kind === 'saga') {
     const saga = sagasOf(shelves.films).find((c) => c.id === top.id);
     if (saga) view = <SagaPage key={`saga:${saga.id}`} saga={saga} history={history} onOpenFilm={film} onBack={back} backLabel={label} />;
@@ -378,16 +412,26 @@ export function useTitles({ library, shelves, history, backLabel, toShelf }: {
     open,
     openPerson,
     openSaga,
+    openCategory,
     openLabel,
     openCollection,
     openWatchlist,
     back,
+    /** Shows another place of the tab: Back there returns to this one, which `name` is, with the focus on `from`. */
+    leave: jump,
     /** Returns to the page Back just left; nothing while nothing is ahead. */
     forward: forth,
-    /** Somewhere new was gone to without a page (another section): what was ahead is forgotten. */
-    forget: useCallback(() => setAhead((was) => (was.length > 0 ? [] : was)), []),
+    /** Somewhere new was gone to without a page (another section): what was ahead is forgotten, and a way back to no page. */
+    forget: useCallback(() => {
+      setAhead((was) => (was.length > 0 ? [] : was));
+      setLeft((was) => {
+        let to = was;
+        while (to && to.layers.length === 0) to = to.before;
+        return to;
+      });
+    }, []),
     /** With no page open: the way back to the pages a link led away from, and what the top one of them is called. */
-    rootBack: !top && left ? { run: backFromJump, name: nameOf(left.layers[left.layers.length - 1]) } : undefined,
+    rootBack: !top && left ? { run: backFromJump, name: nameOf(left.layers[left.layers.length - 1]) ?? left.name } : undefined,
     view: view === null ? null : (
       <PageHistory.Provider value={{ forward: forth }}>
         <div className="mp-over" ref={hold}>

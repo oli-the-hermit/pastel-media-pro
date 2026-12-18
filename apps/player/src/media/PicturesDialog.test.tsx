@@ -31,7 +31,7 @@ const FILM: PictureState[] = [
 const heat: EditTarget = { kind: 'movie', key: 'D:\\Films\\Heat.mkv', name: 'Heat' };
 const made = (hash: string, at: number | null): Made => ({ hash, width: 1280, height: 720, at, tone: null });
 
-function open(target: EditTarget, state: PictureState[]) {
+function open(target: EditTarget, state: PictureState[], only?: PictureState['role']) {
   calls.get.mockResolvedValue(state);
   calls.pick.mockResolvedValue(undefined);
   calls.preview.mockImplementation((_role: string, path: string) => Promise.resolve({ url: `data:${path}`, tone: path.includes('logo') ? 'light' : null }));
@@ -39,7 +39,7 @@ function open(target: EditTarget, state: PictureState[]) {
   const onClose = vi.fn();
   render(
     <NotifyContext.Provider value={notify}>
-      <PicturesDialog target={target} onClose={onClose} />
+      <PicturesDialog target={target} only={only} onClose={onClose} />
     </NotifyContext.Provider>,
   );
   return { user: userEvent.setup(), notify, onClose };
@@ -52,6 +52,22 @@ const role = (name: string) => screen.getByRole('radio', { name });
 
 describe('Choose pictures', () => {
   beforeEach(() => Object.values(calls).forEach((c) => c.mockReset()));
+
+  it('offers one picture only when asked for one (a clip’s, from its tile)', async () => {
+    open(heat, FILM, 'backdrop');
+    await screen.findByRole('radio', { name: strings.pictures.shownNow });
+    expect(screen.getByRole('dialog', { name: strings.pictures.titleOne })).toBeTruthy();
+    // No choice between poster, backdrop and logo: the tiles are the backdrop's
+    expect(screen.queryByRole('radio', { name: strings.pictures.roles.poster })).toBeNull();
+    expect(screen.getByRole('radiogroup', { name: strings.pictures.roles.backdrop })).toBeTruthy();
+    expect(tiles()).toContain(strings.pictures.theAutomatic);
+  });
+
+  it('offers them all when the one asked for is not among them', async () => {
+    open(heat, FILM, 'still');
+    await screen.findByRole('radio', { name: strings.pictures.shownNow });
+    expect(screen.getByRole('radio', { name: strings.pictures.roles.poster })).toBeTruthy();
+  });
 
   it('offers the one shown now, then TMDB’s others, with the automatic one only once', async () => {
     open(heat, FILM);
