@@ -278,11 +278,13 @@ body {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* The slider is as wide as what holds it: here its two sides say how wide, or it would run past the frame. */
 .mp-feed-seek {
   position: absolute;
   right: var(--ps-space-12);
   bottom: var(--ps-space-8);
   left: var(--ps-space-12);
+  width: auto;
 }
 /* The buttons stand beside the frame; in a window too narrow for that, inside it at its end. */
 .mp-feed-side {
