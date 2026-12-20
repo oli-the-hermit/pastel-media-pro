@@ -1,7 +1,7 @@
 /**
  * The desktop app's import (Rust `import.rs`): the folder and file dialogs, discovery (rows streamed over a Tauri
  * `Channel`), import jobs and the places. The queue's rows are a small store fed by the `import://job` event, so
- * every view (the card, the top bar's indicator) shows the same jobs.
+ * every view (the notification center, Settings) shows the same jobs.
  */
 import { useSyncExternalStore } from 'react';
 import { isDesktop } from '@pastel-studio/desktop';

@@ -7,6 +7,7 @@ import { strings } from '../strings';
 import { resetHistory } from './history';
 import type { LibVideo, Library } from './library';
 import { resetSaved } from './saved';
+import { press } from './shelfTesting';
 
 // Four upright videos, the latest added first: Street, Market, Dance, and one whose file is gone.
 vi.mock('./library', async (original) => {
@@ -122,8 +123,7 @@ describe('The upright videos’ feed', () => {
     await waitFor(() => expect(playing()).toBe('Dance'));
     await user.click(button(strings.feed.close));
     await waitFor(() => expect(shown()).toEqual(['Street', 'Dance', 'Gone']));
-    const groups = screen.getByRole('radiogroup', { name: strings.verticals.groupsLabel });
-    await user.click(within(groups).getByRole('radio', { name: strings.verticals.groups.hidden }));
+    await press(user, strings.verticals.groupsLabel, strings.verticals.groups.hidden);
     expect(shown()).toEqual(['Market']);
     // Opened from there, the feed is of that group, and its button shows the video again
     await user.click(within(grid()).getByRole('button', { name: /Market/ }));

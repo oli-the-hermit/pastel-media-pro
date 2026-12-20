@@ -940,26 +940,90 @@ body {
   gap: var(--ps-space-12);
   margin-inline-start: auto;
 }
-/* The line's start on Streaming: Back and Forward, then the sections. */
-.mp-toolbar-start {
+/* Streaming's line (ux.md §6, 2026-12-20): Back and Forward, the search exactly in the middle and up to 960 px wide,
+   then what acts on the titles. Short of room the search gives way first; on a very narrow page it wraps last. */
+.mp-toolbar-search { flex: 1 1 140px; min-width: 140px; max-width: 960px; }
+.mp-toolbar-search > .mp-search { width: 100%; }
+@container (min-width: 840px) {
+  .mp-toolbar-line--centred {
+    display: grid;
+    grid-template-columns: minmax(240px, 1fr) minmax(320px, 960px) minmax(240px, 1fr);
+  }
+  .mp-toolbar-line--centred > .mp-toolbar-end { justify-self: end; }
+}
+
+/* A page's parts in the window's top bar, in the title's place. Pulled out a little, so the first one's words line up
+   with the page under it better than its pill's edge would. */
+.mp-top-parts-place { display: flex; min-width: 0; margin-inline-start: calc(-1 * var(--ps-space-4)); }
+.mp-top-parts { display: flex; min-width: 0; }
+
+/* How many titles a grid has, the filters in use as chips that a press takes off, and at the end what plays them. */
+.mp-found {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--ps-space-8);
-  min-width: 0;
+  min-height: var(--ps-icon-button-size-sm);
 }
-/* Streaming's first line (ux.md §6, 2026-12-09): the sections, the search larger (up to 480 px) and in the line's
-   middle, then the sort and the bare icons in two groups at the end. The search is centred on the line once the
-   sections leave room for it; where the line is narrower it takes what is left between them, and wraps last. */
-.mp-toolbar-search { flex: 1 1 140px; min-width: 140px; max-width: 480px; }
-.mp-toolbar-search > .mp-search { width: 100%; }
-@container (min-width: 1120px) {
-  .mp-toolbar-line--centred {
-    display: grid;
-    grid-template-columns: minmax(max-content, 1fr) minmax(240px, 480px) minmax(max-content, 1fr);
-  }
-  .mp-toolbar-line--centred > .mp-toolbar-end { justify-self: end; }
+.mp-found--over { margin-bottom: var(--ps-space-16); }
+.mp-found-count {
+  margin: 0 var(--ps-space-8) 0 0;
+  color: var(--ps-text-1);
+  font-size: var(--ps-font-size-lg);
+  font-weight: var(--ps-font-weight-bold);
 }
+/* The cross comes after the words. */
+.mp-chosen { flex-direction: row-reverse; padding-inline-end: var(--ps-space-10); }
+/* How many filters are in use, on the button that opens them. */
+.mp-count {
+  display: grid;
+  place-items: center;
+  min-width: var(--ps-space-20);
+  height: var(--ps-space-20);
+  padding: 0 var(--ps-space-4);
+  border-radius: var(--ps-radius-pill);
+  background: var(--ps-accent);
+  color: var(--ps-on-accent);
+  font-size: var(--ps-font-size-xs);
+  font-weight: var(--ps-font-weight-bold);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A small panel, under a button (View, the notifications) or beside the titles (the filters): a heading with what
+   acts on all of it, then its parts, each under a quiet label. */
+.mp-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-16);
+  padding: var(--ps-space-16);
+  overflow: hidden auto;
+}
+.mp-panel:focus { outline: none; }
+.mp-filters { display: flex; flex-direction: column; gap: var(--ps-space-20); }
+.mp-panel-head { display: flex; align-items: center; gap: var(--ps-space-8); min-height: var(--ps-icon-button-size-sm); }
+.mp-panel-head > h2 { flex: 1; margin: 0; font-size: var(--ps-font-size-lg); font-weight: var(--ps-font-weight-bold); }
+.mp-panel-part { display: flex; flex-direction: column; gap: var(--ps-space-8); min-width: 0; }
+.mp-panel-label { margin: 0; color: var(--ps-text-2); font-size: var(--ps-font-size-sm); font-weight: var(--ps-font-weight-semibold); }
+.mp-chips { display: flex; flex-wrap: wrap; gap: var(--ps-space-8); min-width: 0; }
+
+/* View's panel. What is filled in on it sits one step above it. */
+.mp-view-panel { width: 340px; }
+.mp-view-layout { align-self: flex-start; }
+.mp-view-panel .mp-size-slider { width: 100%; }
+.mp-view-panel .mp-size-slider > :last-child { --ps-slider-track: var(--ps-surface-4); --ps-slider-halo: var(--ps-surface-3); }
+.mp-view-sort { --ps-filter-chips-bg: var(--ps-surface-4); --ps-filter-chips-hover: var(--ps-surface-2); }
+
+/* The notification center's panel. */
+.mp-notes-panel {
+  --ps-list-row-bg: var(--ps-surface-2);
+  --ps-list-row-hover: var(--ps-surface-4);
+  width: 460px;
+  max-width: calc(100vw - var(--ps-space-32));
+}
+.mp-notes { display: flex; flex-direction: column; gap: var(--ps-space-8); min-width: 0; }
+
+/* Every genre of a shelf, under its row's heading. */
+.mp-genres { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: var(--ps-space-16); }
 /* A category's grid, at the end of its page: its toolbar card stays under the strip with Back, which stays too. */
 .mp-category-grid { --ps-browse-top: calc(var(--ps-icon-button-size-sm) + var(--ps-space-4)); }
 /* Parts of a page or of a shelf's content (a day of the history, a label's films and series; Streaming's Home under
@@ -969,11 +1033,6 @@ body {
   flex-direction: column;
   gap: var(--ps-space-24);
   min-width: 0;
-}
-/* The tile size and the sort stay together at the end, also when the chips before them take a line of their own. */
-.mp-toolbar > .mp-toolbar-tail {
-  gap: var(--ps-space-12);
-  margin-inline-start: auto;
 }
 
 /* Streaming's Home: the banner, then its rows. */
@@ -1110,11 +1169,6 @@ body {
 .mp-review-num {
   text-align: right;
   font-variant-numeric: tabular-nums;
-}
-
-/* The import queue's card clears the now-playing bar. */
-.mp-queue {
-  --ps-transfer-card-bottom: calc(var(--ps-space-16) * 5);
 }
 
 /* The player with its queue open: the song, and the queue beside it; under it in a narrow window. The queue is

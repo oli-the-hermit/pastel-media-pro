@@ -9,6 +9,7 @@ import { resetOrganise } from './organise';
 import { OrganiseDialogs } from './OrganiseDialogs';
 import { PlaybackProvider } from './playback';
 import { resetSaved } from './saved';
+import { chip, chipsOf, clear, filterPart, press, selectSeveral } from './shelfTesting';
 import { StreamingPage } from './StreamingPage';
 
 const video = (id: string, title: string, more: Partial<LibVideo> = {}): LibVideo => ({
@@ -108,12 +109,12 @@ async function whatIsThis(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe('The Clips shelf', () => {
-  it('has the kinds of its clips as tabs, where films have their categories, and wide tiles that are all picture', async () => {
+  it('has the kinds of its clips among its filters, where films have their genres, and wide tiles that are all picture', async () => {
     const user = await open('clips');
-    const tabs = () => screen.getByRole('radiogroup', { name: strings.clips.kindsLabel });
-    // Only the kinds some clip is of, in their own order; a clip with no kind is under All alone
-    expect(within(tabs()).getAllByRole('radio').map((r) => r.textContent)).toEqual([strings.clips.all, strings.clips.kinds.music, strings.clips.kinds.web]);
-    expect(screen.queryByRole('radiogroup', { name: strings.streaming.categoriesLabel })).toBeNull();
+    const { kindsLabel, kinds } = strings.clips;
+    // Only the kinds some clip is of, in their own order; a clip with no kind shows while none is chosen
+    expect(await chipsOf(user, kindsLabel)).toEqual([kinds.music, kinds.web]);
+    expect(await filterPart(user, strings.streaming.categoriesLabel)).toBeNull();
     expect(grid('clips').classList.contains('ps-title-grid--wide')).toBe(true);
     expect(titles(grid('clips'))).toEqual(['Holiday', 'Song', 'Talk', 'Walk']);
     // Inside the picture: the length, the day (it was put online, else the file's own, else the year), and who made it:
@@ -123,16 +124,16 @@ describe('The Clips shelf', () => {
     // At rest the picture has its length at its corner, and nothing under it
     expect(tiles(grid('clips')).map((b) => [b.classList.contains('ps-title-tile--inside'), b.querySelector('.ps-title-tile-badge')?.textContent])).toEqual([[true, '5:00'], [true, '4:00'], [true, '45:00'], [true, '21:00']]);
 
-    await user.click(within(tabs()).getByRole('radio', { name: strings.clips.kinds.web }));
+    await press(user, kindsLabel, kinds.web);
     expect(titles(grid('clips'))).toEqual(['Talk', 'Walk']);
-    // Kept while another shelf is open, as a category is; films stay posters and have no such tabs
+    // Kept while another shelf is open, as a genre is; films stay posters and have no such filter
     await user.click(screen.getByRole('radio', { name: strings.streaming.views.movies.label }));
-    expect(screen.queryByRole('radiogroup', { name: strings.clips.kindsLabel })).toBeNull();
+    expect(await filterPart(user, kindsLabel)).toBeNull();
     expect(grid('movies').classList.contains('ps-title-grid--wide')).toBe(false);
     expect(titles(grid('movies'))).toEqual(['Heat', 'Ronin']);
     await user.click(screen.getByRole('radio', { name: strings.streaming.views.clips.label }));
-    expect(within(tabs()).getByRole('radio', { name: strings.clips.kinds.web }).getAttribute('aria-checked')).toBe('true');
-    await user.click(within(tabs()).getByRole('radio', { name: strings.clips.all }));
+    expect((await chip(user, kindsLabel, kinds.web)).getAttribute('aria-pressed')).toBe('true');
+    await press(user, kindsLabel, kinds.web);
     expect(titles(grid('clips'))).toHaveLength(4);
   });
 
@@ -163,14 +164,12 @@ describe('The Clips shelf', () => {
 
   it('narrows clips by their channel with a chip, and finds one by its channel or its artist', async () => {
     const user = await open('clips');
-    await user.click(screen.getByRole('button', { name: strings.browse.filters.channel }));
-    expect(screen.getAllByRole('menuitemcheckbox').map((i) => i.textContent)).toEqual(['Slow Talks1', 'Slow Walks1', 'SomeBandVEVO1']);
-    await user.click(screen.getByRole('menuitemcheckbox', { name: /^Slow Talks/ }));
-    await user.click(screen.getByRole('menuitemcheckbox', { name: /^Slow Walks/ }));
+    const { channel } = strings.browse.filters;
+    expect(await chipsOf(user, channel)).toEqual(['Slow Talks', 'Slow Walks', 'SomeBandVEVO']);
+    await press(user, channel, 'Slow Talks');
+    await press(user, channel, 'Slow Walks');
     expect(titles(grid('clips'))).toEqual(['Talk', 'Walk']);
-    await user.keyboard('{Escape}');
-    expect(screen.getByRole('button', { name: `${strings.browse.filters.channel}: Slow Talks, Slow Walks` })).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: strings.browse.clearFilters }));
+    await user.click(clear()!);
 
     const search = screen.getByRole('combobox', { name: strings.streaming.search });
     await user.type(search, 'some band');
@@ -181,12 +180,12 @@ describe('The Clips shelf', () => {
     await user.clear(search);
     // No film names a channel: nothing to choose from there
     await user.click(screen.getByRole('radio', { name: strings.streaming.views.movies.label }));
-    expect(screen.queryByRole('button', { name: strings.browse.filters.channel })).toBeNull();
+    expect(await filterPart(user, channel)).toBeNull();
   });
 
   it('says the kind of the clips that are ticked, all at once', async () => {
     const user = await open('clips');
-    await user.click(screen.getByRole('button', { name: strings.organise.select }));
+    await selectSeveral(user);
     const bar = () => screen.getByRole('group', { name: /selected$|^Select titles$/ });
     // Nothing ticked: nothing to say it of
     expect(within(bar()).queryByRole('button', { name: strings.clips.setKind })).toBeNull();
@@ -203,7 +202,7 @@ describe('The Clips shelf', () => {
     // Films have no kinds
     await user.keyboard('{Escape}');
     await user.click(screen.getByRole('radio', { name: strings.streaming.views.movies.label }));
-    await user.click(screen.getByRole('button', { name: strings.organise.select }));
+    await selectSeveral(user);
     await user.click(within(grid('movies')).getByRole('button', { name: /^Heat/ }));
     expect(within(bar()).queryByRole('button', { name: strings.clips.setKind })).toBeNull();
   });

@@ -1,34 +1,38 @@
-import { IconButton, IconFullscreen, IconFullscreenExit, IconHelp, IconMiniPlayer, TopBar } from '@pastel-studio/react';
+import type { ReactNode } from 'react';
+import { IconButton, IconFullscreen, IconFullscreenExit, IconMiniPlayer, TopBar } from '@pastel-studio/react';
 import { DesktopWindowControls, DRAG_REGION, isDesktop } from '@pastel-studio/desktop';
-import { ImportIndicator } from '../media/import/ImportQueue';
 import { strings } from '../strings';
 import { toggleBigPicture, useBigPicture } from './bigPicture';
 import { useMiniWindow } from './useMiniWindow';
 
 interface AppTopBarProps {
   title: string;
-  onOpenHelp: () => void;
+  /** The page puts its parts in the title's place (Streaming's sections): where they go, handed over once it is there. */
+  partsRef?: (place: HTMLElement | null) => void;
+  /** The bell with the notification center. */
+  notifications: ReactNode;
 }
 
 /**
  * The page title and the global tools. On the desktop the bar is also the frameless window's
- * title bar. The status slot stays empty until something plays (the now-playing chip).
+ * title bar. Streaming's sections stand where the title is (ux.md §6, 2026-12-20): the title is then only said.
  *
  * In Big Picture the window lies over the whole screen: it is not moved, has no buttons of its own (the button
  * that leaves Big Picture stands for them, and Back on a first page offers to close the app), and the mini player,
  * a window of its own that would lie under this one, is not offered.
  */
-export function AppTopBar({ title, onOpenHelp }: AppTopBarProps) {
+export function AppTopBar({ title, partsRef, notifications }: AppTopBarProps) {
   const desktop = isDesktop();
   const mini = useMiniWindow();
   const bigPicture = useBigPicture();
   return (
     <TopBar
       title={title}
+      titleHidden={!!partsRef}
+      status={partsRef ? <div ref={partsRef} className="mp-top-parts-place" /> : undefined}
       dragRegionProps={desktop && !bigPicture ? DRAG_REGION : undefined}
       tools={
         <>
-          <ImportIndicator />
           {desktop && (
             <IconButton
               label={bigPicture ? strings.bigPicture.leave : strings.bigPicture.enter}
@@ -45,9 +49,7 @@ export function AppTopBar({ title, onOpenHelp }: AppTopBarProps) {
               <IconMiniPlayer size={19} />
             </IconButton>
           )}
-          <IconButton label={strings.topBar.help} aria-haspopup="dialog" onClick={onOpenHelp}>
-            <IconHelp size={19} />
-          </IconButton>
+          {notifications}
         </>
       }
       windowControls={desktop && !bigPicture ? <DesktopWindowControls /> : undefined}

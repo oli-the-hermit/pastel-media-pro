@@ -10,7 +10,7 @@ import { BIG_PICTURE_SIZES, updateSettings, useSettings, type BigPictureSize, ty
 import { strings } from '../strings';
 import { SettingsPart } from './SettingsPart';
 
-type SettingsTab = keyof typeof strings.settings.tabs;
+export type SettingsTab = keyof typeof strings.settings.tabs;
 
 const TABS = (Object.keys(strings.settings.tabs) as SettingsTab[]).map((key) => ({ key, label: strings.settings.tabs[key].label }));
 
@@ -103,8 +103,8 @@ function SubtitleSettings() {
 }
 
 /** Settings, in the account menu's dialog: one tab per area. */
-export function SettingsView() {
-  const [tab, setTab] = useState<SettingsTab>('general');
+export function SettingsView({ start = 'general' }: { /** The tab it opens on. */ start?: SettingsTab }) {
+  const [tab, setTab] = useState<SettingsTab>(start);
   const current = strings.settings.tabs[tab];
   return (
     <Tabs tabs={TABS} value={tab} onChange={(key) => setTab(key as SettingsTab)} ariaLabel={strings.settings.ariaLabel}>

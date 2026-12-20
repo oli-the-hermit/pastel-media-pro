@@ -150,6 +150,13 @@ export function useTitles({ library, shelves, history, backLabel, toShelf }: {
     setLayers(left.layers);
     setLeft(left.before);
   };
+  /** Closes every page (a section was chosen): how far the page under them was scrolled, or nothing when none was open. */
+  const closeAll = (): number | undefined => {
+    if (layers.length === 0) return undefined;
+    place.current = null;
+    setLayers([]);
+    return layers[0].scroll ?? 0;
+  };
   const forward = () => {
     const next = ahead[ahead.length - 1];
     if (!next) return;
@@ -417,6 +424,7 @@ export function useTitles({ library, shelves, history, backLabel, toShelf }: {
     openCollection,
     openWatchlist,
     back,
+    closeAll,
     /** Shows another place of the tab: Back there returns to this one, which `name` is, with the focus on `from`. */
     leave: jump,
     /** Returns to the page Back just left; nothing while nothing is ahead. */

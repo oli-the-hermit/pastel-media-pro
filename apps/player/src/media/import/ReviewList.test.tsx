@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { strings } from '../../strings';
 import type { Job } from './api';
 import { PRESETS } from './filters';
-import { jobResult, jobTitle } from './ImportQueue';
+import { jobResult, jobTitle } from './jobWords';
 import { ReviewList, toRow, withFacts, type Row } from './ReviewList';
 
 function rows(): Row[] {

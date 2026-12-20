@@ -9,6 +9,7 @@ import { resetOrganise } from './organise';
 import { OrganiseDialogs } from './OrganiseDialogs';
 import { PlaybackProvider } from './playback';
 import { resetSaved } from './saved';
+import { chipsOf, clear, filterPart, press } from './shelfTesting';
 import { StreamingPage } from './StreamingPage';
 
 const video = (id: string, title: string, more: Partial<LibVideo> = {}): LibVideo => ({
@@ -74,8 +75,7 @@ const loaded = () => invoke.mock.calls.filter(([c]) => c === 'engine_load').map(
 const grid = (shelf: Shelf) => screen.getByRole('list', { name: strings.streaming.views[shelf].label });
 const tiles = (list: HTMLElement) => within(list).getAllByRole('button').filter((b) => b.classList.contains('ps-title-tile'));
 const titles = (list: HTMLElement) => tiles(list).map((b) => b.querySelector('.ps-title-tile-title')?.textContent);
-const groups = () => screen.getByRole('radiogroup', { name: strings.verticals.groupsLabel });
-const group = (name: string) => within(groups()).getByRole('radio', { name });
+const { groupsLabel } = strings.verticals;
 
 async function open(shelf: Shelf = 'verticals') {
   const user = userEvent.setup();
@@ -110,34 +110,34 @@ describe('The upright videos’ section', () => {
     expect(titles(grid('movies'))).toEqual(['Heat', 'Tall film']);
   });
 
-  it('has groups where the others have categories: the new, the unseen, the kinds; and the liked once one is', async () => {
+  it('has groups among its filters, where the others have genres: the new, the unseen, the kinds; and the liked once one is', async () => {
     const user = await open();
     // Dance was watched to its end; Street joined the library two days ago
-    expect(within(groups()).getAllByRole('radio').map((r) => r.textContent)).toEqual([
-      strings.verticals.groups.all, strings.verticals.groups.new, strings.verticals.groups.unseen, strings.clips.kinds.web, strings.clips.kinds.short,
+    expect(await chipsOf(user, groupsLabel)).toEqual([
+      strings.verticals.groups.new, strings.verticals.groups.unseen, strings.clips.kinds.web, strings.clips.kinds.short,
     ]);
-    await user.click(group(strings.verticals.groups.new));
+    await press(user, groupsLabel, strings.verticals.groups.new);
     expect(titles(grid('verticals'))).toEqual(['Street']);
-    await user.click(group(strings.verticals.groups.unseen));
+    await press(user, groupsLabel, strings.verticals.groups.unseen);
     expect(titles(grid('verticals'))).toEqual(['Street', 'Market', 'Concert', 'Gone']);
-    await user.click(group(strings.clips.kinds.short));
+    await press(user, groupsLabel, strings.clips.kinds.short);
     expect(titles(grid('verticals'))).toEqual(['Street', 'Market']);
-    await user.click(group(strings.verticals.groups.all));
+    await press(user, groupsLabel, strings.clips.kinds.short);
 
     // Like, from a tile's menu: a list of its own, beside Saved
     await user.hover(within(grid('verticals')).getByRole('button', { name: /^Market/ }));
     await user.click(await screen.findByRole('button', { name: strings.videos.episodeMenu('Market') }));
     await user.click(screen.getByRole('menuitem', { name: strings.verticals.like }));
     await vi.waitFor(() => expect(asked('saved_set')).toEqual({ kind: 'like', key: 'v2', on: true }));
-    await user.click(group(strings.verticals.groups.liked));
+    await press(user, groupsLabel, strings.verticals.groups.liked);
     expect(titles(grid('verticals'))).toEqual(['Market']);
-    expect(screen.queryByRole('button', { name: strings.browse.saved })).toBeNull();
+    expect(screen.queryByRole('switch', { name: strings.browse.onlySaved })).toBeNull();
     // Taken back: the group goes with its last video, and all of them show again
     await user.hover(within(grid('verticals')).getByRole('button', { name: /^Market/ }));
     await user.click(await screen.findByRole('button', { name: strings.videos.episodeMenu('Market') }));
     await user.click(screen.getByRole('menuitem', { name: strings.verticals.unlike }));
     await vi.waitFor(() => expect(asked('saved_set')).toEqual({ kind: 'like', key: 'v2', on: false }));
-    expect(within(groups()).queryByRole('radio', { name: strings.verticals.groups.liked })).toBeNull();
+    expect(await chipsOf(user, groupsLabel)).not.toContain(strings.verticals.groups.liked);
     expect(titles(grid('verticals'))).toHaveLength(5);
   });
 
@@ -151,21 +151,20 @@ describe('The upright videos’ section', () => {
 
   it('is narrowed by the folder a video is in, and by its channel, with chips', async () => {
     const user = await open();
-    await user.click(screen.getByRole('button', { name: strings.browse.filters.folder }));
-    expect(screen.getAllByRole('menuitemcheckbox').map((i) => i.textContent)).toEqual(['Phone2', 'Web3']);
-    await user.click(screen.getByRole('menuitemcheckbox', { name: /^Phone/ }));
+    const { folder } = strings.browse.filters;
+    expect(await chipsOf(user, folder)).toEqual(['Phone', 'Web']);
+    await press(user, folder, 'Phone');
     expect(titles(grid('verticals'))).toEqual(['Street', 'Market']);
-    await user.keyboard('{Escape}');
-    await user.click(screen.getByRole('button', { name: strings.browse.clearFilters }));
+    await user.click(clear()!);
     expect(titles(grid('verticals'))).toHaveLength(5);
-    // Films are each in a folder of their own: no such chip there
+    // Films are each in a folder of their own: no such filter there
     await user.click(screen.getByRole('radio', { name: strings.streaming.views.movies.label }));
-    expect(screen.queryByRole('button', { name: strings.browse.filters.folder })).toBeNull();
+    expect(await filterPart(user, folder)).toBeNull();
   });
 
   it('plays what is shown as one list, from its first; a video that can’t be found is left out', async () => {
     const user = await open();
-    await user.click(group(strings.clips.kinds.short));
+    await press(user, groupsLabel, strings.clips.kinds.short);
     await user.click(screen.getByRole('button', { name: strings.verticals.playAll }));
     await vi.waitFor(() => expect(loaded().at(-1)).toContain('v1.mp4'));
     expect(screen.getByRole('button', { name: strings.verticals.shuffle })).toBeTruthy();
@@ -183,17 +182,17 @@ describe('The upright videos’ section', () => {
 
   it('keeps a video out of the feed from its menu: it is then only in Hidden, from where it is shown again', async () => {
     const user = await open();
-    expect(within(groups()).queryByRole('radio', { name: strings.verticals.groups.hidden })).toBeNull();
+    expect(await chipsOf(user, groupsLabel)).not.toContain(strings.verticals.groups.hidden);
     await user.hover(within(grid('verticals')).getByRole('button', { name: /^Market/ }));
     await user.click(await screen.findByRole('button', { name: strings.videos.episodeMenu('Market') }));
     await user.click(screen.getByRole('menuitem', { name: strings.feed.hide }));
     await vi.waitFor(() => expect(asked('saved_set')).toEqual({ kind: 'nofeed', key: 'v2', on: true }));
     expect(titles(grid('verticals'))).toEqual(['Street', 'Dance', 'Concert', 'Gone']);
     // Hidden is the last group
-    expect(within(groups()).getAllByRole('radio').at(-1)?.textContent).toBe(strings.verticals.groups.hidden);
-    await user.click(group(strings.clips.kinds.short));
+    expect((await chipsOf(user, groupsLabel)).at(-1)).toBe(strings.verticals.groups.hidden);
+    await press(user, groupsLabel, strings.clips.kinds.short);
     expect(titles(grid('verticals'))).toEqual(['Street']);
-    await user.click(group(strings.verticals.groups.hidden));
+    await press(user, groupsLabel, strings.verticals.groups.hidden);
     expect(titles(grid('verticals'))).toEqual(['Market']);
     await user.hover(within(grid('verticals')).getByRole('button', { name: /^Market/ }));
     await user.click(await screen.findByRole('button', { name: strings.videos.episodeMenu('Market') }));

@@ -1,29 +1,26 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
-  IconSearch, IconBookmark, BrowseLayout, Button, Combobox, FilterChips, IconButton, IconChevronDown, IconFileVideo, IconLayers, IconMonitor, IconPlay, IconPlus, IconShuffle, IconTag, IconUser, IconWarning,
-  MediaRow, Menu, SegmentedControl, TitleGrid, Toolbar, ToolbarDivider, ToolbarGroup, type ComboboxOption,
+  IconSearch, IconBookmark, BrowseLayout, Button, Combobox, IconChevronDown, IconFileVideo, IconFilm, IconHome, IconLayers, IconListPlay, IconMonitor, IconPlay, IconPlus, IconSeries, IconShuffle, IconTag, IconUser,
+  IconVideoTall, MediaRow, Menu, SegmentedControl, TitleGrid, Toolbar, type ComboboxOption, type SegmentedOption,
 } from '@pastel-studio/react';
 import { useNotify } from '../shell/notify';
+import { InTopBar, usePartsInTopBar } from '../shell/topBarParts';
 import { strings } from '../strings';
 import { setClipKind } from './corrections';
 import { useHistory } from './history';
-import { AddButtons } from './LibraryFolders';
 import { Nothing, Reading } from './States';
-import { EMPTY_LIBRARY, usePosters, type LibVideo, type Library } from './library';
+import { EMPTY_LIBRARY, usePosters, type LibSeries, type LibVideo, type Library } from './library';
 import { matcher, shuffled } from './listing';
-import { NarrowingChips, narrows, ownOf, useNarrowedSeries, useNarrowedVideos } from './narrowing';
+import { ChosenFilters, FilterPanel, FiltersButton, narrows, ownOf, useNarrowedSeries, useNarrowedVideos, type CategoryChoice } from './narrowing';
 import { countsOf, titlesWith, useOrganise, type OrgTitle } from './organise';
 import { OrganisedTile } from './OrganisedPage';
 import { useOrganiseDialogs } from './OrganiseDialogs';
-import { SelectButton, SelectionActions, useSelecting } from './Selecting';
-import { LookDialog } from './LookDialog';
-import { refreshOnline, useOnline, usePeople } from './online';
+import { SelectionActions, useSelecting } from './Selecting';
+import { usePeople } from './online';
 import { useRemembered } from './remember';
-import { SortMenu } from './SortMenu';
-import { TileSizeSlider } from './TileSizeSlider';
 import { NO_VIEW, restoreView, type ShelfView } from './browse';
 import {
-  CLIP_KINDS, SERIES_SORTS, STREAMING_SECTIONS, VIDEO_SORTS, buildShelf, categoriesIn, clipKindsIn, hasRows, hiddenOf, inCategory, inVerticalGroup, searchEpisodes, searchStreaming, shelve,
+  CLIP_KINDS, SERIES_SORTS, STREAMING_SECTIONS, VIDEO_SORTS, buildShelf, categoriesIn, categoryName, clipKindsIn, hasRows, hiddenOf, inCategory, inVerticalGroup, searchEpisodes, searchStreaming, shelve,
   suggestStreaming, verticalGroups, withPeople, type AlsoBy, type Category, type StreamingSection, type VerticalGroup, type VideoSort,
 } from './streaming';
 import { ShelfRows, StreamingHome, type RowsOpen } from './StreamingHome';
@@ -34,13 +31,30 @@ import { pageScroller, useTitles } from './useTitles';
 import { usePlayVideo } from './playback';
 import { seriesKey, useSaved, videoLiked, videoOffFeed } from './saved';
 import { CastCard, EpisodeTile, SeriesGrid, VideoGrid } from './VideoPages';
+import { ViewButton, type Layout } from './ViewButton';
 import { WatchlistTile } from './WatchlistPages';
 import { useWatchlists } from './watchlists';
 import { useWatchlistDialogs } from './WatchlistActions';
 
 type Shelf = 'movies' | 'series' | 'clips' | 'verticals';
 
-const SECTIONS = STREAMING_SECTIONS.map((value) => ({ value, label: strings.streaming.views[value].label }));
+const ICONS: Record<StreamingSection, ReactNode> = {
+  home: <IconHome size={18} />,
+  movies: <IconFilm size={18} />,
+  series: <IconSeries size={18} />,
+  clips: <IconFileVideo size={18} />,
+  verticals: <IconVideoTall size={18} />,
+  collections: <IconLayers size={18} />,
+  watchlists: <IconListPlay size={18} />,
+};
+/** What the person made comes after a line, as icons alone. */
+const SECTIONS: SegmentedOption<StreamingSection>[] = STREAMING_SECTIONS.map((value) => ({
+  value,
+  label: strings.streaming.views[value].label,
+  icon: ICONS[value],
+  iconOnly: value === 'collections' || value === 'watchlists',
+  divided: value === 'collections',
+}));
 // The upright videos open with the latest first: they are a feed more than a catalogue.
 const DEFAULT_SORTS: Record<Shelf, VideoSort> = { movies: 'az', series: 'az', clips: 'az', verticals: 'added' };
 const SHELVES: Shelf[] = ['movies', 'series', 'clips', 'verticals'];
@@ -49,8 +63,6 @@ const isClipShelf = (section: StreamingSection): section is 'clips' | 'verticals
 const isShelf = (section: StreamingSection): section is Shelf => (SHELVES as StreamingSection[]).includes(section);
 /** The shelves that open on rows, and can be a grid instead; clips and upright videos are always one. */
 type RowShelf = 'movies' | 'series';
-type Layout = 'rows' | 'grid';
-const LAYOUTS = (['rows', 'grid'] as const).map((value) => ({ value, label: strings.streaming.layouts[value] }));
 const DEFAULT_LAYOUTS: Record<RowShelf, Layout> = { movies: 'rows', series: 'rows' };
 const isRowShelf = (section: StreamingSection): section is RowShelf => section === 'movies' || section === 'series';
 const isLayouts = (v: unknown) => !!v && typeof v === 'object' && (['movies', 'series'] as const).every((k) => ['rows', 'grid'].includes((v as Record<string, string>)[k]));
@@ -79,42 +91,19 @@ const BACK: Record<StreamingSection, string> = {
   watchlists: strings.streaming.views.watchlists.label,
 };
 
-/** Titles that want a person's look, when there are any: an icon beside what acts on the library, and its dialog. */
-function useLook() {
-  const online = useOnline();
-  const [open, setOpen] = useState(false);
-  const n = online?.tmdbKey ? online.look : 0;
-  return {
-    button:
-      n > 0 ? (
-        <IconButton label={strings.look.open(n)} surface={0} onClick={() => setOpen(true)}>
-          <IconWarning size={18} />
-        </IconButton>
-      ) : undefined,
-    dialog: (
-      <LookDialog
-        open={open}
-        onClose={() => {
-          setOpen(false);
-          void refreshOnline();
-        }}
-      />
-    ),
-  };
-}
-
 /**
- * Streaming (D15): films, series, clips and upright videos. Its sections are Home (a banner and rows of suggestions)
- * and the four shelves. Home is a showcase: the sections, then the search with Add a folder / Add files as bare icons at its end,
- * over its banner and rows. A shelf is in two cards (ux.md §6, the restyle): the toolbar card holds the sections and
- * the categories (or the kinds of clip) as tabs, then what was watched as chips, Saved and a chip per filter, the
- * tile size, the sort, the search and what acts on the library; the content card holds the tiles. How a shelf was
- * narrowed is kept between visits, like its sort. Movies and Series open on rows (Plan 10's Round Y): the grid is
- * one click away on the toolbar card's switch, and shows by itself while a category, a filter, Saved or a search
- * narrows the shelf, or a row's "See all" led to it. The search looks through all three shelves: on Home it lists
- * what it finds of each (and the episodes it finds by their own name), on a shelf it narrows that shelf. The upright
- * videos (Plan 11's Round AA) have groups where the others have categories (the liked, the new, the unseen, each kind
- * of clip), a filter by folder, and Play all and Shuffle for what is shown.
+ * Streaming (D15): films, series, clips and upright videos. Its sections are Home (a banner and rows of suggestions),
+ * the four shelves, and the person's own collections and watchlists. They stand in the window's top bar, in place of
+ * the title (ux.md §6, 2026-12-20; in Big Picture, which has another bar, over the page's controls), and stay there
+ * while a title's page is open: choosing one closes it. The page has one line of controls: Back and Forward, the
+ * search in the middle, then on a shelf Filters and View. The filters are a column beside the titles, with the genres
+ * (the kinds of clip, the upright videos' groups) first among them; closed, what is chosen stays over the titles.
+ * How a shelf was narrowed is kept between visits, like its sort. Movies and Series open on rows (Plan 10's Round Y):
+ * the grid is in View, and shows by itself while a genre, a filter, Saved or a search narrows the shelf, or a row's
+ * "See all" led to it. The search looks through all four shelves: on Home it lists what it finds of each (and the
+ * episodes it finds by their own name), on a shelf it narrows that shelf. The upright videos (Plan 11's Round AA) have
+ * a filter by folder, and Play all and Shuffle for what is shown. Adding to the library is not here: an empty
+ * library's page and Settings → Library have it, and what wants a look is in the notification center.
  */
 export function StreamingPage({ library }: { library: Library | null }) {
   const [section, setSection] = useState<StreamingSection>('home');
@@ -134,10 +123,6 @@ export function StreamingPage({ library }: { library: Library | null }) {
   const [seeing, setSeeing] = useState<RowShelf | null>(null);
   const [hero, setHero] = useState(0);
   const history = useHistory(library != null);
-  // What wants a look changes with the library.
-  useEffect(() => {
-    if (library) void refreshOnline();
-  }, [library]);
   const shelves = useMemo(() => shelve(library ?? EMPTY_LIBRARY, history), [library, history]);
   const selectingStop = useRef<() => void>(() => {});
   const viewsNow = useRef(views);
@@ -175,13 +160,15 @@ export function StreamingPage({ library }: { library: Library | null }) {
   const places = useRef<Partial<Record<StreamingSection, number>>>({});
   const place = useRef<number | null>(null);
   const choose = (to: StreamingSection) => {
-    places.current[section] = pageScroller()?.scrollTop ?? 0;
-    place.current = to === section ? 0 : (places.current[to] ?? 0);
+    // From a title's page: it closes, and the section it was opened from is as far as it was then.
+    const under = stack.closeAll();
+    places.current[section] = under ?? pageScroller()?.scrollTop ?? 0;
+    place.current = to !== section ? (places.current[to] ?? 0) : under === undefined ? null : 0;
     if (to === section) {
       const main = pageScroller();
-      if (main) main.scrollTop = 0;
+      if (main && under === undefined) main.scrollTop = 0;
       // A shelf starts with its rows.
-      if (seeing === to) {
+      if (seeing === to || under !== undefined) {
         setSeeing(null);
         stack.forget();
       }
@@ -197,7 +184,7 @@ export function StreamingPage({ library }: { library: Library | null }) {
     place.current = null;
     const main = pageScroller();
     if (main) main.scrollTop = to;
-  }, [section]);
+  }, [section, stack.depth]);
   const { openPerson } = stack;
   // Titles are found by their people too: by a director, or someone of the cast; and by the person's own labels and collections.
   const people = usePeople(query);
@@ -333,14 +320,38 @@ export function StreamingPage({ library }: { library: Library | null }) {
   const episodes = useMemo(() => (section === 'home' ? searchEpisodes(shelves, query) : []), [section, shelves, query]);
 
   // The person's own collections (the pinned ones first) and watchlists: two sections, moved here from the Library (2026-12-09).
-  const look = useLook();
   const watchlists = useWatchlists();
   const watchlistDialogs = useWatchlistDialogs();
   const organise = useOrganiseDialogs();
 
-  if (!library) return <Reading size="page">{strings.library.reading}</Reading>;
+  const partsInTopBar = usePartsInTopBar();
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const filtersButton = useRef<HTMLButtonElement>(null);
 
-  if (stack.view) return <>{stack.view}</>;
+  const sections = (
+    <SegmentedControl
+      options={SECTIONS}
+      track={!partsInTopBar}
+      size={partsInTopBar ? 'lg' : 'md'}
+      value={section}
+      onChange={(to) => {
+        // A selection is of one shelf.
+        selecting.stop();
+        choose(to);
+      }}
+      ariaLabel={strings.streaming.viewsLabel}
+    />
+  );
+  const withSections = (page: ReactNode) => (
+    <>
+      {partsInTopBar ? <InTopBar>{sections}</InTopBar> : undefined}
+      {page}
+    </>
+  );
+
+  if (!library) return withSections(<Reading size="page">{strings.library.reading}</Reading>);
+
+  if (stack.view) return withSections(stack.view);
 
   const searching = query.trim() !== '';
   const nothing = <Nothing size="page" icon={<IconSearch />} title={strings.streaming.nothingFound(query.trim())} />;
@@ -477,7 +488,6 @@ export function StreamingPage({ library }: { library: Library | null }) {
     content = all === 0 ? <Nothing size="page" icon={section === 'series' ? <IconMonitor /> : <IconFileVideo />} title={strings.empty[section]}>{strings.streaming.views[section].empty}</Nothing> : layout === 'rows' && rows && isRowShelf(section) ? <ShelfRows shelf={section} home={rows} shelves={shelves} history={history} {...rowsOpen} /> : count === 0 ? nothing : grid;
   }
 
-  const lists = section === 'collections' || section === 'watchlists';
   // On Collections and Watchlists the search narrows the tiles by their names.
   const match = matcher(query);
   const named = (name: string) => !match || match(name);
@@ -532,27 +542,13 @@ export function StreamingPage({ library }: { library: Library | null }) {
       );
   }
 
-  // The first line, the same in every section (ux.md §6, 2026-12-09): the sections, the search in the middle, then the
-  // sort and the bare icons in two groups (what acts on the titles shown; what adds to the library).
-  const sections = (
-    <SegmentedControl
-      options={SECTIONS}
-      value={section}
-      onChange={(to) => {
-        // A selection is of one shelf.
-        selecting.stop();
-        choose(to);
-      }}
-      ariaLabel={strings.streaming.viewsLabel}
-    />
-  );
   const search = (
     <Combobox
       variant="search"
       className="mp-search"
       value={query}
       onChange={setQuery}
-      suggestions={lists ? [] : suggestions}
+      suggestions={section === 'collections' || section === 'watchlists' ? [] : suggestions}
       onPick={pick}
       placeholder={section === 'collections' ? strings.streaming.searchCollections : section === 'watchlists' ? strings.streaming.searchWatchlists : strings.streaming.search}
     />
@@ -560,124 +556,108 @@ export function StreamingPage({ library }: { library: Library | null }) {
   // New collection or New watchlist, once there is one (before that the empty grid offers it).
   const make =
     section === 'collections' && org.collections.length > 0 ? (
-      <IconButton label={strings.organise.newCollection} surface={0} onClick={organise.newCollection}>
-        <IconPlus size={20} />
-      </IconButton>
+      <Button icon={<IconPlus />} onClick={organise.newCollection}>
+        {strings.organise.newCollection}
+      </Button>
     ) : section === 'watchlists' && watchlists.length > 0 ? (
-      <IconButton label={strings.watchlists.new} surface={0} onClick={() => watchlistDialogs.create()}>
-        <IconPlus size={20} />
-      </IconButton>
+      <Button icon={<IconPlus />} onClick={() => watchlistDialogs.create()}>
+        {strings.watchlists.new}
+      </Button>
     ) : undefined;
-  const select = isShelf(section) && layout === 'grid' && shown.length > 0 ? <SelectButton selecting={selecting} /> : undefined;
-  const acting = make || select || look.button;
-  const first = (
-    <div className="mp-toolbar-line mp-toolbar-line--centred">
-      <div className="mp-toolbar-start">
+  // Back and Forward, the search in the middle of the line, then what acts on the titles shown (ux.md §6, 2026-12-20).
+  const toolbar = (end?: ReactNode) => (
+    <div className="mp-toolbar-lines">
+      {partsInTopBar ? undefined : sections}
+      <div className="mp-toolbar-line mp-toolbar-line--centred">
         {/* Back is live after a link led here from a title's page; Forward after a Back (ux.md §6, 2026-12-10). */}
         <PageNav bare backLabel={stack.rootBack?.name} onBack={stack.rootBack?.run} onForward={stack.forward} />
-        {sections}
-      </div>
-      <div className="mp-toolbar-search">{search}</div>
-      <div className="mp-toolbar-end">
-        {isShelf(section) && layout === 'grid' ? <SortMenu orders={orders} labels={strings.streaming.sorts} value={sort} onChange={(order) => setSorts({ ...sorts, [section]: order })} /> : undefined}
-        {acting ? (
-          <>
-            <ToolbarGroup>
-              {make}
-              {select}
-              {look.button}
-            </ToolbarGroup>
-            <ToolbarDivider />
-          </>
+        <div className="mp-toolbar-search">{search}</div>
+        {end ? (
+          <Toolbar label={strings.streaming.controls} className="mp-toolbar-end">
+            {end}
+          </Toolbar>
         ) : undefined}
-        <AddButtons preset="movies" icons />
       </div>
     </div>
   );
 
-  // Home is a showcase (ux.md §6, the restyle): its banner and rows are the page, under the first line.
+  // Home is a showcase (ux.md §6, the restyle): under its line, its banner and rows are the page.
   if (section === 'home') {
-    return (
+    return withSections(
       <div className="mp-parts">
-        <div className="mp-toolbar-lines">{first}</div>
+        {toolbar()}
         {content}
-        {look.dialog}
-      </div>
+      </div>,
     );
   }
-  if (lists) {
-    return (
-      <>
-        <BrowseLayout label={strings.streaming.views[section].label} toolbar={<div className="mp-toolbar-lines">{first}</div>}>
-          {content}
-        </BrowseLayout>
-        {look.dialog}
-      </>
+  if (!isShelf(section)) {
+    return withSections(
+      <BrowseLayout label={strings.streaming.views[section].label} toolbar={toolbar(make)}>
+        {content}
+      </BrowseLayout>,
     );
   }
 
-  // A shelf: under the first line its categories (or the kinds of clip, or the upright videos' groups) as chips, then Saved and a chip per filter,
-  // the tile size at the end; the tiles in the content card.
-  const categories =
-    (section === 'movies' || section === 'series') && tabs.length > 0 ? (
-      <FilterChips
-        options={[
-          { value: 'all', label: strings.streaming.allCategories },
-          ...tabs.map((c) => ({ value: c, label: c === 'all' ? strings.streaming.allCategories : strings.streaming.categories[c] })),
-        ]}
-        value={category}
-        onChange={(c: Category) => setView(section, { category: c })}
-        ariaLabel={strings.streaming.categoriesLabel}
-      />
-    ) : section === 'clips' && kinds.length > 0 ? (
-      <FilterChips
-        options={[{ value: 'all', label: strings.clips.all }, ...kinds.map((k) => ({ value: k as string, label: strings.clips.kinds[k] }))]}
-        value={kind}
-        onChange={(k: string) => setView('clips', { category: k })}
-        ariaLabel={strings.clips.kindsLabel}
-      />
-    ) : section === 'verticals' && groups.length > 1 ? (
-      <FilterChips
-        options={groups.map((g) => ({ value: g as string, label: groupName(g) }))}
-        value={group}
-        onChange={(g: string) => setView('verticals', { category: g })}
-        ariaLabel={strings.verticals.groupsLabel}
-      />
+  // A shelf's first filter: a genre, a kind of clip, or a group of the upright videos.
+  const choice: CategoryChoice =
+    section === 'clips'
+      ? { label: strings.clips.kindsLabel, all: strings.clips.all, value: kind, options: kinds.map((k) => ({ value: k, label: strings.clips.kinds[k] })) }
+      : section === 'verticals'
+        ? { label: strings.verticals.groupsLabel, all: strings.verticals.groups.all, value: group, options: groups.filter((g) => g !== 'all').map((g) => ({ value: g, label: groupName(g) })) }
+        : { label: strings.streaming.categoriesLabel, all: strings.streaming.allCategories, value: category, options: tabs.map((c) => ({ value: c, label: categoryName(c), count: inCategory<LibVideo | LibSeries>(section === 'movies' ? found.films : found.series, c).length })) };
+  const filters = { of: narrowed, view, category: choice, onView: (change: Partial<ShelfView>) => setView(section, change) };
+  const whole = section === 'movies' ? shelves.films.length : shelves[section].length;
+  // Over a grid: how many titles it has, the filters in use while their column is closed, and the feed's two buttons.
+  const headline =
+    whole > 0 && layout === 'grid' ? (
+      <div className="mp-found mp-found--over">
+        <p className="mp-found-count">{strings.streaming.counts[section](shown.length)}</p>
+        {filtersOpen ? undefined : <ChosenFilters {...filters} />}
+        {section === 'verticals' && feed.length > 0 && !selecting.on ? (
+          <div className="mp-toolbar-end">
+            <Button size="sm" icon={<IconPlay />} onClick={() => playFeed(feed)}>
+              {strings.verticals.playAll}
+            </Button>
+            <Button size="sm" icon={<IconShuffle />} onClick={() => playFeed(shuffled(feed))}>
+              {strings.verticals.shuffle}
+            </Button>
+          </div>
+        ) : undefined}
+      </div>
     ) : undefined;
-  const feedButtons =
-    section === 'verticals' && feed.length > 0 && !selecting.on ? (
-      <>
-        <Button size="sm" icon={<IconPlay />} onClick={() => playFeed(feed)}>
-          {strings.verticals.playAll}
-        </Button>
-        <Button size="sm" icon={<IconShuffle />} onClick={() => playFeed(shuffled(feed))}>
-          {strings.verticals.shuffle}
-        </Button>
-      </>
-    ) : undefined;
-  return (
+  return withSections(
     <>
       <BrowseLayout
         label={strings.streaming.views[section].label}
-        toolbar={
-          <div className="mp-toolbar-lines">
-            {first}
-            <Toolbar label={strings.streaming.controls} className="mp-toolbar">
-              {categories}
-              <NarrowingChips of={narrowed} view={view} onView={(change) => setView(section, change)} />
-              <ToolbarGroup className="mp-toolbar-tail">
-                {feedButtons}
-                <TileSizeSlider />
-                {rows && isRowShelf(section) ? <SegmentedControl options={LAYOUTS} value={layout} onChange={(to) => setLayout(section, to)} ariaLabel={strings.streaming.layoutLabel} /> : undefined}
-              </ToolbarGroup>
-            </Toolbar>
-          </div>
+        toolbar={toolbar(
+          whole > 0 ? (
+            <>
+              <FiltersButton ref={filtersButton} {...filters} open={filtersOpen} onOpen={setFiltersOpen} />
+              <ViewButton
+                layout={rows && isRowShelf(section) ? { value: layout, onChange: (to) => setLayout(section, to) } : undefined}
+                sort={layout === 'grid' ? { orders, labels: strings.streaming.sorts, value: sort, onChange: (order) => setSorts({ ...sorts, [section]: order }) } : undefined}
+                selecting={shown.length > 0 ? selecting : undefined}
+              />
+            </>
+          ) : undefined,
+        )}
+        asideLabel={strings.browse.title}
+        aside={
+          filtersOpen && whole > 0 ? (
+            <FilterPanel
+              {...filters}
+              onClose={() => {
+                setFiltersOpen(false);
+                filtersButton.current?.focus();
+              }}
+            />
+          ) : undefined
         }
       >
+        {headline}
         {content}
       </BrowseLayout>
       <SelectionActions selecting={selecting} more={kindMenu} />
-      {look.dialog}
-    </>
+    </>,
   );
 }

@@ -1,13 +1,16 @@
-import { AppearancePanel, EmptyState, IconBug, IconPalette, IconSettings, IconUser, type AccountView } from '@pastel-studio/react';
+import { AppearancePanel, EmptyState, IconBug, IconHelp, IconPalette, IconSettings, IconUser, type AccountView } from '@pastel-studio/react';
 import { strings } from '../strings';
 import { themeStore, type useAppearance } from '../theme';
-import { SettingsView } from './SettingsView';
+import { SettingsView, type SettingsTab } from './SettingsView';
 import { TroubleshootingView } from './TroubleshootingView';
 
 type Appearance = ReturnType<typeof useAppearance>;
 
-/** The account menu's views: Profile, Appearance (the shared one), Settings and Troubleshooting. About is a page of Help. */
-export function accountViews({ mode, setMode, accent, setAccent }: Appearance): AccountView[] {
+/** The menu's entry that opens Help, a dialog with pages of its own (`HelpDialog`): `App` opens that one instead. */
+export const HELP = 'help';
+
+/** The account menu's views: Profile, Appearance (the shared one), Settings, Help and Troubleshooting. About is a page of Help. */
+export function accountViews({ mode, setMode, accent, setAccent }: Appearance, settingsTab?: SettingsTab): AccountView[] {
   return [
     {
       key: 'profile',
@@ -36,8 +39,9 @@ export function accountViews({ mode, setMode, accent, setAccent }: Appearance): 
       icon: <IconSettings />,
       // Seven tabs in one line, with room to spare: nothing scrolls sideways (ux.md §6, 2026-12-12, evening).
       size: 'xl',
-      render: () => <SettingsView />,
+      render: () => <SettingsView start={settingsTab} />,
     },
+    { key: HELP, label: strings.topBar.help, icon: <IconHelp />, render: () => null },
     {
       key: 'troubleshooting',
       label: strings.account.troubleshooting,

@@ -61,13 +61,15 @@ export function NoFolders({ preset }: { preset: AddPreset }) {
   );
 }
 
-/** The places, read again whenever a job finishes (it may have added files, or a folder). */
-function usePlaces(): [Place[], () => void] {
+/** The places, read again whenever a job finishes (it may have added files, or a folder), or `changed` does; never before they are `needed`. */
+export function usePlaces(needed = true, changed?: unknown): [Place[], () => void] {
   const [list, setList] = useState<Place[]>([]);
   const jobs = useJobs();
   const finished = jobs.filter(isOver).length;
   const reload = useCallback(() => void places().then(setList, () => {}), []);
-  useEffect(reload, [reload, finished]);
+  useEffect(() => {
+    if (needed) reload();
+  }, [reload, finished, needed, changed]);
   return [list, reload];
 }
 

@@ -1,19 +1,18 @@
-import { useMemo } from 'react';
-import { BrowseLayout, CardHeader, IconSearch, Toolbar, ToolbarGroup, ToolbarSpacer } from '@pastel-studio/react';
+import { useMemo, useRef, useState } from 'react';
+import { BrowseLayout, CardHeader, IconSearch, Toolbar } from '@pastel-studio/react';
 import { strings } from '../strings';
 import { NO_VIEW, type ShelfView } from './browse';
 import type { Play } from './history';
-import { NarrowingChips, useNarrowedSeries, useNarrowedVideos } from './narrowing';
+import { ChosenFilters, FilterPanel, FiltersButton, useNarrowedSeries, useNarrowedVideos } from './narrowing';
 import type { OrgTitle } from './organise';
 import { PageNav } from './PageNav';
 import { useSaved } from './saved';
-import { SelectButton, SelectionActions, useSelecting } from './Selecting';
-import { SortMenu } from './SortMenu';
+import { SelectionActions, useSelecting } from './Selecting';
 import { Nothing } from './States';
 import { SERIES_SORTS, VIDEO_SORTS, buildCategory, categoryName, hiddenOf, shelfOf, type Shelves, type VideoSort } from './streaming';
-import { TileSizeSlider } from './TileSizeSlider';
 import { ContinueRow, SagasRow, TilesRow, TitleBanner, ofFilms, ofSeries, type OpenTitle } from './TitleRows';
 import { SeriesGrid, VideoGrid } from './VideoPages';
+import { ViewButton } from './ViewButton';
 
 /** How a category's page was left: the suggestion in view, and how its grid is narrowed and sorted. */
 export interface CategoryState {
@@ -26,7 +25,7 @@ export const NEW_CATEGORY: CategoryState = { hero: 0, view: NO_VIEW, sort: 'az' 
 /**
  * A category's own page, of films or of series (ux.md §6, Plan 7's Round J): its name, a banner with a few of its
  * titles, the rows Home has (Continue watching, what was added last, the best by score, its sagas), then everything
- * in it as a shelf's grid, with a shelf's chips and orders.
+ * in it as a shelf's grid, with a shelf's filters and orders.
  */
 export function CategoryPage({ shelf, category, shelves, history, state, onState, onOpen, onSaga, onBack, backLabel }: {
   shelf: 'movies' | 'series';
@@ -50,6 +49,9 @@ export function CategoryPage({ shelf, category, shelves, history, state, onState
   const ofShows = useNarrowedSeries(all.series, films ? null : view, sort, history);
   const shown = useMemo<OrgTitle[]>(() => [...ofVideos.titles.map((video) => ({ video })), ...ofShows.titles.map((series) => ({ series }))], [ofVideos.titles, ofShows.titles]);
   const selecting = useSelecting(shown);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const filtersButton = useRef<HTMLButtonElement>(null);
+  const filters = { of: films ? ofVideos : ofShows, view, onView: (change: Partial<ShelfView>) => onState({ view: { ...view, ...change } }) };
   const name = categoryName(category);
   const label = strings.streaming.allOf[shelf];
   const words = strings.streaming.rows;
@@ -70,15 +72,31 @@ export function CategoryPage({ shelf, category, shelves, history, state, onState
             className="mp-category-grid"
             label={label}
             toolbar={
-              <Toolbar label={strings.streaming.controls} className="mp-toolbar">
-                <NarrowingChips of={films ? ofVideos : ofShows} view={view} onView={(change) => onState({ view: { ...view, ...change } })} />
-                <ToolbarSpacer />
-                <ToolbarGroup className="mp-toolbar-tail">
-                  <TileSizeSlider />
-                  <SortMenu orders={films ? VIDEO_SORTS : SERIES_SORTS} labels={strings.streaming.sorts} value={sort} onChange={(order) => onState({ sort: order })} />
-                  {shown.length > 0 ? <SelectButton selecting={selecting} /> : undefined}
-                </ToolbarGroup>
-              </Toolbar>
+              <div className="mp-toolbar-line">
+                <div className="mp-found">
+                  <p className="mp-found-count">{strings.streaming.counts[shelf](shown.length)}</p>
+                  {filtersOpen ? undefined : <ChosenFilters {...filters} />}
+                </div>
+                <Toolbar label={strings.streaming.controls} className="mp-toolbar-end">
+                  <FiltersButton ref={filtersButton} {...filters} open={filtersOpen} onOpen={setFiltersOpen} />
+                  <ViewButton
+                    sort={{ orders: films ? VIDEO_SORTS : SERIES_SORTS, labels: strings.streaming.sorts, value: sort, onChange: (order) => onState({ sort: order }) }}
+                    selecting={shown.length > 0 ? selecting : undefined}
+                  />
+                </Toolbar>
+              </div>
+            }
+            asideLabel={strings.browse.title}
+            aside={
+              filtersOpen ? (
+                <FilterPanel
+                  {...filters}
+                  onClose={() => {
+                    setFiltersOpen(false);
+                    filtersButton.current?.focus();
+                  }}
+                />
+              ) : undefined
             }
           >
             {shown.length === 0 ? (
