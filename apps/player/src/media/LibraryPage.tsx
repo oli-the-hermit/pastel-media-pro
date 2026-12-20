@@ -14,13 +14,13 @@ import { buildMusic } from './music';
 import { AlbumsGrid, AlbumTile, OpenAlbum, SongsList } from './MusicPage';
 import { PlaylistsPage } from './PlaylistsPage';
 import { usePlaylists } from './playlists';
-import { usePlayback } from './playback';
+import { usePlayback, usePlayVideo } from './playback';
 import { useRemembered } from './remember';
 import { Nothing } from './States';
-import { albumKey, savedOf, seriesKey, setSaved, useSaved } from './saved';
+import { albumKey, filmKeys, savedOf, seriesKey, setSaved, useSaved } from './saved';
 import { asVersion, continueWatching, hiddenOf, hideKey, shelve, videoName, type HomePick } from './streaming';
 import { useTitles } from './useTitles';
-import { leftLabel, SeriesTile, VideoTile } from './VideoPages';
+import { leftLabel, SeriesTile, VideoGrid, VideoTile } from './VideoPages';
 import { savedTitles, type WatchTitle } from './watchlists';
 import { copyPaths, partsOf, playFor } from './parts';
 
@@ -220,6 +220,14 @@ export function LibraryPage({ library }: { library: Library }) {
   const heard = useMemo(() => playedOf(library, history, 'songs'), [library, history]);
 
   // The tile that opened a title's page gets the focus back when the page closes.
+  // The upright videos that were liked, the latest like first: by whichever of a video's files the like was given.
+  const likedVideos = useMemo(() => {
+    const byKey = new Map(shelves.verticals.flatMap((v) => filmKeys(v).map((k) => [k, v] as const)));
+    return [...new Set(savedOf(saved, 'like').map((s) => byKey.get(s.key)).filter((v): v is LibVideo => !!v))];
+  }, [saved, shelves]);
+  // One opens in the feed, with the other liked ones around it.
+  const playVideo = usePlayVideo();
+  const playLiked = (v: LibVideo) => playVideo(v, { source: { list: likedVideos.filter((x) => !x.missing), feed: { name: strings.mine.saved.videos } }, fromStart: true });
   const openTitle = (t: WatchTitle) => (t.film ? stack.open({ kind: 'video', id: t.film.id }, `saved:${t.film.id}`) : stack.open({ kind: 'series', id: seriesKey(t.series) }, `saved:${t.series.id}`));
   const openPick = (p: HomePick) => stack.open(p.series ? { kind: 'series', id: seriesKey(p.series) } : { kind: 'video', id: p.video.id }, `continue:${p.id}`);
   const openPlayed = (p: Played) => {
@@ -338,6 +346,12 @@ export function LibraryPage({ library }: { library: Library }) {
           <AlbumsGrid albums={albums} onOpen={setAlbum} />
         ) : (
           <Nothing size="page" icon={<IconHeart />} title={strings.empty.savedAlbums}>{strings.mine.noAlbums}</Nothing>
+        )
+      ) : savedView === 'videos' ? (
+        likedVideos.length > 0 ? (
+          <VideoGrid videos={likedVideos} history={history} label={strings.mine.saved.videos} onOpen={playLiked} onPage={(v) => stack.open({ kind: 'video', id: v.id }, v.id)} shape="tall" />
+        ) : (
+          <Nothing size="page" icon={<IconHeart />} title={strings.empty.likedVideos}>{strings.mine.noVideos}</Nothing>
         )
       ) : songs.length > 0 ? (
         <SongsList songs={songs} label={strings.mine.liked} bare />

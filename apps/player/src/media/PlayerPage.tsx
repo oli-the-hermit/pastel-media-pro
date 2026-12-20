@@ -10,6 +10,7 @@ import { useLikes } from './MusicPage';
 import { useRemembered } from './remember';
 import { lastCover, saveLastCover } from './session';
 import { Nothing } from './States';
+import { FeedView } from './FeedView';
 import { VideoView } from './VideoView';
 
 /** How many of the queue's songs, each way from the one playing, show their cover; the others show a plain mark. */
@@ -107,6 +108,8 @@ export function PlayerPage({ library, onOpenFiles, onLeaveVideo }: PlayerPagePro
   );
   const upNext = useMemo(() => next.map((t) => toTrack(t, covers[albumOf.get(t.id) ?? ''])), [next, covers, albumOf]);
   const played = useMemo(() => before.map((t) => toTrack(t, covers[albumOf.get(t.id) ?? ''])), [before, covers, albumOf]);
+  // An upright video opened from its section plays in the feed, with the ones around it a wheel's turn away.
+  if (playback.video && playback.source?.feed) return <FeedView onBack={onLeaveVideo} />;
   if (playback.video) return <VideoView library={library} onBack={onLeaveVideo} />;
   if (track) {
     return (

@@ -18,6 +18,7 @@ export const strings = {
     movies: 'No films yet',
     series: 'No series yet',
     clips: 'No clips yet',
+    verticals: 'No upright videos yet',
     labels: 'No labels yet',
     collections: 'No collections yet',
     watchlists: 'No watchlists yet',
@@ -27,6 +28,7 @@ export const strings = {
     savedTitles: 'Nothing saved yet',
     savedAlbums: 'No saved albums yet',
     likedSongs: 'No liked songs yet',
+    likedVideos: 'No liked videos yet',
     continuing: 'Nothing to continue',
     watched: 'Nothing watched yet',
     heard: 'Nothing played yet',
@@ -64,6 +66,8 @@ export const strings = {
       movies: { label: 'Movies', empty: 'Your films will live here.' },
       series: { label: 'Series', empty: 'Your series will live here, season by season.' },
       clips: { label: 'Clips', empty: 'Music videos, recordings and other short videos will live here.' },
+      /** The upright videos' section. Its name is not settled (Plan 11): it is said here, and in `kinds` and `allVerticals`. */
+      verticals: { label: 'Verticals', empty: 'Videos filmed upright, as on a phone, will live here.' },
       collections: { label: 'Collections', empty: '' },
       watchlists: { label: 'Watchlists', empty: '' },
     },
@@ -73,7 +77,7 @@ export const strings = {
     searchCollections: 'Search your collections',
     searchWatchlists: 'Search your watchlists',
     /** The headings in the search's suggestions, and over what a search finds on Home. */
-    kinds: { film: 'Films', series: 'Series', episode: 'Episodes', clip: 'Clips' },
+    kinds: { film: 'Films', series: 'Series', episode: 'Episodes', clip: 'Clips', vertical: 'Verticals' },
     /** The person's own, found by their names. */
     yours: 'Your labels and collections',
     /** The tabs of Movies and Series. TMDB pairs some genres of series (the last three). */
@@ -110,7 +114,7 @@ export const strings = {
     nothingFound: (query: string) => (query ? `Nothing found for “${query}”` : 'Nothing here matches this filter'),
     home: {
       banner: 'Suggested for you',
-      reasons: { continue: 'Continue watching', new: 'New in your library', unwatched: 'Not watched yet' },
+      reasons: { continue: 'Continue watching', new: 'New in your library', top: 'Top rated', unwatched: 'Not watched yet' },
       continuing: 'Continue watching',
       newFilms: 'Recently added films',
       newSeries: 'Recently added series',
@@ -122,6 +126,13 @@ export const strings = {
       series: (category: string) => `${category} series`,
       details: 'Details',
     },
+    /** The rows Movies, Series and a category's page open on: the section says the kind already. */
+    rows: { added: 'Recently added', saved: 'Saved', top: 'Top rated' },
+    /** How Movies and Series show their titles. */
+    layoutLabel: 'Show titles as',
+    layouts: { rows: 'Rows', grid: 'Grid' },
+    /** A category's own page: the heading over everything in it. */
+    allOf: { movies: 'All films', series: 'All series' },
   },
   /** Films that belong together, as TMDB has them: a row on Home, and a page of their own. */
   sagas: {
@@ -133,7 +144,7 @@ export const strings = {
   },
   /** What a shelf is narrowed by: one chip each, with a ticked list. */
   browse: {
-    filters: { decade: 'Decade', score: 'Score', picture: 'Resolution', age: 'Age rating', channel: 'Channel', label: 'Labels', collection: 'Collections' },
+    filters: { decade: 'Decade', score: 'Score', picture: 'Resolution', age: 'Age rating', channel: 'Channel', folder: 'Folder', label: 'Labels', collection: 'Collections' },
     decade: (start: string) => `${start}s`,
     scores: { '8': '8 and up', '7': '7 to 8', '6': '6 to 7', low: 'Under 6' },
     pictures: { '4k': 'Ultra HD', fhd: 'Full HD', hd: 'HD', sd: 'SD', hdr: 'High dynamic range' },
@@ -249,6 +260,15 @@ export const strings = {
       ['0 to 9', 'In a video, jump to that tenth of it'],
       ['Esc', 'In a video, leave full screen; then back, as on a page'],
       ['Media keys', 'Play, pause, stop, next and previous; rewind and fast-forward go 10 seconds. They work everywhere'],
+    ],
+    feedKeysHint: 'In the upright videos’ feed',
+    feedKeys: [
+      ['↑ ↓', 'The video before or the next one; Page Up and Page Down too, and the mouse’s wheel'],
+      ['← →', 'Back or forward 5 seconds'],
+      ['Space or K', 'Play or pause'],
+      ['H', 'Hide or show the controls'],
+      ['F', 'Full screen'],
+      ['Esc', 'Leave full screen; then close the feed'],
     ],
     pageKeysHint: 'On every page (not while you type)',
     pageKeys: [
@@ -541,7 +561,7 @@ export const strings = {
     sectionsLabel: 'Library sections',
     controls: 'Section controls',
     sections: { overview: 'Overview', labels: 'Labels', playlists: 'Playlists', saved: 'Saved', history: 'History' },
-    saved: { titles: 'Films & series', albums: 'Albums', songs: 'Liked songs' },
+    saved: { titles: 'Films & series', albums: 'Albums', songs: 'Liked songs', videos: 'Liked videos' },
     history: { continuing: 'Continue watching', videos: 'Watched', songs: 'Listened to' },
     savedTitles: 'Saved films & series',
     savedAlbums: 'Saved albums',
@@ -549,6 +569,7 @@ export const strings = {
     noTitles: 'Use the bookmark on a film’s or a series’ page.',
     noAlbums: 'Use the heart on an album’s page in Music.',
     noSongs: 'Use the heart on a song in Music or in the player.',
+    noVideos: 'Use the heart on an upright video in Streaming.',
     noContinuing: 'What you leave part-way shows here.',
     noWatched: 'What you watch shows here, the latest first.',
     noHeard: 'The songs you play show here, the latest first.',
@@ -670,6 +691,41 @@ export const strings = {
     film: 'The film or series it belongs to',
     findFilm: 'Find the film or series',
     extraMenu: (name: string) => `More for ${name}`,
+  },
+  /** The upright videos' section: its groups, where a shelf has its categories, and what plays a group. */
+  verticals: {
+    groupsLabel: 'Group',
+    groups: { all: 'All', liked: 'Liked', new: 'New', unseen: 'Not seen yet', hidden: 'Hidden' },
+    playAll: 'Play all',
+    shuffle: 'Shuffle',
+    like: 'Like',
+    unlike: 'Unlike',
+  },
+  /** The upright videos' feed: one video at a time, as tall as the page, the next a wheel's turn away. */
+  feed: {
+    label: (name: string) => `Feed: ${name}`,
+    /** A group of the section, after the section's name. */
+    of: (section: string, group: string) => `${section} · ${group}`,
+    place: (at: number, of: number) => `${at} of ${of}`,
+    previous: 'Previous video',
+    next: 'Next video',
+    hide: 'Don’t show in the feed',
+    showAgain: 'Show in the feed again',
+    hidden: 'Hidden from the feed.',
+    undo: 'Undo',
+    more: (name: string) => `More for ${name}`,
+    folder: 'Open its folder',
+    folderFailed: (reason: string) => `Its folder could not be opened: ${reason}`,
+    loop: 'Repeat each video',
+    mute: 'Mute',
+    unmute: 'Unmute',
+    fullscreen: 'Full screen',
+    exitFullscreen: 'Exit full screen',
+    hideControls: 'Hide the controls (H)',
+    showControls: 'Show the controls (H)',
+    close: 'Close the feed',
+    seek: 'Where the video is',
+    time: (now: string, total: string) => `${now} of ${total}`,
   },
   /** A title's files. */
   versions: {
@@ -1075,6 +1131,7 @@ export const strings = {
     allSeries: 'All series',
     allMovies: 'All films',
     allClips: 'All clips',
+    allVerticals: 'All verticals',
     /** Back, from a title opened on Home or from a search there. */
     backHome: 'Home',
     film: 'Film',

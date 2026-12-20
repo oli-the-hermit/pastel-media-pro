@@ -1,6 +1,6 @@
 /**
- * What a person keeps in their Library: songs they like, albums, films and series they saved; and the titles they took
- * off Continue watching. The desktop app keeps them in the library's database (saved.rs); the web version keeps them
+ * What a person keeps in their Library: songs they like, albums, films and series they saved, the upright videos they
+ * like (a list of its own, beside Saved); and the titles they took off Continue watching. The desktop app keeps them in the library's database (saved.rs); the web version keeps them
  * on the device, so the pages can be tried in a browser.
  */
 import { useEffect, useSyncExternalStore } from 'react';
@@ -8,7 +8,8 @@ import { isDesktop } from '@pastel-studio/desktop';
 import type { LibSeries, LibVideo } from './library';
 import { filesOf } from './parts';
 
-export type SavedKind = 'song' | 'album' | 'film' | 'series' | 'hide';
+/** `hide` takes a title off Continue watching; `nofeed` keeps an upright video out of its feed. */
+export type SavedKind = 'song' | 'album' | 'film' | 'series' | 'hide' | 'like' | 'nofeed';
 
 export interface Saved {
   kind: SavedKind;
@@ -121,6 +122,26 @@ export async function saveFilm(saved: ReadonlyMap<string, Saved>, film: LibVideo
   const by = filmKeys(film).filter((k) => isSaved(saved, 'film', k));
   if (by.length === 0) return setSaved('film', film.id, true);
   for (const key of by) await setSaved('film', key, false);
+}
+
+/** Whether an upright video is liked, whichever of its files it was liked by. */
+export const videoLiked = (saved: ReadonlyMap<string, Saved>, video: LibVideo) => filmKeys(video).some((k) => isSaved(saved, 'like', k));
+
+/** Likes a video, or takes the like back by whichever of its files it was given. */
+export async function likeVideo(saved: ReadonlyMap<string, Saved>, video: LibVideo): Promise<void> {
+  const by = filmKeys(video).filter((k) => isSaved(saved, 'like', k));
+  if (by.length === 0) return setSaved('like', video.id, true);
+  for (const key of by) await setSaved('like', key, false);
+}
+
+/** Whether an upright video was taken out of the feed, whichever of its files it was taken out by. */
+export const videoOffFeed = (saved: ReadonlyMap<string, Saved>, video: LibVideo) => filmKeys(video).some((k) => isSaved(saved, 'nofeed', k));
+
+/** Takes an upright video out of the feed, or shows it there again. */
+export async function keepOffFeed(saved: ReadonlyMap<string, Saved>, video: LibVideo, off: boolean): Promise<void> {
+  const by = filmKeys(video).filter((k) => isSaved(saved, 'nofeed', k));
+  if (off) return by.length === 0 ? setSaved('nofeed', video.id, true) : undefined;
+  for (const key of by) await setSaved('nofeed', key, false);
 }
 
 /** For tests: forget everything. */

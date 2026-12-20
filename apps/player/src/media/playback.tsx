@@ -31,6 +31,11 @@ export type VideoBox = { left: number; top: number; width: number; height: numbe
 export interface VideoSource {
   series?: LibSeries;
   list?: LibVideo[];
+  /**
+   * The list is the upright videos' feed (`FeedView`): one at a time in a 9:16 frame, each from its start, the next
+   * and the one before a wheel's turn away. `name` is what the feed is of: the section, or one of its groups.
+   */
+  feed?: { name: string };
 }
 
 export interface Playback {
@@ -417,7 +422,8 @@ export function PlaybackProvider({ children, greet = true }: { children: React.R
       const to = dir > 0 ? nextVideo : previousVideo;
       // Another part of the film starts at its beginning, wherever it was left before.
       if (to?.part) playVideo(to, { source: source ?? undefined, fromStart: true });
-      else if (to && source) playVideo(to, { source });
+      // In the feed every video starts at its beginning.
+      else if (to && source) playVideo(to, { source, fromStart: !!source.feed });
     },
     [video, nextVideo, previousVideo, source, playVideo, step],
   );
