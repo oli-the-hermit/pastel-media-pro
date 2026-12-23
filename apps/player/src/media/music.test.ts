@@ -101,6 +101,8 @@ describe('Music, as its page lists it', () => {
       return buildMusic({ tracks: songs, albums: list.map(([title, artist, year], i) => ({ ...album(`b${i}`, title, artist, [songs[i]]), year: year ?? null })) }).albums.map((x) => x.apart);
     };
     expect(named([[`Aux Volontaires Croix de Sang (10'' + Flexi)`, by], ['Aux volontaires croix de sang [CD Edition]', by], ['Exposition Internationale', by]])).toEqual([`10'' + Flexi`, 'CD Edition', undefined]);
+    // Inches written apart from their number stay with it
+    expect(named([[`Croix De Bois - Croix De Feu (10'')`, by, 2000], [`Croix De Bois - Croix De Feu (10 '') + Flexi`, by, 2000]])).toEqual([undefined, `10 '' + Flexi`]);
     // A number alone takes the word before it; a name that is the start of another has nothing left but its year
     expect(named([['The Complete Recordings Vol. 1', by], ['The Complete Recordings Vol. 2', by]])).toEqual(['Vol. 1', 'Vol. 2']);
     expect(named([['Exposition Internationale', by, 1993], ['Exposition Internationale (Deluxe)', by, 2005]])).toEqual(['1993', 'Deluxe']);

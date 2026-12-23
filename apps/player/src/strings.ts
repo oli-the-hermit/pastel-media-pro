@@ -603,8 +603,8 @@ export const strings = {
         artist: 'The name shows wherever this artist does. Two artists given the same name become one. Your files are never changed.',
       },
     },
-    /** `apart`: what tells it from another album whose name begins the same. */
-    albumSubtitle: (artist: string, songs: number, apart?: string) => [apart ?? '', artist, songs === 1 ? '1 song' : `${songs} songs`].filter(Boolean).join(' · '),
+    /** Under an album's name in a grid; its year follows in a pill. `apart`: what tells it from another album whose name begins the same. */
+    albumSubtitle: (artist: string, apart?: string) => [apart, artist].filter(Boolean).join(' · '),
   },
   /** The Library page: what a person made and kept. */
   mine: {

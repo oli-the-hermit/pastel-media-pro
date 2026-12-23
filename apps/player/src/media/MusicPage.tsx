@@ -52,10 +52,13 @@ const artistName = (name: string) => name || strings.music.unknownArtist;
 
 export function AlbumTile({ album, current, onOpen, ...rest }: { album: AlbumEntry; current: boolean; onOpen: () => void } & Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'title'>) {
   const cover = useCover(album.coverId);
+  const year = album.year ? String(album.year) : undefined;
   return (
     <TitleTile
       title={albumName(album)}
-      subtitle={strings.music.albumSubtitle(album.various ? strings.music.variousArtists : artistName(album.artist), album.tracks.length, album.apart)}
+      // Two albums of one name are told apart by their years, which the pill says already
+      subtitle={strings.music.albumSubtitle(album.various ? strings.music.variousArtists : artistName(album.artist), album.apart === year ? undefined : album.apart)}
+      tag={year}
       image={cover}
       icon={<IconMusic size={28} />}
       current={current}
@@ -81,7 +84,7 @@ export function useLikes(): { liked: ReadonlySet<string>; like: (id: string, on:
 
 /** The same album to look at: its name, who it is by, its cover and its songs. */
 const sameAlbum = (a: AlbumEntry, b: AlbumEntry) =>
-  a === b || (a.id === b.id && a.title === b.title && a.artist === b.artist && a.various === b.various && a.coverId === b.coverId && a.apart === b.apart && sameItems(a.tracks, b.tracks));
+  a === b || (a.id === b.id && a.title === b.title && a.artist === b.artist && a.various === b.various && a.year === b.year && a.coverId === b.coverId && a.apart === b.apart && sameItems(a.tracks, b.tracks));
 
 /** A grid's album, drawn again only when the album itself changes, or whether it is the one that plays. */
 const GridAlbum = memo(
