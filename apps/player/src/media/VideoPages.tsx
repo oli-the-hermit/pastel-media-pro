@@ -1,7 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import {
   Breadcrumb, Button, EpisodeCard, IconBookmark, IconButton, IconCheck, IconCopy, IconExternal, IconFileVideo, IconInfo, IconMonitor, IconPlay, IconPlaylistAdd, IconSearch, IconSettings,
-  IconEdit, IconFileImage, IconLayers, IconRefresh, IconTag, IconTrash, IconViewList, IconViewTiles, IconWarning, iconButtonClass, ListRow, MediaBadge, MediaRow, Menu, Notice, PersonCard, Select, TextButton, TitleGrid, TitleHeader, TitleTile, formatBytes, formatDuration, formatTime, formatTimeLeft,
+  IconEdit, IconFileImage, IconLayers, IconRefresh, IconTag, IconTrash, IconViewList, IconViewTiles, IconWarning, iconButtonClass, ListRow, MediaBadge, MediaRow, Menu, Notice, Select, TitleGrid, TitleHeader, TitleTile, formatBytes, formatDuration, formatTime, formatTimeLeft,
   type MenuItem, type TitleTileShape,
 } from '@pastel-studio/react';
 import { isDesktop } from '@pastel-studio/desktop';
@@ -32,6 +32,7 @@ import { useRemembered } from './remember';
 import { useLatest } from './steady';
 import { filmSaved, isSaved, saveFilm, seriesKey, setSaved, useSaved } from './saved';
 import { RemoveTitle } from './removing';
+import { TitleCredits, hasCredits } from './TitleCredits';
 import { DoubtNote } from './VersionsDialog';
 import { itemOfFilm, itemOfSeries, type WatchItem } from './watchlists';
 import { useWatchlistItems } from './WatchlistActions';
@@ -47,7 +48,7 @@ type TileRest = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'title'>;
  * name and its facts, the synopsis, Play), then what it holds. The pictures and words come from the art and `.nfo`
  * beside the files; a title with no backdrop of its own gets a frame of its video.
  */
-export function TitlePage({ kind, title, named, path, facts, badges, languages, keep, icon, poster, backdrop, overview, rating, match, info, onPerson, gear, organised, onLabel, onCollection, play, also, note, notice, onRemove, onBack, backLabel, children }: {
+export function TitlePage({ kind, title, named, path, facts, badges, languages, keep, icon, poster, backdrop, overview, rating, match, info, castName, onPerson, gear, organised, onLabel, onCollection, play, also, note, notice, onRemove, onBack, backLabel, children }: {
   kind: string;
   title: string;
   /** The name is the person's own (Edit details): TMDB's drawing of the name it had is not shown in its place. */
@@ -72,6 +73,8 @@ export function TitlePage({ kind, title, named, path, facts, badges, languages, 
   match?: MatchTarget & { matched: boolean };
   /** What is known of the title beyond its tile. */
   info?: TitleInfo | null;
+  /** What its cast is called, when not "Cast": an episode's guests. */
+  castName?: string;
   /** Opens someone's page. */
   onPerson?: (person: Credit) => void;
   /** What the gear's menu holds, in ux.md's order: Files, File info, Edit details, Choose pictures. Labels, collections and Refresh join them here. */
@@ -132,39 +135,31 @@ export function TitlePage({ kind, title, named, path, facts, badges, languages, 
   const after = (gear ?? []).findIndex((g) => g.key === 'pictures') + 1;
   const last: MenuItem[] = onRemove ? [{ key: 'remove-line', divider: true }, { key: 'remove', label: strings.removed.menu, icon: <IconTrash size={16} />, danger: true, onSelect: onRemove }] : [];
   const menu = [...(gear ?? []).slice(0, after), ...own, ...(gear ?? []).slice(after), ...refresh, ...last];
-  // What can be done about the title itself, in the header's top right corner (ux.md §6): its files and what is
-  // read from them are tabs of Edit details, reached from the gear (revision 2026-12-12, night).
+  // What a person keeps of it stands beside Play (ux.md §6, their sketch of 2026-12-23): watched, saved, a watchlist.
+  const keeping = keep ? (
+    <div className="mp-title-keep" role="group" aria-label={strings.mine.keep}>
+      <IconButton label={keep.watched ? strings.mine.markUnwatched : strings.mine.markWatched} pressed={keep.watched} onClick={keep.onWatched}>
+        <IconCheck size={20} />
+      </IconButton>
+      {keep.onSave ? (
+        <IconButton label={keep.saved ? strings.mine.unsave : strings.mine.save} pressed={!!keep.saved} onClick={keep.onSave}>
+          <IconBookmark size={20} />
+        </IconButton>
+      ) : undefined}
+      {keep.item ? <Menu ariaLabel={strings.watchlists.addTo} items={lists(keep.item)} trigger={<IconPlaylistAdd size={20} />} triggerClassName={iconButtonClass()} /> : undefined}
+    </div>
+  ) : undefined;
+  // What can be done about the title itself, in the header's top right corner (ux.md §6): which title it is, and the
+  // gear. Its files and what is read from them are tabs of Edit details (revision 2026-12-12, night).
   const tools =
-    keep || (isDesktop() && (finds || menu.length > 0)) ? (
+    isDesktop() && (finds || menu.length > 0) ? (
       <>
-        {keep ? (
-          <>
-            <IconButton surface="overlay" label={keep.watched ? strings.mine.markUnwatched : strings.mine.markWatched} pressed={keep.watched} onClick={keep.onWatched}>
-              <IconCheck size={18} />
-            </IconButton>
-            {keep.onSave ? (
-              <IconButton surface="overlay" label={keep.saved ? strings.mine.unsave : strings.mine.save} pressed={!!keep.saved} onClick={keep.onSave}>
-                <IconBookmark size={18} />
-              </IconButton>
-            ) : undefined}
-            {keep.item ? (
-              <Menu
-                align="end"
-                ariaLabel={strings.watchlists.addTo}
-                items={lists(keep.item)}
-                trigger={<IconPlaylistAdd size={18} />}
-                triggerClassName={iconButtonClass({ surface: 'overlay' })}
-                surface="overlay"
-              />
-            ) : undefined}
-          </>
-        ) : undefined}
-        {isDesktop() && match && finds ? (
+        {match && finds ? (
           <IconButton surface="overlay" label={match.matched ? strings.match.link : strings.match.linkFind} onClick={() => setMatching(true)}>
             <IconSearch size={18} />
           </IconButton>
         ) : undefined}
-        {isDesktop() && menu.length > 0 ? (
+        {menu.length > 0 ? (
           <Menu align="end" ariaLabel={strings.edit.menu} items={menu} trigger={<IconSettings size={18} />} triggerClassName={iconButtonClass({ surface: 'overlay' })} surface="overlay" />
         ) : undefined}
       </>
@@ -191,19 +186,22 @@ export function TitlePage({ kind, title, named, path, facts, badges, languages, 
         // With a backdrop and no poster, the picture is the backdrop: no empty poster beside the name.
         icon={behind ? undefined : icon}
         aside={
-          (info && (info.tagline || originalOf(info, title) || info.crew.length > 0 || info.studios.length > 0)) || (languages && languages.audio.length + languages.subtitles.length > 0) ? (
-            <Credits info={info ?? null} title={title} languages={languages} onPerson={onPerson} />
+          hasCredits(info, title, languages) ? (
+            <TitleCredits info={info ?? null} title={title} languages={languages} castName={castName} onPerson={onPerson} />
           ) : undefined
         }
         tools={tools}
         toolsLabel={strings.videos.tools}
         actions={
-          play ? (
+          play || keeping ? (
             <>
-              <Button variant="primary" size="lg" icon={play.icon ?? <IconPlay />} onClick={play.onClick} autoFocus={toPlay}>
-                {play.label}
-              </Button>
+              {play ? (
+                <Button variant="primary" size="lg" icon={play.icon ?? <IconPlay />} onClick={play.onClick} autoFocus={toPlay}>
+                  {play.label}
+                </Button>
+              ) : undefined}
               {also}
+              {keeping}
             </>
           ) : undefined
         }
@@ -223,82 +221,6 @@ export function TitlePage({ kind, title, named, path, facts, badges, languages, 
       {organised ? <OrganisedChips title={organised} onLabel={onLabel} onCollection={onCollection} /> : undefined}
       {children}
     </div>
-  );
-}
-
-/** Languages as a line of text: the first few, and how many more. */
-function languageLine(names: string[]): string {
-  const FEW = 6;
-  return names.length > FEW + 1 ? `${names.slice(0, FEW).join(', ')} ${strings.videos.andMore(names.length - FEW)}` : names.join(', ');
-}
-
-/** A title's original name, when it is another than the one it is shown by. */
-const originalOf = (info: TitleInfo | null | undefined, title: string) => (info?.originalTitle && info.originalTitle.trim().toLocaleLowerCase() !== title.trim().toLocaleLowerCase() ? info.originalTitle : '');
-
-/** Who made it, by name, each to open, and what it can be heard and read in; its tagline and its original name over them. */
-function Credits({ info, title, languages, onPerson }: { info: TitleInfo | null; title: string; languages?: { audio: string[]; subtitles: string[] }; onPerson?: (person: Credit) => void }) {
-  const crew = (jobs: string[]) => (info?.crew ?? []).filter((p, i, all) => !!p.role && jobs.includes(p.role) && all.findIndex((x) => x.id === p.id && !!x.role && jobs.includes(x.role)) === i).slice(0, 3);
-  const lines: [string, Credit[]][] = [
-    [strings.videos.director, crew(['Director'])],
-    [strings.videos.creator, crew(['Creator'])],
-    [strings.videos.writer, crew(['Screenplay', 'Writer', 'Novel'])],
-    [strings.videos.composer, crew(['Original Music Composer']).slice(0, 1)],
-  ];
-  const texts: [string, string][] = [
-    [strings.edit.fields.original_title, originalOf(info, title)],
-    [strings.videos.studio, (info?.studios ?? []).slice(0, 2).join(', ')],
-    [strings.details.audio, languageLine(languages?.audio ?? [])],
-    [strings.details.subtitles, languageLine(languages?.subtitles ?? [])],
-  ];
-  return (
-    <div className="mp-credits">
-      {info?.tagline ? <p className="mp-tagline">{info.tagline}</p> : undefined}
-      <dl>
-        {lines
-          .filter(([, people]) => people.length > 0)
-          .map(([name, people]) => (
-            <div key={name}>
-              <dt>{name}</dt>
-              {people.map((p) => (
-                <dd key={p.id} className={onPerson ? 'is-link' : undefined}>
-                  {onPerson ? (
-                    <TextButton surface={0} onClick={() => onPerson(p)}>
-                      {p.name}
-                    </TextButton>
-                  ) : (
-                    p.name
-                  )}
-                </dd>
-              ))}
-            </div>
-          ))}
-        {texts
-          .filter(([, text]) => text)
-          .map(([name, text]) => (
-            <div key={name}>
-              <dt>{name}</dt>
-              <dd>{text}</dd>
-            </div>
-          ))}
-      </dl>
-    </div>
-  );
-}
-
-export function CastCard({ person, onOpen, ...rest }: { person: Credit; onOpen: (person: Credit) => void }) {
-  const face = usePoster(person.face, 'full');
-  return <PersonCard name={person.name} part={person.role ?? undefined} image={face} data-tile-id={`person:${person.id}`} onClick={() => onOpen(person)} {...rest} />;
-}
-
-/** Who plays in a title, as a row of faces. */
-function Cast({ info, onOpen }: { info: TitleInfo; onOpen?: (person: Credit) => void }) {
-  if (!onOpen || info.cast.length === 0) return null;
-  return (
-    <MediaRow title={strings.videos.cast} headingLevel={3}>
-      {info.cast.slice(0, 16).map((p) => (
-        <CastCard key={`${p.id}-${p.role ?? ''}`} person={p} onOpen={onOpen} />
-      ))}
-    </MediaRow>
   );
 }
 
@@ -814,7 +736,6 @@ export function VideoTitle({ video: title, films = [], onOpen, onPerson, onSaga,
       ) : undefined}
       {info && onOpen ? (
         <>
-          <Cast info={info} onOpen={onPerson} />
           <MoreRow
             title={info.saga ?? ''}
             films={among(info.inSaga)}
@@ -1067,7 +988,6 @@ export function SeriesTitle({ series, season: asked, backLabel, onBack, onPerson
           ))}
         </MediaRow>
       ) : undefined}
-      {info ? <Cast info={info} onOpen={onPerson} /> : undefined}
       {/* Only what is said of the whole series leads elsewhere: an episode said to be something else leaves this page as it is. */}
       <EditDialog target={editing} onClose={() => setEditing(null)} onMarked={editing?.series ? onMarked : undefined} />
       <PicturesDialog target={picturing} onClose={() => setPicturing(null)} />

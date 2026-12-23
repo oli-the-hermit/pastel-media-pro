@@ -634,6 +634,8 @@ export const strings = {
     clear: 'Clear history',
     clearTitle: 'Clear history',
     clearMessage: 'Forget everything you watched and listened to? Continue watching and the watched marks go too. This cannot be undone.',
+    /** The buttons beside Play on a title's page: watched, saved, a watchlist. */
+    keep: 'Keep track of it',
     save: 'Save to your Library',
     unsave: 'Remove from your Library',
   },
@@ -1229,6 +1231,10 @@ export const strings = {
     writer: 'Writing',
     composer: 'Music',
     cast: 'Cast',
+    /** A title's tagline, as the quotation it is; one that comes in quotation marks keeps its own. */
+    tagline: (words: string) => (/^["“«'‘]/.test(words.trim()) ? words.trim() : `“${words.trim()}”`),
+    allCredits: 'See full cast and credits',
+    credits: 'Cast and credits',
     studio: 'Studio',
     /** After the first few languages of a file. */
     andMore: (n: number) => `and ${n} more`,
