@@ -624,7 +624,7 @@ body {
 .mp-tagline {
   margin: 0 0 var(--ps-space-10);
   color: var(--ps-text-1);
-  font-size: var(--ps-font-size-xl);
+  font-size: var(--ps-font-size-2xl);
   font-style: italic;
   line-height: var(--ps-leading-snug);
   text-wrap: balance;
