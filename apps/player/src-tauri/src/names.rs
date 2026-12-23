@@ -41,6 +41,11 @@ fn number(word: &str) -> bool {
     !word.is_empty() && word.bytes().all(|b| b.is_ascii_digit())
 }
 
+/// Whether a text says nothing but what is added to a name: "FLAC", "Remastered 2009".
+pub fn only_added(text: &str) -> bool {
+    parse::folded(text).split_whitespace().all(|w| ADDED.contains(&w) || w.chars().all(|c| c.is_ascii_digit()))
+}
+
 fn says_something(s: &str) -> bool {
     s.chars().any(char::is_alphanumeric)
 }

@@ -603,7 +603,8 @@ export const strings = {
         artist: 'The name shows wherever this artist does. Two artists given the same name become one. Your files are never changed.',
       },
     },
-    albumSubtitle: (artist: string, songs: number) => `${artist} · ${songs === 1 ? '1 song' : `${songs} songs`}`,
+    /** `apart`: what tells it from another album whose name begins the same. */
+    albumSubtitle: (artist: string, songs: number, apart?: string) => [apart ?? '', artist, songs === 1 ? '1 song' : `${songs} songs`].filter(Boolean).join(' · '),
   },
   /** The Library page: what a person made and kept. */
   mine: {
@@ -1131,6 +1132,32 @@ export const strings = {
       roles: { composer: 'music', lyricist: 'lyrics', librettist: 'libretto', vocals: 'vocals', instruments: 'instruments', conductor: 'conductor', 'performing orchestra': 'orchestra', 'chorus master': 'chorus master' } as Record<string, string>,
       from: 'From MusicBrainz. Your files are never changed.',
     },
+    /** "Choose a cover…", in the album's gear. */
+    cover: {
+      menu: 'Choose a cover…',
+      title: 'Choose a cover',
+      name: 'Cover',
+      here: 'From your files',
+      inSong: 'Inside the songs',
+      online: 'Found online',
+      label: (what: string, width: number, height: number) => `${what}, ${width} × ${height}`,
+      failed: 'This album’s covers could not be read.',
+    },
+    /** An album here beside the one it was taken for. */
+    compare: {
+      open: 'Compare',
+      menu: 'Compare…',
+      title: 'Is it the same album?',
+      mine: 'Your files',
+      theirs: 'MusicBrainz',
+      songs: 'Song by song',
+      noSongs: 'Its track list is not known, so the songs can’t be compared.',
+      failed: 'These two could not be compared.',
+      other: 'Another one…',
+      next: 'Next',
+      back: 'All albums',
+      place: (at: number, of: number) => `Album ${at.toLocaleString()} of ${of.toLocaleString()}`,
+    },
     look: {
       open: (n: number) => (n === 1 ? '1 album needs a look' : `${n.toLocaleString()} albums need a look`),
       about: 'Matches the app is not sure of, and albums it found nothing for. What you choose here is kept.',
@@ -1327,7 +1354,7 @@ export const strings = {
     title: 'Choose pictures',
     titleOne: 'Choose a picture',
     role: 'Which picture',
-    roles: { poster: 'Poster', backdrop: 'Backdrop', logo: 'Logo', still: 'Picture' },
+    roles: { poster: 'Poster', backdrop: 'Backdrop', logo: 'Logo', still: 'Picture', cover: 'Cover' },
     /** Over a tile's corner, and what the tiles are called. */
     now: 'Now',
     automatic: 'Automatic',

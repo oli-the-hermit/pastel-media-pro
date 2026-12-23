@@ -129,6 +129,27 @@ export interface AlbumLook {
   reasons: string[];
 }
 
+/** One of two albums that are held side by side. */
+export interface ComparedSide {
+  title: string;
+  artist: string;
+  year: number | null;
+  /** 0 when it is not known. */
+  songs: number;
+}
+export interface ComparedSong {
+  number: number | null;
+  title: string;
+  secs: number | null;
+}
+/** An album here beside the one it was taken for: a song of both, or of one of them, and what does not agree. */
+export interface Compared {
+  mine: ComparedSide;
+  found: ComparedSide;
+  rows: { disc: number; mine: ComparedSong | null; theirs: ComparedSong | null; differs: ('number' | 'title' | 'duration')[] }[];
+  reasons: string[];
+}
+
 async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   return (await import('@tauri-apps/api/core')).invoke<T>(cmd, args);
 }
@@ -160,6 +181,11 @@ export const setAlbumEdition = (key: string, release: string | null) => invoke<v
 export const albumLookList = () => invoke<AlbumLook[]>('music_look_list');
 /** It is right as it is, or has no match and needs none. */
 export const albumLookOk = (key: string) => invoke<void>('music_look_ok', { key }).then(() => refreshOnline());
+
+/** Nothing for an album that was taken for none. */
+export const compareAlbum = (key: string) => invoke<Compared | null>('music_compare', { key });
+/** The cover of the album it was taken for (`usePoster`): asked for online only while covers may be. */
+export const foundCover = (key: string) => invoke<string | null>('music_found_cover', { key });
 
 /**
  * What "Find it…" searches for first: what the library calls the album. A name that reads "Artist - Album" with no

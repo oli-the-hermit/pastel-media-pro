@@ -1102,6 +1102,21 @@ body {
   overflow-y: auto;
 }
 
+/* An album beside the one it was taken for: why it is not sure, then the two, which scroll by themselves. */
+.mp-compare-why {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ps-space-8);
+  color: var(--ps-text-2);
+  font-size: var(--ps-font-size-sm);
+}
+
+.mp-compare {
+  height: 60vh;
+  overflow-y: auto;
+}
+
 /* The review list (ux.md §2b): filters, a status line, the files (only the rows in view are drawn), and Add. */
 .mp-review {
   display: flex;

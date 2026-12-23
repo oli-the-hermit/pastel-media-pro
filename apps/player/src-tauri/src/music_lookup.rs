@@ -635,6 +635,91 @@ pub fn info(conn: &Connection, key: &str, own: &Own) -> AlbumInfo {
     info
 }
 
+/// One of the two albums that are held side by side.
+#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Side {
+    pub title: String,
+    pub artist: String,
+    pub year: Option<u32>,
+    pub songs: u32,
+}
+
+#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SideSong {
+    pub number: Option<u32>,
+    pub title: String,
+    /// Seconds, when they are known.
+    pub secs: Option<f64>,
+}
+
+/// A song of both, or of one of them, and what does not agree: "number", "title", "duration".
+#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Pair {
+    pub disc: u32,
+    pub mine: Option<SideSong>,
+    pub theirs: Option<SideSong>,
+    pub differs: Vec<&'static str>,
+}
+
+/// An album here beside the one it was taken for (Plan 13, step 2).
+#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Compared {
+    pub mine: Side,
+    pub found: Side,
+    /// In the edition's order, a song that is only here after the one it follows. None when no edition is known.
+    pub rows: Vec<Pair>,
+    pub reasons: Vec<String>,
+}
+
+/// An album here beside the one it was taken for, song by song. Which song is which is what the album's page goes by
+/// too (`music_score::fit`). Nothing for an album that was taken for none.
+pub fn compare(conn: &Connection, key: &str, mine: &Mine) -> Option<Compared> {
+    let r = row(conn, key).filter(|r| matches!(r.state.as_str(), "matched" | "chosen"))?;
+    let release = r.edition.as_deref().and_then(|id| doc::<Release>(conn, "release", id));
+    let album = r.external.as_deref().and_then(|id| doc::<Album>(conn, "group", id)).or_else(|| release.as_ref().map(|r| r.album.clone()))?;
+    let year = album.year();
+    let found = Side {
+        title: album.title,
+        artist: album.artists.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", "),
+        year,
+        songs: release.as_ref().map_or(0, |r| r.songs.len() as u32),
+    };
+    let here = Side { title: mine.title.clone(), artist: mine.artist.clone(), year: mine.year, songs: mine.songs.len() as u32 };
+    let mut rows: Vec<((u32, u32, bool), Pair)> = vec![];
+    if let Some(release) = &release {
+        let several = release.songs.iter().any(|s| s.disc != release.songs[0].disc);
+        let fits = music_score::fit(&mine.songs, release);
+        let ours = |s: &MySong| SideSong { number: s.number, title: s.title.clone(), secs: Some(s.secs).filter(|n| *n > 0.0) };
+        for (at, t) in release.songs.iter().enumerate() {
+            let s = fits.iter().position(|f| *f == Some(at)).map(|i| &mine.songs[i]);
+            let theirs = SideSong { number: Some(t.position), title: t.title.clone(), secs: t.length.map(|l| l as f64 / 1000.0) };
+            let mut differs = vec![];
+            if let Some(s) = s {
+                if s.number.is_some_and(|n| n != t.position) || (several && s.disc.is_some_and(|d| d != t.disc)) {
+                    differs.push("number");
+                }
+                if !music_score::same(&music_score::plain(&s.title), &music_score::plain(&t.title)) {
+                    differs.push("title");
+                }
+                if theirs.secs.is_some_and(|l| s.secs > 0.0 && (l - s.secs).abs() > music_score::APART) {
+                    differs.push("duration");
+                }
+            }
+            rows.push(((t.disc, t.position, false), Pair { disc: t.disc, mine: s.map(ours), theirs: Some(theirs), differs }));
+        }
+        for (s, _) in mine.songs.iter().zip(&fits).filter(|(_, f)| f.is_none()) {
+            let disc = s.disc.filter(|_| several).unwrap_or(release.songs.first().map_or(1, |t| t.disc));
+            rows.push(((disc, s.number.unwrap_or(u32::MAX), true), Pair { disc, mine: Some(ours(s)), theirs: None, differs: vec![] }));
+        }
+        rows.sort_by_key(|r| r.0);
+    }
+    Some(Compared { mine: here, found, rows: rows.into_iter().map(|r| r.1).collect(), reasons: r.reasons })
+}
+
 /// A song's number, and its disc, when its file names none (Round T).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Place {
@@ -1219,6 +1304,27 @@ mod tests {
         assert_eq!((sure_groups(&conn).get("k").map(String::as_str), edition_sizes(&conn).get("k").copied()), (Some(BLUE), Some(10)));
         conn.execute("UPDATE music_lookups SET look = 1 WHERE key = 'k'", []).unwrap();
         assert!(sure_groups(&conn).is_empty() && edition_sizes(&conn).is_empty() && info(&conn, "k", &own(&me.songs)).absent.is_empty());
+    }
+
+    #[test]
+    fn an_album_stands_beside_the_one_it_was_taken_for_song_by_song() {
+        let blue = || group(BLUE, "Blue", joni(), "1971-06-22", "Album", &[]);
+        let fake = Fake::start(vec![("/release/e1", 200, body(release("e1", blue(), 3, 200)))]);
+        let (http, conn) = (Http::new(), db::memory());
+        let mb = Mb { http: &http, base: fake.url.clone(), pause: &|| {} };
+        let me = mine("Joni Mitchell", "Blue", 3);
+        assert_eq!(compare(&conn, "k", &me), None);
+        assert_eq!(album(&Ctx { conn: &conn, mb: &mb }, "k", &me, &TagIds { release: Some("e1".into()), group: None }, false), Ok(Kept::Whole));
+        let song = |number: Option<u32>, title: &str, secs: f64| MySong { disc: None, number, title: title.into(), secs };
+        // The second at another place, the third under another name but as long, one the edition does not have
+        let ours = Mine { songs: vec![song(Some(1), "song 1", 204.0), song(Some(5), "Song 2", 90.0), song(Some(3), "Track 03", 200.0), song(Some(4), "Hidden", 61.0)], ..me };
+        let c = compare(&conn, "k", &ours).unwrap();
+        assert_eq!((c.found.title.as_str(), c.found.artist.as_str(), c.found.year, c.found.songs, c.mine.songs), ("Blue", "Joni Mitchell", Some(1971), 3, 4));
+        let rows: Vec<_> = c.rows.iter().map(|r| (r.mine.as_ref().map(|s| s.title.as_str()), r.theirs.as_ref().map(|s| s.title.as_str()), r.differs.clone())).collect();
+        assert_eq!(rows, [(Some("song 1"), Some("Song 1"), vec![]), (Some("Song 2"), Some("Song 2"), vec!["number", "duration"]), (Some("Track 03"), Some("Song 3"), vec!["title"]), (Some("Hidden"), None, vec![])]);
+        // A song of the edition that is not here stands alone
+        let c = compare(&conn, "k", &Mine { songs: ours.songs[..1].to_vec(), ..ours }).unwrap();
+        assert_eq!(c.rows.iter().filter(|r| r.mine.is_none() && r.differs.is_empty()).count(), 2);
     }
 
     #[test]

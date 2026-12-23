@@ -26,6 +26,7 @@ const POSTER_WIDTH: u32 = 780;
 const BACKDROP_WIDTH: u32 = 1920;
 const STILL_WIDTH: u32 = 780;
 const LOGO_WIDTH: u32 = 800;
+const COVER_WIDTH: u32 = 1000;
 /// Frames offered at a time.
 const FRAMES_AT_ONCE: usize = 4;
 
@@ -215,6 +216,7 @@ pub fn keep(conn: &Connection, cache: &Path, role: &str, img: DynamicImage, from
             let img = match role {
                 "poster" => art::at_most(if from.starts_with("frame:") { as_poster(img) } else { img }, POSTER_WIDTH),
                 "backdrop" => art::at_most(img, BACKDROP_WIDTH),
+                "cover" => art::at_most(img, COVER_WIDTH),
                 _ => art::at_most(img, STILL_WIDTH),
             };
             let bytes = art::jpeg(&img, 86)?;
@@ -284,7 +286,7 @@ fn write(conn: &Connection, target: &Target, role: &str, pick: Option<&Made>, so
 }
 
 /// A picture made before, as it is kept: nothing when it was swept away since (it is made again then).
-fn made(conn: &Connection, cache: &Path, role: &str, hash: &str) -> Option<(Made, String)> {
+pub fn made(conn: &Connection, cache: &Path, role: &str, hash: &str) -> Option<(Made, String)> {
     let (w, h, from): (u32, u32, String) =
         conn.query_row("SELECT w, h, remote FROM images WHERE hash = ?1 AND origin = 'pick' AND kind = ?2", params![hash, role], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().ok().flatten()?;
     let tone = (role == "logo").then(|| art::read(cache, hash).and_then(|(bytes, _)| image::load_from_memory(&bytes).ok()).map(|img| art::tone(&img).to_string())).flatten();
@@ -419,14 +421,19 @@ pub async fn picture_frames(app: AppHandle, what: What, role: String, moments: V
 
 /// Reads an image of the person's own for a role; nothing when it is no picture that can be read.
 fn open(conn: &Connection, cache: &Path, role: &str, file: &Path) -> Result<Made, String> {
+    let img = decoded(file)?;
+    keep(conn, cache, role, img, "own", None).ok_or_else(|| "the picture could not be kept".to_string())
+}
+
+/// A picture file of the person's own, read: "too-large" or "not-a-picture" when it can't be used.
+pub fn decoded(file: &Path) -> Result<DynamicImage, String> {
     let size = std::fs::metadata(file).map_err(|_| "this file can't be read".to_string())?.len();
     if size > OWN_MAX {
         return Err("too-large".into());
     }
     let mut reader = image::ImageReader::open(file).and_then(|r| r.with_guessed_format()).map_err(|_| "this file can't be read".to_string())?;
     reader.limits(image::Limits::default());
-    let img = reader.decode().map_err(|_| "not-a-picture".to_string())?;
-    keep(conn, cache, role, img, "own", None).ok_or_else(|| "the picture could not be kept".to_string())
+    reader.decode().map_err(|_| "not-a-picture".to_string())
 }
 
 /// Lets the person choose an image of their own in Windows' dialog (JPEG or PNG) and keeps it to be picked; nothing
@@ -434,7 +441,7 @@ fn open(conn: &Connection, cache: &Path, role: &str, file: &Path) -> Result<Made
 #[tauri::command]
 pub async fn picture_open(app: AppHandle, role: String, title: String, images: String) -> Result<Option<Made>, String> {
     use tauri_plugin_dialog::DialogExt;
-    if !["poster", "backdrop", "logo", "still"].contains(&role.as_str()) {
+    if !["poster", "backdrop", "logo", "still", "cover"].contains(&role.as_str()) {
         return Err(format!("no such picture: {role}"));
     }
     let file: Option<PathBuf> = match crate::import::scripted_pick() {

@@ -5,7 +5,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { strings } from '../strings';
 import { EMPTY_LIBRARY, libraryChanged, type LibAlbum, type LibTrack, type Library } from './library';
 import { MusicPage } from './MusicPage';
-import { editionLine, firstOf, kindOf, searchOf, type AlbumCandidate, type AlbumInfo, type AlbumLook, type Edition } from './musicLookup';
+import type { CoverChoices } from './albumCovers';
+import { editionLine, firstOf, kindOf, searchOf, type AlbumCandidate, type AlbumInfo, type AlbumLook, type Compared, type Edition } from './musicLookup';
 import { resetOnline, type MusicStatus, type OnlineStatus } from './online';
 import { OnlineSettings } from './OnlineSettings';
 import { PlaybackProvider } from './playback';
@@ -30,6 +31,16 @@ const CANDIDATES: AlbumCandidate[] = [
   { id: 'g3', title: 'Blue', artist: 'Third Eye Blind', primary: 'Album', secondary: [], year: 1999 },
 ];
 const LOOK: AlbumLook = { key: KEY, albumId: 'a0', name: 'Blue', artist: 'Joni Mitchell', found: 'Blue', foundArtist: 'Joni Mitchell', year: 1971, reasons: ['several'] };
+const COMPARED: Compared = {
+  mine: { title: 'Blue', artist: 'Joni Mitchell', year: null, songs: 2 },
+  found: { title: 'Blue', artist: 'Joni Mitchell', year: 1971, songs: 2 },
+  rows: [
+    { disc: 1, mine: { number: 1, title: 'All I Want', secs: 214 }, theirs: { number: 1, title: 'All I Want', secs: 212 }, differs: [] },
+    { disc: 1, mine: { number: 2, title: 'Track 02', secs: 208 }, theirs: { number: 2, title: 'My Old Man', secs: 208 }, differs: ['title'] },
+  ],
+  reasons: ['several'],
+};
+const COVERS: CoverChoices = { current: 'folder', automatic: 'folder', own: false, source: null, here: [{ id: 'f1', name: 'back.jpg' }, { id: 'f2', name: null }, { id: 'f3', name: 'broken.png' }], online: true };
 const MUSIC_OFF: MusicStatus = { on: false, places: [], matched: 0, unmatched: 0, look: 0, waiting: 0, trouble: null };
 const MUSIC_ON: MusicStatus = { on: true, places: [{ id: 1, path: 'D:\\Music', enabled: true }], matched: 3, unmatched: 1, look: 1, waiting: 2, trouble: null };
 
@@ -39,6 +50,7 @@ let music: MusicStatus = MUSIC_OFF;
 let looks: AlbumLook[] = [];
 const status = (): OnlineStatus => ({ tmdbKey: false, omdbKey: false, language: 'en-US', places: [], matched: 0, unmatched: 0, look: 0, waiting: 0, trouble: null, albumCovers: false, music });
 
+let covers: CoverChoices = COVERS;
 /** The next edition to save is refused. */
 let refused = false;
 const invoke = vi.fn(async (cmd?: string, args?: Record<string, unknown>): Promise<unknown> => {
@@ -63,6 +75,14 @@ const invoke = vi.fn(async (cmd?: string, args?: Record<string, unknown>): Promi
     case 'music_set_edition':
       if (refused) throw 'no answer';
       return null;
+    case 'music_compare':
+      return COMPARED;
+    case 'album_covers_get':
+      return covers;
+    case 'album_cover_here':
+      return args?.id === 'f3' ? null : { hash: `made-${String(args?.id)}`, width: 1000, height: 1000, at: null, tone: null };
+    case 'album_cover_online':
+      return { hash: 'made-online', width: 500, height: 500, at: null, tone: null };
     case 'music_look_list':
       return looks;
     case 'music_look_ok':
@@ -87,6 +107,7 @@ beforeEach(() => {
   info = NOTHING;
   music = MUSIC_OFF;
   looks = [];
+  covers = COVERS;
   resetOnline();
 });
 
@@ -132,7 +153,7 @@ describe('An album’s page, with what was found of it online', () => {
     expect(items.some((i) => i === a.edition || i === strings.edit.details)).toBe(false);
     await user.keyboard('{Escape}');
     expect(dock().getByRole('button', { name: a.linkFind })).toBeTruthy();
-    expect(await gear(user)).toEqual([strings.edit.details]);
+    expect(await gear(user)).toEqual([strings.edit.details, a.cover.menu]);
   });
 
   it('says its kind, when it first came out, its label, its genres and how much of it is here', async () => {
@@ -212,10 +233,53 @@ describe('An album’s page, with what was found of it online', () => {
     await waitFor(() => expect(asked('music_set_match')[1]).toEqual({ key: KEY, external: null }));
   });
 
+  it('holds the album beside the one it was taken for, from the note of an unsure match', async () => {
+    info = FOUND;
+    const user = await open();
+    await user.click(await screen.findByRole('button', { name: a.compare.menu }));
+    const dialog = screen.getByRole('dialog', { name: a.compare.title });
+    const rows = within(await within(dialog).findByRole('list', { name: a.compare.songs })).getAllByRole('listitem');
+    expect(rows).toHaveLength(2);
+    expect(within(rows[0]).getByRole('img', { name: defaultLabels.compareAgrees })).toBeTruthy();
+    expect(within(rows[1]).getByText(defaultLabels.compareName)).toBeTruthy();
+    expect(asked('music_compare')).toEqual([{ key: KEY }]);
+    await user.click(within(dialog).getByRole('button', { name: strings.look.right }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: a.compare.menu })).toBeNull());
+    expect(asked('music_look_ok')).toEqual([{ key: KEY }]);
+  });
+
+  it('lets a cover be chosen among the pictures that are here and the one online', async () => {
+    const user = await open();
+    await gear(user);
+    await user.click(screen.getByRole('menuitem', { name: a.cover.menu }));
+    const dialog = screen.getByRole('dialog', { name: a.cover.title });
+    const tiles = () => within(dialog).getAllByRole('radio').map((r) => r.getAttribute('aria-label'));
+    // The file that is no picture leaves; the one online comes last
+    await waitFor(() => expect(tiles()).toEqual([strings.pictures.shownNow, a.cover.label('back.jpg', 1000, 1000), a.cover.label(a.cover.inSong, 1000, 1000), a.cover.label(a.cover.online, 500, 500)]));
+    const save = within(dialog).getByRole<HTMLButtonElement>('button', { name: strings.pictures.save });
+    expect(save.disabled).toBe(true);
+    await user.click(within(dialog).getByRole('radio', { name: a.cover.label('back.jpg', 1000, 1000) }));
+    const before = asked('library_cover').length;
+    await user.click(save);
+    await waitFor(() => expect(asked('album_cover_pick')).toEqual([{ albumId: 'a0', source: { from: 'made', hash: 'made-f1' } }]));
+    // The cover on the page is asked for again
+    await waitFor(() => expect(asked('library_cover').length).toBeGreaterThan(before));
+  });
+
+  it('goes back to the automatic cover', async () => {
+    covers = { ...COVERS, current: 'mine', own: true, source: 'online', here: [], online: false };
+    const user = await open();
+    await gear(user);
+    await user.click(screen.getByRole('menuitem', { name: a.cover.menu }));
+    await user.click(await screen.findByRole('radio', { name: strings.pictures.theAutomatic }));
+    await user.click(screen.getByRole('button', { name: strings.pictures.save }));
+    await waitFor(() => expect(asked('album_cover_pick')).toEqual([{ albumId: 'a0', source: { from: 'automatic' } }]));
+  });
+
   it('lets the edition be chosen, and given back', async () => {
     info = { ...FOUND, look: false };
     const user = await open();
-    expect(await gear(user)).toEqual([strings.edit.details, a.edition]);
+    expect(await gear(user)).toEqual([strings.edit.details, a.cover.menu, a.edition]);
     await user.click(screen.getByRole('menuitem', { name: a.edition }));
     const dialog = await screen.findByRole('dialog', { name: a.editions.title });
     await waitFor(() => expect(asked('music_editions')).toEqual([{ key: KEY }]));
@@ -321,7 +385,7 @@ describe('An album’s page, with what was found of it online', () => {
     info = { ...NOTHING, state: 'none', on: true };
     const user = await open();
     expect(dock().getByRole('button', { name: a.linkFind })).toBeTruthy();
-    expect(await gear(user)).toEqual([strings.edit.details]);
+    expect(await gear(user)).toEqual([strings.edit.details, a.cover.menu]);
   });
 });
 
@@ -356,7 +420,7 @@ describe('Settings → Online → Music', () => {
     expect(await screen.findByText(strings.online.music.troubleService)).toBeTruthy();
   });
 
-  it('lists the albums that need a look, each to confirm or to find', async () => {
+  it('lists the albums that need a look, each to compare or to find', async () => {
     music = MUSIC_ON;
     looks = [LOOK, { ...LOOK, key: 'nobody|demos', name: 'Demos', artist: '', found: null, foundArtist: null, year: null, reasons: [] }];
     const user = userEvent.setup();
@@ -368,11 +432,41 @@ describe('Settings → Online → Music', () => {
     expect(within(rows[0]).getByText('Blue · Joni Mitchell')).toBeTruthy();
     expect(within(rows[0]).getByText(a.reasons.several)).toBeTruthy();
     expect(rows[0].querySelector('.ps-list-row-picture--square')).toBeTruthy();
-    await user.click(within(rows[0]).getByRole('button', { name: strings.look.right }));
-    await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(1));
+    // One that was taken for an album is compared with it; answered, and no other to compare: the list again
+    await user.click(within(rows[0]).getByRole('button', { name: a.compare.open }));
+    await screen.findByRole('list', { name: a.compare.songs });
+    await user.click(screen.getByRole('button', { name: strings.look.right }));
+    const left = await screen.findByRole('list', { name: strings.look.title });
+    expect(within(left).getAllByRole('listitem')).toHaveLength(1);
     expect(asked('music_look_ok')).toEqual([{ key: KEY }]);
     // The one with no match: "Find it…" searches for what it is called here
-    await user.click(within(within(list).getByRole('listitem')).getByRole('button', { name: strings.look.find }));
+    await user.click(within(within(left).getByRole('listitem')).getByRole('button', { name: strings.look.find }));
     await waitFor(() => expect(asked('music_search')).toEqual([{ title: 'Demos', artist: '' }]));
+  });
+
+  it('goes through the albums that wait with the arrow keys, and Enter confirms the one that is shown', async () => {
+    music = MUSIC_ON;
+    looks = ['one', 'two', 'three'].map((key) => ({ ...LOOK, key, name: key }));
+    const user = userEvent.setup();
+    render(<OnlineSettings />);
+    await user.click(await screen.findByRole('button', { name: a.look.open(1) }));
+    await user.click((await screen.findAllByRole('button', { name: a.compare.open }))[1]);
+    const seen = () => asked('music_compare').map((x) => x?.key);
+    const songs = () => screen.findByRole('list', { name: a.compare.songs });
+    await songs();
+    expect(screen.getByText(a.compare.place(2, 3))).toBeTruthy();
+    await user.keyboard('{ArrowRight}');
+    expect(screen.getByText(a.compare.place(3, 3))).toBeTruthy();
+    await user.keyboard('{ArrowRight}{ArrowLeft}');
+    expect(seen()).toEqual(['two', 'three', 'one', 'three']);
+    await songs();
+    // Held down, Enter answers once: the next one, which opens by itself, is not confirmed unseen
+    await user.keyboard('{Enter>4/}');
+    await waitFor(() => expect(screen.getByText(a.compare.place(1, 2))).toBeTruthy());
+    await songs();
+    expect(asked('music_look_ok')).toEqual([{ key: 'three' }]);
+    // Back to the list, which has the two others
+    await user.click(screen.getByRole('button', { name: a.compare.back }));
+    expect(within(await screen.findByRole('list', { name: strings.look.title })).getAllByRole('listitem')).toHaveLength(2);
   });
 });

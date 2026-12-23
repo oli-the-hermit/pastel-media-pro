@@ -96,6 +96,9 @@ pub struct LibAlbum {
     /// How many songs the album has: those of the edition it was matched with, else the highest number its files
     /// name; nothing when that is not known.
     pub total: Option<u32>,
+    /// Its discs that have a name of their own, by number ("Paris 1937"): `music_groups::disc_names`.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub disc_names: BTreeMap<u32, String>,
     /// The keys of the albums that were made one with this one because they were matched with the same album
     /// (`merge_matched`): what is kept about them stays.
     #[serde(skip)]
@@ -403,6 +406,8 @@ pub struct LibraryState {
     /// Album id → the files to look in for its cover, and the cover's hash in the image cache once it is known.
     cover_sources: Mutex<HashMap<String, Vec<PathBuf>>>,
     covers: Mutex<HashMap<String, Option<String>>>,
+    /// Album id → the cover the person chose for it (`album_covers.rs`).
+    picked_covers: Mutex<HashMap<String, String>>,
 }
 
 /// The test folder, in a build that has one.
@@ -482,15 +487,32 @@ pub fn refresh_places(app: &AppHandle) {
 }
 
 /// An album of the library in memory: its artist ("" for a compilation) and title.
-pub fn album_named(app: &AppHandle, album_id: &str) -> Option<(String, String)> {
+pub fn album_named(app: &AppHandle, album_id: &str) -> Option<(String, String, String)> {
     let state = app.state::<LibraryState>();
     let lib = state.library.lock().unwrap();
-    lib.as_ref()?.albums.iter().find(|a| a.id == album_id).map(|a| (a.artist.clone(), a.title.clone()))
+    lib.as_ref()?.albums.iter().find(|a| a.id == album_id).map(|a| (a.key.clone(), a.artist.clone(), a.title.clone()))
 }
 
 /// An album's cover is asked for again the next time a page wants it (one was found online).
 pub fn forget_cover(app: &AppHandle, album_id: &str) {
     app.state::<LibraryState>().covers.lock().unwrap().remove(album_id);
+}
+
+/// The person chose an album's cover, or let go of it (nothing): shown from now on, before the library is read again.
+pub fn cover_picked(app: &AppHandle, album_id: &str, hash: Option<&str>) {
+    let state = app.state::<LibraryState>();
+    let mut picked = state.picked_covers.lock().unwrap();
+    match hash {
+        Some(hash) => picked.insert(album_id.to_string(), hash.to_string()),
+        None => picked.remove(album_id),
+    };
+    drop(picked);
+    forget_cover(app, album_id);
+}
+
+/// The files an album's cover may come from.
+pub fn cover_files(app: &AppHandle, album_id: &str) -> Vec<PathBuf> {
+    app.state::<LibraryState>().cover_sources.lock().unwrap().get(album_id).cloned().unwrap_or_default()
 }
 
 /// Every album that had no cover is asked again the next time a page wants it.
@@ -532,6 +554,7 @@ pub fn invalidate(app: &AppHandle) {
     *state.library.lock().unwrap() = None;
     crate::privacy::forget(app);
     state.cover_sources.lock().unwrap().clear();
+    state.picked_covers.lock().unwrap().clear();
     state.covers.lock().unwrap().clear();
 }
 
@@ -1258,7 +1281,7 @@ fn merge_matched(conn: &Connection, lib: &mut Library, sources: &mut HashMap<Str
         let shown: HashSet<String> = list.iter().flat_map(|i| lib.albums[*i].track_ids.iter().cloned()).collect();
         let mut songs: Vec<&mut LibTrack> = lib.tracks.iter_mut().filter(|t| shown.contains(&t.id) || t.copy_of.as_ref().is_some_and(|c| shown.contains(c))).collect();
         let track_ids = crate::albums::one_of_each(&mut songs, false);
-        let (mut also, mut raw, mut files, mut year) = (vec![], vec![], vec![], None);
+        let (mut also, mut raw, mut files, mut year, mut cover, mut names) = (vec![], vec![], vec![], None, None, BTreeMap::new());
         for i in rest {
             let other = &lib.albums[*i];
             also.push(other.key.clone());
@@ -1266,12 +1289,22 @@ fn merge_matched(conn: &Connection, lib: &mut Library, sources: &mut HashMap<Str
             raw.extend(other.raw.iter().cloned());
             files.extend(sources.remove(&other.id).unwrap_or_default());
             year = year.or(other.year);
+            cover = cover.or_else(|| other.own.get(crate::music_edits::COVER).cloned());
+            for (disc, name) in &other.disc_names {
+                names.entry(*disc).or_insert_with(|| name.clone());
+            }
         }
         let album = &mut lib.albums[into];
         album.track_ids = track_ids;
         album.also.extend(also);
         album.raw.extend(raw);
         album.year = album.year.or(year);
+        if let Some(cover) = cover {
+            album.own.entry(crate::music_edits::COVER.into()).or_insert(cover);
+        }
+        for (disc, name) in names {
+            album.disc_names.entry(disc).or_insert(name);
+        }
         sources.entry(album.id.clone()).or_default().extend(files);
         gone.extend(rest.iter().copied());
     }
@@ -1664,6 +1697,7 @@ pub async fn library_get(app: AppHandle) -> Result<Library, String> {
         // Covers kept for albums that are gone leave the cache, behind everything else.
         let (app3, albums) = (app.clone(), sources.clone());
         tauri::async_runtime::spawn_blocking(move || crate::covers::after_library(&app3, &albums));
+        *state.picked_covers.lock().unwrap() = lib.albums.iter().filter_map(|a| Some((a.id.clone(), a.own.get(crate::music_edits::COVER)?.clone()))).collect();
         *state.cover_sources.lock().unwrap() = sources;
         *state.library.lock().unwrap() = Some(lib.clone());
         crate::privacy::keep(&app, &lib);
@@ -1689,19 +1723,26 @@ pub fn video_id(conn: &Connection, path: &str) -> Result<i64, String> {
 
 /// An album's cover as it is in its files: the first embedded picture of its first songs, or a cover image in their folder.
 pub(crate) fn cover_bytes(files: &[PathBuf]) -> Option<Vec<u8>> {
-    for f in files.iter().take(COVER_FILES) {
-        let tf = Probe::open(f).ok().and_then(|p| p.options(ParseOptions::new().read_properties(false)).read().ok());
-        if let Some(tf) = tf {
-            let pics: Vec<_> = tf.tags().iter().flat_map(|t| t.pictures()).collect();
-            if let Some(p) = pics.iter().find(|p| p.pic_type() == PictureType::CoverFront).or(pics.first()) {
-                return Some(p.data().to_vec());
-            }
-        }
+    cover_from(files).map(|c| c.1)
+}
+
+/// The pictures inside a song, its front cover first.
+pub(crate) fn pictures_inside(file: &Path) -> Vec<Vec<u8>> {
+    let Some(tf) = Probe::open(file).ok().and_then(|p| p.options(ParseOptions::new().read_properties(false)).read().ok()) else { return vec![] };
+    let mut pics: Vec<_> = tf.tags().iter().flat_map(|t| t.pictures()).collect();
+    pics.sort_by_key(|p| p.pic_type() != PictureType::CoverFront);
+    pics.into_iter().map(|p| p.data().to_vec()).collect()
+}
+
+/// The same, with the image file it is from; none for a picture inside a song.
+pub(crate) fn cover_from(files: &[PathBuf]) -> Option<(Option<PathBuf>, Vec<u8>)> {
+    if let Some(inside) = files.iter().take(COVER_FILES).find_map(|f| pictures_inside(f).into_iter().next()) {
+        return Some((None, inside));
     }
     let dir = files.first()?.parent()?;
     let names: Vec<_> = std::fs::read_dir(dir).ok()?.flatten().collect();
     let found = names.iter().find(|e| FOLDER_COVERS.contains(&e.file_name().to_string_lossy().to_lowercase().as_str()))?;
-    std::fs::read(found.path()).ok()
+    std::fs::read(found.path()).ok().map(|bytes| (Some(found.path()), bytes))
 }
 
 /// An album's cover as a 256 px JPEG: its first embedded picture, or a cover image in its folder. For what is not
@@ -1716,7 +1757,7 @@ pub fn cover_thumbnail(files: &[PathBuf]) -> Option<Vec<u8>> {
 }
 
 /// An album's cover, or nothing: the hash of a picture in the image cache, which the window asks for at the
-/// pictures' address like a poster (`art.rs`). It is the album's own (from its files or folder; made once and
+/// pictures' address like a poster (`art.rs`). It is the one the person chose (`album_covers.rs`), else the album's own (from its files or folder; made once and
 /// kept, `covers.rs`), or else the one found online before (`musicbrainz.rs`; an album with neither may be looked up
 /// there, when the person switched that on). Asked once per album and session.
 #[tauri::command]
@@ -1724,9 +1765,10 @@ pub async fn library_cover(app: AppHandle, state: tauri::State<'_, LibraryState>
     if let Some(c) = state.covers.lock().unwrap().get(&album_id) {
         return Ok(c.clone());
     }
-    let files = state.cover_sources.lock().unwrap().get(&album_id).cloned().unwrap_or_default();
+    let files = cover_files(&app, &album_id);
+    let picked = state.picked_covers.lock().unwrap().get(&album_id).cloned();
     let (app2, id) = (app.clone(), album_id.clone());
-    let hash = tauri::async_runtime::spawn_blocking(move || crate::covers::own(&app2, &files).or_else(|| crate::musicbrainz::cover_for(&app2, &id))).await.map_err(|e| e.to_string())?;
+    let hash = tauri::async_runtime::spawn_blocking(move || picked.filter(|hash| crate::art::images_dir(&app2).join(format!("{hash}.jpg")).is_file()).or_else(|| crate::covers::own(&app2, &files)).or_else(|| crate::musicbrainz::cover_for(&app2, &id))).await.map_err(|e| e.to_string())?;
     // "None" is kept only while the library is in memory: an album asked about in the moment between a change and
     // the next reading of the library is not known by its names yet, and must be asked again, not left without a cover.
     if hash.is_some() || state.library.lock().unwrap().is_some() {

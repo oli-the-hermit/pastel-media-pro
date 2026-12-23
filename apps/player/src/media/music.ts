@@ -31,6 +31,10 @@ export interface AlbumEntry {
   coverId: string;
   /** What it is looked up by (`musicLookup.ts`); nothing for the songs without an album, and outside the desktop app. */
   lookup?: string;
+  /** Its discs' own names, by their number. */
+  discNames?: Record<number, string>;
+  /** What tells it from another of the same artist whose name begins the same, for the two to be told apart in a grid. */
+  apart?: string;
   /** What it is called by itself, when the person gave it another name. */
   said?: { title: string; artist: string };
   /** When its newest song joined the library. */
@@ -101,6 +105,51 @@ function collaborations(names: string[], alone: ReadonlySet<string>): (name: str
   return (name) => [...new Map([name, ...(partsOf.get(fold(name)) ?? []).filter(known)].map((n) => [fold(n), n])).values()];
 }
 
+/** From how many letters on two names that begin the same read the same in a grid, where the rest is cut off. */
+const SAME_START = 20;
+const wordsOf = (title: string) => title.trim().split(/\s+/).filter(Boolean);
+/** How a word is compared: by its letters, or as it is when it has none ("+", "10''"). */
+const plainWord = (word: string) => fold(word) || word;
+
+/** How much two names have in common at their start: whole words, and letters. */
+function commonStart(a: string[], b: string[]): { words: number; letters: number } {
+  let words = 0;
+  while (words < a.length && words < b.length && plainWord(a[words]) === plainWord(b[words])) words += 1;
+  let letters = a.slice(0, words).join(' ').length + (words > 0 && words < a.length ? 1 : 0);
+  const [x, y] = [plainWord(a[words] ?? ''), plainWord(b[words] ?? '')];
+  for (let i = 0; i < x.length && x[i] === y[i]; i += 1) letters += 1;
+  return { words, letters };
+}
+
+/**
+ * Two albums of one artist whose names begin with the same twenty letters or more: each is given what tells it apart
+ * ("10'' + Flexi"), and those of exactly one name their years. No other album is touched.
+ */
+function tellApart(albums: AlbumEntry[]): void {
+  const theirs = new Map<string, { entry: AlbumEntry; words: string[] }[]>();
+  for (const entry of albums) {
+    const by = entry.various ? '' : fold(entry.artist);
+    theirs.set(by, [...(theirs.get(by) ?? []), { entry, words: wordsOf(entry.title) }]);
+  }
+  for (const list of theirs.values()) {
+    if (list.length < 2) continue;
+    // By their words, so what has the most in common with a name is beside it
+    const key = (words: string[]) => words.map(plainWord).join(' ');
+    list.sort((a, b) => (key(a.words) < key(b.words) ? -1 : key(a.words) > key(b.words) ? 1 : 0));
+    list.forEach(({ entry, words }, i) => {
+      const beside = [list[i - 1], list[i + 1]].filter(Boolean).map((other) => ({ other, common: commonStart(words, other.words) }));
+      const close = beside.filter((b) => b.common.letters >= SAME_START);
+      if (close.length === 0) return;
+      let from = Math.max(...close.map((b) => b.common.words));
+      // "1" says little alone: "Vol. 1"
+      if (from > 0 && from === words.length - 1 && /^\W*(?:\d{1,3}|[ivx]+)\W*$/i.test(words[from])) from -= 1;
+      const rest = words.slice(from).join(' ').replace(/[()[\]{}]/g, ' ').replace(/\s+/g, ' ').replace(/^[\s\-–—:,;·]+|[\s\-–—:,;·]+$/g, '');
+      if (rest) entry.apart = rest;
+      else if (entry.year && close.some((b) => b.other.entry.year !== entry.year)) entry.apart = String(entry.year);
+    });
+  }
+}
+
 const newest = (tracks: LibTrack[]) => tracks.reduce((m, t) => Math.max(m, t.addedAt ?? 0), 0);
 
 /**
@@ -122,10 +171,11 @@ export function buildMusic(library: Pick<Library, 'tracks' | 'albums'>, share: n
     }
     const various = !a.artist && new Set(tracks.map((t) => fold(t.artist))).size > 1;
     const total = a.total ?? null;
-    const entry: AlbumEntry = { id: a.id, title: a.title, artist: a.artist, various, year: a.year, tracks, coverId: a.id, lookup: a.key, said: a.said, addedAt: newest(tracks), total, partial: tooLittle(tracks.length, total, share) };
+    const entry: AlbumEntry = { id: a.id, title: a.title, artist: a.artist, various, year: a.year, tracks, coverId: a.id, lookup: a.key, discNames: a.discNames, said: a.said, addedAt: newest(tracks), total, partial: tooLittle(tracks.length, total, share) };
     albums.push(entry);
     for (const t of tracks) albumOf.set(t.id, entry);
   }
+  tellApart(albums.filter((a) => !a.partial));
   if (loose.length > 0) {
     const entry: AlbumEntry = { id: NO_ALBUM, title: '', artist: '', various: true, year: null, tracks: loose, coverId: '', addedAt: newest(loose), total: null, partial: false };
     albums.push(entry);
@@ -268,5 +318,5 @@ export const albumStillOpen = (index: MusicIndex, open: { id: string; song?: str
 
 /** The library album behind an entry, for the pieces that still take one (the album page, the cover). */
 export function asLibAlbum(entry: AlbumEntry): LibAlbum {
-  return { id: entry.coverId || entry.id, title: entry.title, artist: entry.artist, year: entry.year, trackIds: entry.tracks.map((t) => t.id) };
+  return { id: entry.coverId || entry.id, title: entry.title, artist: entry.artist, year: entry.year, trackIds: entry.tracks.map((t) => t.id), discNames: entry.discNames };
 }

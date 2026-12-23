@@ -52,6 +52,7 @@ const IN_USE: &str = "SELECT poster FROM videos WHERE poster IS NOT NULL
      UNION SELECT cover FROM album_art WHERE cover IS NOT NULL
      UNION SELECT hash FROM images WHERE origin = 'album'
      UNION SELECT hash FROM art
+     UNION SELECT value FROM album_edits WHERE field = 'cover'
      UNION SELECT value FROM file_edits WHERE field IN ('poster', 'backdrop', 'logo', 'still') AND value IS NOT NULL
      UNION SELECT value FROM series_edits WHERE field IN ('poster', 'backdrop', 'logo', 'still') AND value IS NOT NULL";
 

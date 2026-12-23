@@ -94,6 +94,23 @@ describe('Music, as its page lists it', () => {
     expect(index.artists.find((a) => a.id === artistId('  MARTA vey'))?.name).toBe('Marta Vey');
   });
 
+  it('tells apart two albums of one artist whose names begin the same, and no others', () => {
+    const by = 'Les Joyaux De La Princesse';
+    const named = (list: [string, string, number?][]) => {
+      const songs = list.map(([title, artist], i) => song(`Song ${i}`, artist, title));
+      return buildMusic({ tracks: songs, albums: list.map(([title, artist, year], i) => ({ ...album(`b${i}`, title, artist, [songs[i]]), year: year ?? null })) }).albums.map((x) => x.apart);
+    };
+    expect(named([[`Aux Volontaires Croix de Sang (10'' + Flexi)`, by], ['Aux volontaires croix de sang [CD Edition]', by], ['Exposition Internationale', by]])).toEqual([`10'' + Flexi`, 'CD Edition', undefined]);
+    // A number alone takes the word before it; a name that is the start of another has nothing left but its year
+    expect(named([['The Complete Recordings Vol. 1', by], ['The Complete Recordings Vol. 2', by]])).toEqual(['Vol. 1', 'Vol. 2']);
+    expect(named([['Exposition Internationale', by, 1993], ['Exposition Internationale (Deluxe)', by, 2005]])).toEqual(['1993', 'Deluxe']);
+    // Exactly one name: the years, when they are not the same
+    expect(named([['Croix de Bois Croix de Feu', by, 1991], ['Croix de bois, croix de feu', by, 1999]])).toEqual(['1991', '1999']);
+    expect(named([['Croix de Bois Croix de Feu', by], ['Croix de Bois Croix de Feu', by]])).toEqual([undefined, undefined]);
+    // Short names, and other artists, stay as they are
+    expect(named([['Blue One', by], ['Blue Two', by], ['The Complete Recordings One', 'A'], ['The Complete Recordings Two', 'B']])).toEqual([undefined, undefined, undefined, undefined]);
+  });
+
   it('lists a compilation under each artist with a song on it', () => {
     const a = song('First', 'Cecil Sharp Project', 'English Folk');
     const b = song('Second', 'Bella Hardy', 'English Folk');

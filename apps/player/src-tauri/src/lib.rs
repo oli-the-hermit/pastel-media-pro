@@ -3,6 +3,7 @@ use tauri::{DragDropEvent, Manager, WindowEvent};
 mod albums;
 #[cfg(debug_assertions)]
 mod bridge;
+mod album_covers;
 pub mod art;
 pub mod cache;
 mod categories;
@@ -273,6 +274,12 @@ fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 
         music_work::music_set_edition,
         music_work::music_look_list,
         music_work::music_look_ok,
+        music_work::music_compare,
+        music_work::music_found_cover,
+        album_covers::album_covers_get,
+        album_covers::album_cover_here,
+        album_covers::album_cover_online,
+        album_covers::album_cover_pick,
         open::open_launched,
         open::open_take,
         open::open_pick,
