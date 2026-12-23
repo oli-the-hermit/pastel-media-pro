@@ -419,6 +419,9 @@ body {
   margin-inline-start: auto;
 }
 
+/* A title's poster (or its name, without one) stands on the same left edge as the rows under it. */
+.mp-title-header { --ps-title-header-inset-start: 0px; }
+
 .mp-heading-sm {
   margin: 0;
   font-size: var(--ps-font-size-lg);

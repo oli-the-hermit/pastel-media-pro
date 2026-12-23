@@ -175,6 +175,7 @@ export function TitlePage({ kind, title, named, path, facts, badges, languages, 
     <div className="mp-page">
       <PageNav backLabel={backLabel} onBack={onBack} autoFocus={!toPlay} />
       <TitleHeader
+        className="mp-title-header"
         overline={kind}
         title={title}
         path={path}
