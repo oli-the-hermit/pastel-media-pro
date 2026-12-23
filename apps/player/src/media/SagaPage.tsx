@@ -42,9 +42,10 @@ export function SagaPage({ saga, history, onOpenFilm, onBack, backLabel }: {
   const length = films.reduce((sum, f) => sum + (f.duration ?? 0), 0);
   const years = films.map((f) => f.year).filter((y): y is number => !!y);
   const span = years.length === 0 ? '' : Math.min(...years) === Math.max(...years) ? String(years[0]) : `${Math.min(...years)} to ${Math.max(...years)}`;
-  // A shelf (ux.md §6, the restyle): Back in the toolbar card; what it is, its name and its films in the content card.
+  // A shelf (ux.md §6, the restyle): Back at the top; what it is, its name and its films below. No cards (2026-12-23).
   return (
     <BrowseLayout
+      bare
       label={saga.name}
       toolbar={
         <Toolbar label={strings.sagas.controls} className="mp-toolbar">

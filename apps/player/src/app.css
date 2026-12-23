@@ -861,17 +861,17 @@ body {
 
 /* Back and Forward of a page opened over another (ux.md §6, 2026-12-10): a strip at the page's top left that stays
    while the page scrolls, on a band of the page's background that reaches up over the shell's few pixels above the
-   page, as a shelf's toolbar does (the design system's BrowseLayout). A search that adds to the page follows the pair. */
+   page and out over the room its rows keep for focus rings, as a shelf's controls do (the design system's BrowseLayout). A search that adds to the page follows the pair. */
 .mp-page-nav {
   position: sticky;
-  top: calc(-1 * var(--ps-space-4));
+  top: calc(-1 * var(--ps-app-shell-over));
   z-index: var(--ps-z-sticky);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--ps-space-12);
-  margin-top: calc(-1 * var(--ps-space-4));
-  padding: var(--ps-space-4) 0;
+  margin: calc(-1 * var(--ps-app-shell-over)) calc(-1 * var(--ps-space-12)) 0;
+  padding: var(--ps-app-shell-over) var(--ps-space-12) var(--ps-space-4);
   background: var(--ps-bg);
 }
 .mp-page-nav > .mp-search {
@@ -920,7 +920,7 @@ body {
 /* A shelf's toolbar (ux.md §6, the restyle): the search at Studio Pro's width. */
 .mp-toolbar { gap: var(--ps-space-12); }
 .mp-toolbar > .mp-search { flex: 0 1 300px; min-width: 200px; }
-/* A toolbar card in lines (Streaming, the Library): the sections with the search and what acts on the library at
+/* A page's controls in lines (Streaming, the Library): the sections with the search and what acts on the library at
    their end, then the categories, then the chips with the tile size and the sort at their end. */
 .mp-toolbar-lines {
   container-type: inline-size;
@@ -1024,7 +1024,7 @@ body {
 
 /* Every genre of a shelf, under its row's heading. */
 .mp-genres { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: var(--ps-space-16); }
-/* A category's grid, at the end of its page: its toolbar card stays under the strip with Back, which stays too. */
+/* A category's grid, at the end of its page: its controls stay under the strip with Back, which stays too. */
 .mp-category-grid { --ps-browse-top: calc(var(--ps-icon-button-size-sm) + var(--ps-space-4)); }
 /* Parts of a page or of a shelf's content (a day of the history, a label's films and series; Streaming's Home under
    its first line). */

@@ -69,6 +69,7 @@ export function CategoryPage({ shelf, category, shelves, history, state, onState
         <section className="mp-section" aria-label={label}>
           <h2 className="mp-heading-sm">{label}</h2>
           <BrowseLayout
+            bare
             className="mp-category-grid"
             label={label}
             toolbar={

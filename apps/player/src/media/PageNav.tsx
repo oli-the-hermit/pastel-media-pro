@@ -16,7 +16,7 @@ export const PageHistory = createContext<{ forward?: () => void } | null>(null);
  * Back and Forward, in the same place on every page opened over another (ux.md §6, 2026-12-10): a strip at the page's
  * top left that stays while the page scrolls. Back is a chevron with the name of where it goes; it carries `data-back`,
  * which Esc, Backspace, a controller's B and Big Picture's bar press. Forward shows where the pages keep what was left.
- * `inline` is the pair without the strip, for a page whose toolbar card already stays in view; `bare` is the pair
+ * `inline` is the pair without the strip, for a page whose controls already stay in view; `bare` is the pair
  * alone as two chevrons, for the start of a first page's line.
  */
 export function PageNav({ backLabel, onBack, onForward, autoFocus = true, inline = false, bare = false, children }: {

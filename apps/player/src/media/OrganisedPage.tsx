@@ -88,11 +88,12 @@ export function OrganisedPage({ by, shelves, history, onOpenFilm, onOpenSeries, 
     { key: 'vertical', count: found.verticals.length, grid: <VideoGrid videos={found.verticals} history={history} label={strings.streaming.kinds.vertical} onOpen={onOpenFilm} selecting={selecting} shape="tall" /> },
   ].filter((p) => p.count > 0) as { key: 'film' | 'series' | 'clip' | 'vertical'; count: number; grid: JSX.Element }[];
 
-  // A shelf (ux.md §6, the restyle): Back, then Select and the menu of the label or the collection, in the toolbar
-  // card; what it is, its name and its titles in the content card.
+  // A shelf (ux.md §6, the restyle): Back, then Select and the menu of the label or the collection, at the
+  // top; what it is, its name and its titles below. No cards (2026-12-23).
   return (
     <>
       <BrowseLayout
+        bare
         label={name}
         toolbar={
           <Toolbar label={strings.organise.controls} className="mp-toolbar">

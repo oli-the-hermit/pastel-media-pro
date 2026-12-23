@@ -104,7 +104,7 @@ export function AlbumsGrid({ albums, onOpen }: { albums: AlbumEntry[]; onOpen: (
 /**
  * Songs as a list: their number in it, title and artist, album, when they were added, length. The whole list is
  * handed over: the design system's TrackList draws only the rows near the screen once there are many. `bare` inside a
- * card that is already there (a shelf's content card), else on a card of its own.
+ * shelf (which has no cards, 2026-12-23), else on a card of its own.
  */
 export function SongsList({ songs, label, bare = false }: { songs: LibTrack[]; label: string; bare?: boolean }) {
   const playback = usePlayback();
@@ -473,9 +473,10 @@ export function MusicPage({ library }: { library: Library }) {
   }
 
   const count = view === 'songs' ? songs.length : view === 'albums' ? albums.length : artists.length;
-  // A shelf (ux.md §6, the restyle): every control in the toolbar card, the covers or the songs in the content card.
+  // A shelf (ux.md §6, the restyle): every control at the top, the covers or the songs below, with no cards (2026-12-23).
   return (
     <BrowseLayout
+      bare
       label={strings.music.views[view]}
       toolbar={
         <Toolbar label={strings.music.controls} className="mp-toolbar">

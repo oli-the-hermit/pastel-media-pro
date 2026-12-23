@@ -256,10 +256,11 @@ export function LibraryPage({ library }: { library: Library }) {
       data-mp-sections=""
     />
   );
-  // Each section is a shelf (ux.md §6, the restyle): in the toolbar card the sections, with what acts on that section
-  // at their end, and its chips under them; the tiles, the rows or the list in the content card.
+  // Each section is a shelf (ux.md §6, the restyle): at the top the sections, with what acts on that section
+  // at their end, and its chips under them; the tiles, the rows or the list below. No cards (2026-12-23).
   const page = (content: ReactNode, { end, chips }: { end?: ReactNode; chips?: ReactNode } = {}) => (
     <BrowseLayout
+      bare
       label={strings.mine.sections[section]}
       toolbar={
         <div className="mp-toolbar-lines">

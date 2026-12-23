@@ -592,7 +592,7 @@ export function StreamingPage({ library }: { library: Library | null }) {
   }
   if (!isShelf(section)) {
     return withSections(
-      <BrowseLayout label={strings.streaming.views[section].label} toolbar={toolbar(make)}>
+      <BrowseLayout bare label={strings.streaming.views[section].label} toolbar={toolbar(make)}>
         {content}
       </BrowseLayout>,
     );
@@ -628,6 +628,7 @@ export function StreamingPage({ library }: { library: Library | null }) {
   return withSections(
     <>
       <BrowseLayout
+        bare
         label={strings.streaming.views[section].label}
         toolbar={toolbar(
           whole > 0 ? (

@@ -183,8 +183,8 @@ function OpenPlaylist({ playlist, library, songs, onBack }: { playlist: Playlist
 
 /**
  * Playlists: the lists of songs a person makes, a shelf in two cards (ux.md §6, the restyle): the sort, the search and
- * New playlist, a bare icon, in the toolbar card (after the Library's sections, which come as `head`); the playlists
- * in the content card. A playlist opens on its own page.
+ * New playlist, a bare icon, at the top (after the Library's sections, which come as `head`); the playlists
+ * below. A playlist opens on its own page.
  */
 export function PlaylistsPage({ library, head, first, start = null, onStarted }: {
   library: Library;
@@ -238,7 +238,7 @@ export function PlaylistsPage({ library, head, first, start = null, onStarted }:
       </Nothing>
     );
     return head ? (
-      <BrowseLayout label={strings.mine.sections.playlists} toolbar={<div className="mp-toolbar-line">{head}</div>}>
+      <BrowseLayout bare label={strings.mine.sections.playlists} toolbar={<div className="mp-toolbar-line">{head}</div>}>
         {empty}
       </BrowseLayout>
     ) : (
@@ -246,9 +246,10 @@ export function PlaylistsPage({ library, head, first, start = null, onStarted }:
     );
   }
   // A shelf (ux.md §6, the restyle): the Library's sections, with the sort, the search and New playlist at their end,
-  // in the toolbar card; the playlists in the content card.
+  // at the top; the playlists below.
   return (
     <BrowseLayout
+      bare
       label={strings.mine.sections.playlists}
       toolbar={
         <div className="mp-toolbar-line">
