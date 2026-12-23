@@ -354,7 +354,7 @@ function OpenArtist({ artist, onOpenAlbum, onBack, onRenamed }: { artist: Artist
         icon={<IconUser size={48} />}
         toolsLabel={strings.music.artistTools}
         tools={
-          isDesktop() && artist.name ? (
+          isDesktop() && artist.name && !artist.shared ? (
             <IconButton surface="overlay" label={strings.edit.details} onClick={() => setDetailing({ kind: 'artist', key: artist.name, name: artist.name })}>
               <IconEdit size={18} />
             </IconButton>

@@ -19,6 +19,8 @@ use std::sync::LazyLock;
 const NUMBERS: [&str; 10] = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
 /// "Greatest Hits CD2", "Greatest Hits, Disc 2", "Greatest Hits Disc Two": no brackets and no dash.
 static BARE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(.*[^\s,:;_-])[\s,:;_-]+(?:(?:disc|disk|cd)[\s_]*#?(\d{1,2})|(?:disc|disk)\s+(one|two|three|four|five|six|seven|eight|nine|ten))$").unwrap());
+/// "Greatest Hits: CD 3 Paris 1937", "Greatest Hits, Disc Two - Live": the disc after a comma or a colon, then a name of its own.
+static NAMED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(.*[^\s,:;_-])\s*[,:;]\s*(?:(?:disc|disk|cd)[\s_]*#?(\d{1,2})|(?:disc|disk)\s+(one|two|three|four|five|six|seven|eight|nine|ten))\b.+$").unwrap());
 
 fn number_of(word: &str) -> Option<u32> {
     if let Some(at) = NUMBERS.iter().position(|n| *n == word) {
@@ -39,13 +41,13 @@ fn marker(text: &str, disco: bool) -> Option<u32> {
 }
 
 /// An album's title without the disc it names at its end, and that disc: "Blue (Disc 2)", "Blue [CD2]", "Blue - Disc
-/// Two: Live", "Blue CD 2". An edition's words after it stay ("Blue (Disc 2) [Remastered]" is "Blue [Remastered]").
+/// Two: Live", "Blue CD 2", "Blue: CD 3 Paris". An edition's words after it stay ("Blue (Disc 2) [Remastered]" is "Blue [Remastered]").
 pub fn without_disc(title: &str) -> Option<(String, u32)> {
     let mut t = title.trim();
     let mut after: Vec<&str> = vec![];
     let with = |base: &str, after: &[&str]| std::iter::once(base.trim_end()).chain(after.iter().rev().copied()).collect::<Vec<_>>().join(" ");
     loop {
-        if let Some(c) = BARE.captures(t) {
+        if let Some(c) = BARE.captures(t).or_else(|| NAMED.captures(t)) {
             let disc = c.get(2).or(c.get(3)).and_then(|n| number_of(&n.as_str().to_lowercase()))?;
             return Some((with(&c[1], &after), disc));
         }
@@ -284,6 +286,38 @@ fn former(songs: &[Song], compilation: bool, now: (&str, &str)) -> Vec<(String, 
     out
 }
 
+/// An album's title as two ways of writing it are held against each other: "Witch-Hunt & The Rites" is "WitchHunt &
+/// Rites". No spaces, no articles, no "and".
+fn run_together(title: &str) -> String {
+    const SMALL: [&str; 14] = ["the", "a", "an", "and", "le", "la", "les", "el", "los", "las", "der", "die", "das", "y"];
+    folded(&album_plain(title)).split_whitespace().filter(|w| !SMALL.contains(w)).collect()
+}
+
+/// One album whose songs write its title in two ways: the same artist, the same folder, titles that differ only in
+/// spaces and small words, and song numbers that go on from each other. Two albums the person named themselves stay
+/// two, and so does any song without a number or with one that is taken.
+fn two_spellings(groups: &mut BTreeMap<(String, String), Vec<Song>>, edits: &MusicEdits) {
+    let mut by: HashMap<(String, String, String), Vec<(String, String)>> = HashMap::new();
+    for (key, songs) in groups.iter() {
+        let title = run_together(&songs[0].t.album);
+        let theirs = songs.iter().any(|s| s.was.contains_key("album") || edits.albums.get(&s.raw).is_some_and(|o| o.contains_key("title")));
+        if !title.is_empty() && !theirs && songs.iter().all(|s| s.home == songs[0].home) {
+            by.entry((key.0.clone(), title, songs[0].home.clone())).or_default().push(key.clone());
+        }
+    }
+    let place = |s: &Song| s.t.number.map(|n| (s.marked.or(s.t.disc).unwrap_or(1), n));
+    for keys in by.into_values().filter(|k| k.len() > 1) {
+        let (first, rest) = keys.split_first().unwrap();
+        for other in rest {
+            let taken: HashSet<_> = groups[first].iter().map(place).collect();
+            if !taken.contains(&None) && groups[other].iter().map(place).all(|p| p.is_some() && !taken.contains(&p)) {
+                let songs = groups.remove(other).unwrap();
+                groups.get_mut(first).unwrap().extend(songs);
+            }
+        }
+    }
+}
+
 pub struct Grouped {
     pub albums: Vec<LibAlbum>,
     pub tracks: Vec<LibTrack>,
@@ -300,6 +334,7 @@ pub fn group(roots: &[String], audio: Vec<(LibTrack, String)>, edits: &MusicEdit
         let s = read(t, album_artist, edits, &roots);
         groups.entry((name_key(&s.shown_by), album_key(&s.t.album))).or_default().push(s);
     }
+    two_spellings(&mut groups, edits);
     // A compilation's songs carry their own artists and often no album artist, which made one album per artist.
     // Groups that share a title and a folder are one album (a set's folder is the one its discs are in); it has no
     // artist of its own (the page says "Various artists").
@@ -415,10 +450,11 @@ mod tests {
         for (title, base, disc) in [
             ("Blue (Disc 2)", "Blue", 2), ("Blue [CD2]", "Blue", 2), ("Blue (CD 3 of 3)", "Blue", 3), ("Blue - Disc Two", "Blue", 2), ("Blue (Disc 1: The Hits)", "Blue", 1),
             ("Blue CD1", "Blue", 1), ("Blue, Disc 2", "Blue", 2), ("Blue Disc Three", "Blue", 3), ("Blue (Disco 2)", "Blue", 2), ("Blue (Disc 2) [Remastered]", "Blue [Remastered]", 2),
+            ("Blue: CD 3 Paris 1937", "Blue", 3), ("Blue, Disc Two - Live", "Blue", 2),
         ] {
             assert_eq!(without_disc(title), Some((base.to_string(), disc)), "{title}");
         }
-        for whole in ["Blue", "Blue (Live)", "Disc 1", "Blue (Vol. 2)", "Italo Disco 2", "Disco 3", "Blue (Deluxe Edition)", "ABCD 2", "Blue (Discography)", "Best of CD 100"] {
+        for whole in ["Blue", "Blue (Live)", "Disc 1", "Blue (Vol. 2)", "Italo Disco 2", "Disco 3", "Blue (Deluxe Edition)", "ABCD 2", "Blue (Discography)", "Best of CD 100", "Blue: CD 1999 Sessions", "Blue: Discs of Gold"] {
             assert_eq!(without_disc(whole), None, "{whole}");
         }
     }
@@ -457,6 +493,33 @@ mod tests {
         assert_eq!(shown(&by_name), set("The Box", "", &["1-1 A", "2-1 C"]));
         // Not after the library's own folder
         assert_eq!(grouped(vec![song("A", "", "CD1", 1, None, r"D:\Music\CD1\01 - A.mp3")]).albums[0].title, "CD1");
+    }
+
+    #[test]
+    fn a_set_whose_last_disc_has_a_name_is_one_album_and_other_pressings_stay_apart() {
+        // As a set was found tagged: no disc numbers, and the third disc called after itself too
+        let at = |disc: &str| format!(r"D:\Music\(1998) Exposition\{disc}\01.mp3");
+        let whole = grouped(vec![
+            song("A", "Les Joyaux", "Exposition Internationale CD1", 1, None, &at("CD1")), song("B", "Les Joyaux", "Exposition Internationale CD2", 1, None, &at("CD2")),
+            song("C", "Les Joyaux", "Exposition Internationale: CD 3 Paris 1937", 1, None, &at("CD3 - Paris1937")),
+        ]);
+        assert_eq!(shown(&whole), set("Exposition Internationale", "Les Joyaux", &["1-1 A", "2-1 B", "3-1 C"]));
+        let pressings = grouped(["Croix De Bois - Croix De Feu (10 '') + Flexi", "Croix De Bois, Croix De Feu 10'' LP", "Croix De Bois - Croix De Feu (10'')"].iter().enumerate()
+            .map(|(i, album)| song("A", "Les Joyaux", album, 1, None, &format!(r"D:\Music\{i}\01.mp3"))).collect());
+        assert_eq!(pressings.albums.len(), 3);
+    }
+
+    #[test]
+    fn one_folders_album_written_in_two_ways_is_one() {
+        let at = |n: u32| format!(r"D:\Music\Witchhunt\{n:02}.mp3");
+        let (one, two) = ("WitchHunt & Rites Of Samhain", "Witch-Hunt & The Rites Of Samhain");
+        let by = "Blood Axis & In Gowan Ring";
+        let g = grouped(vec![song("H", by, two, 8, None, &at(8)), song("A", by, one, 1, None, &at(1)), song("B", by, one, 2, None, &at(2))]);
+        assert_eq!(shown(&g), set(one, by, &["0-1 A", "0-2 B", "0-8 H"]));
+        // In two folders, or with a number twice, they may be two pressings
+        let apart = grouped(vec![song("A", by, one, 1, None, &at(1)), song("H", by, two, 8, None, r"D:\Music\Other\08.mp3")]);
+        let twice = grouped(vec![song("A", by, one, 1, None, &at(1)), song("A (Live)", by, two, 1, None, &at(8))]);
+        assert_eq!((apart.albums.len(), twice.albums.len()), (2, 2));
     }
 
     #[test]

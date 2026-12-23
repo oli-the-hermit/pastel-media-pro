@@ -111,10 +111,14 @@ fn most<'a>(values: impl Iterator<Item = &'a str>, of: usize) -> Option<String> 
     counts.into_iter().max_by_key(|c| c.1).filter(|c| c.1 * 2 > of).map(|c| c.0.to_string())
 }
 
-/// The genres an album's files name, the most named first, five at most. A tag may hold several ("Folk; Pop").
+/// What programs write where no genre is known.
+const NO_GENRE: [&str; 6] = ["other", "misc", "miscellaneous", "unknown", "unknown genre", "none"];
+
+/// The genres an album's files name, the most named first, five at most. A tag may hold several ("Folk; Pop"), or
+/// say nothing ("Other").
 fn genres_of<'a>(tags: impl Iterator<Item = &'a str>) -> Vec<String> {
     let mut counts: Vec<(String, usize)> = vec![];
-    for g in tags.flat_map(|t| t.split([';', '\0'])).map(str::trim).filter(|g| !g.is_empty()) {
+    for g in tags.flat_map(|t| t.split([';', '\0'])).map(str::trim).filter(|g| !g.is_empty() && !NO_GENRE.contains(&g.to_lowercase().as_str())) {
         match counts.iter_mut().find(|c| c.0.eq_ignore_ascii_case(g)) {
             Some(c) => c.1 += 1,
             None => counts.push((g.to_string(), 1)),
@@ -592,6 +596,12 @@ pub async fn music_look_ok(app: AppHandle, key: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_genre_that_says_nothing_is_none() {
+        assert!(genres_of(["Other", "Miscellaneous", " "].into_iter()).is_empty());
+        assert_eq!(genres_of(["Folk; Other", "Dark Ambient", "Folk"].into_iter()), ["Folk", "Dark Ambient"]);
+    }
 
     /// A library of seven albums: its folders, its songs and what their tags say.
     fn library() -> Connection {

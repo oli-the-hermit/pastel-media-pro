@@ -103,6 +103,22 @@ describe('Music, as its page lists it', () => {
     expect(names(searchMusic(folk, 'bella').albums)).toEqual(['English Folk']);
   });
 
+  it('lists what artists made together under each of them, and leaves a band’s own name whole', () => {
+    const made = (artist: string, i: number) => {
+      const s = song(`Song ${i}`, artist, `Album ${i}`);
+      return { s, a: album(`j${i}`, `Album ${i}`, artist, [s]) };
+    };
+    const all = ['Les Joyaux', 'Blood Axis & Les Joyaux', 'Blood Axis & In Gowan Ring', 'Simon & Garfunkel', 'Ann Lee/Bo Day', 'Bo Day/Ann Lee'].map(made);
+    const joint = buildMusic({ tracks: all.map((x) => x.s), albums: all.map((x) => x.a) });
+    const of = (name: string) => names(joint.artists.find((a) => a.name === name)?.albums ?? []);
+    // By itself elsewhere, or with two different partners
+    expect(of('Les Joyaux')).toEqual(['Album 0', 'Album 1']);
+    expect(of('Blood Axis')).toEqual(['Album 1', 'Album 2']);
+    expect(joint.artists.find((a) => a.name === 'Blood Axis')?.shared).toBe(true);
+    // The joint name stays, and nothing is made up from a name seen once, or twice with the same people
+    expect(joint.artists).toHaveLength(all.length + 1);
+  });
+
   it('sorts by name as people file it, the nameless last', () => {
     expect(names(sortAlbums(index.albums, 'az', new Map()))).toEqual(['Low Tide', 'Paper Boats', 'Polar Nights', '']);
     expect(names(sortArtists(index.artists, 'az', new Map()))).toEqual(['Aurora Collective', 'Marta Vey', 'The Quiet Hours', '']);
