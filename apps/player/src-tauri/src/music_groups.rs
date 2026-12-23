@@ -101,6 +101,31 @@ fn set_name(path: &str, roots: &HashSet<String>) -> Option<String> {
     set.file_name().map(|n| n.to_string_lossy().into_owned())
 }
 
+/// A folder as it is compared with others, whichever way Windows writes its path.
+pub fn folder_key(path: &str) -> String {
+    lower(Path::new(path.trim_start_matches(r"\\?\")))
+}
+
+/// The folder an album's songs are all in, by its name, and the name of the one above it; a disc's own folder ("CD1")
+/// is looked through. Nothing when they are in several, or in one of the library's own folders (`roots`), whose name
+/// says nothing of an album; nor is such a folder ever the one above.
+pub fn album_folder<'a>(paths: impl Iterator<Item = &'a str>, roots: &HashSet<String>) -> Option<(String, Option<String>)> {
+    let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned());
+    let mut set: Option<&Path> = None;
+    for path in paths {
+        let dir = Path::new(path).parent()?;
+        let own = name(dir).is_some_and(|n| marker(&n, true).is_some());
+        let dir = if own { dir.parent()? } else { dir };
+        if set.is_some_and(|s| lower(s) != lower(dir)) {
+            return None;
+        }
+        set = set.or(Some(dir));
+    }
+    let root = |p: &Path| roots.contains(&folder_key(&p.to_string_lossy()));
+    let set = set.filter(|s| !root(s))?;
+    Some((name(set)?, set.parent().filter(|p| !root(p)).and_then(name)))
+}
+
 struct Song<'a> {
     t: LibTrack,
     /// The album's artist and title as its files give them, or as the person gave them for this very song.
@@ -457,6 +482,18 @@ mod tests {
         for whole in ["Blue", "Blue (Live)", "Disc 1", "Blue (Vol. 2)", "Italo Disco 2", "Disco 3", "Blue (Deluxe Edition)", "ABCD 2", "Blue (Discography)", "Best of CD 100", "Blue: CD 1999 Sessions", "Blue: Discs of Gold"] {
             assert_eq!(without_disc(whole), None, "{whole}");
         }
+    }
+
+    #[test]
+    fn an_albums_folder_is_the_one_all_its_songs_are_in_and_never_the_librarys_own() {
+        let roots = HashSet::from([folder_key(r"\\?\D:\Music")]);
+        let of = |paths: &[&str]| album_folder(paths.iter().copied(), &roots);
+        let is = |name: &str, above: Option<&str>| Some((name.to_string(), above.map(String::from)));
+        assert_eq!(of(&[r"D:\Music\Joni Mitchell\1971 - Blue\01.mp3", r"D:\Music\Joni Mitchell\1971 - blue\02.mp3"]), is("1971 - Blue", Some("Joni Mitchell")));
+        assert_eq!(of(&[r"D:\Music\The Box\CD1\01.mp3", r"D:\Music\The Box\CD2 - Live\01.mp3"]), is("The Box", None), "the library's own folder is no artist");
+        assert_eq!(of(&[r"D:\Music\A\01.mp3", r"D:\Music\B\01.mp3"]), None);
+        assert_eq!(of(&[r"\\?\D:\Music\01.mp3"]), None);
+        assert_eq!(of(&[]), None);
     }
 
     #[test]

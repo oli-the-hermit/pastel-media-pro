@@ -406,9 +406,10 @@ export function MusicPage({ library }: { library: Library }) {
   const { albumShare } = useSettings();
   const index = useMemo(() => buildMusic({ tracks: library.tracks, albums: library.albums }, albumShare), [library.tracks, library.albums, albumShare]);
   const found = useMemo(() => searchMusic(index, query), [index, query]);
-  const songs = useMemo(() => sortSongs(found.songs, sort, history), [found, sort, history]);
-  const albums = useMemo(() => sortAlbums(found.albums, sort, history), [found, sort, history]);
-  const artists = useMemo(() => sortArtists(found.artists, sort, history), [found, sort, history]);
+  // What comes closest is shown the closest first, whatever the order in use.
+  const songs = useMemo(() => (found.close ? found.songs : sortSongs(found.songs, sort, history)), [found, sort, history]);
+  const albums = useMemo(() => (found.close ? found.albums : sortAlbums(found.albums, sort, history)), [found, sort, history]);
+  const artists = useMemo(() => (found.close ? found.artists : sortArtists(found.artists, sort, history)), [found, sort, history]);
 
   const suggestions = useMemo<ComboboxOption[]>(
     () =>
@@ -495,6 +496,13 @@ export function MusicPage({ library }: { library: Library }) {
         </Toolbar>
       }
     >
+      {found.close && count > 0 ? (
+        <div className="mp-found mp-found--over">
+          <p className="mp-found-count" role="status">
+            {strings.music.closest(query.trim())}
+          </p>
+        </div>
+      ) : null}
       {count === 0 ? (
         <Nothing size="page" icon={<IconSearch />} title={strings.music.nothingFound(query.trim())} />
       ) : view === 'songs' ? (

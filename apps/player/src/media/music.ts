@@ -5,7 +5,7 @@
  */
 import type { Play } from './history';
 import type { LibAlbum, LibTrack, Library } from './library';
-import { byName, fold, matcher } from './listing';
+import { byName, fold, matcher, nearest, nearness } from './listing';
 
 export { fold };
 
@@ -200,17 +200,35 @@ export interface MusicResults {
   songs: LibTrack[];
   albums: AlbumEntry[];
   artists: ArtistEntry[];
+  /** Nothing is spelled as it was typed: these come closest, the closest first. */
+  close: boolean;
 }
 
-/** What a search finds: songs by title, artist or album; albums by title or artist; artists by name. An empty search finds everything. */
+const songText = (t: LibTrack) => `${t.title} ${t.artist} ${t.album}`;
+const albumText = (a: AlbumEntry) => `${a.title} ${a.artist} ${a.various ? a.tracks.map((t) => t.artist).join(' ') : ''}`;
+
+/**
+ * What a search finds: songs by title, artist or album; albums by title or artist; artists by name. An empty search
+ * finds everything. When nothing at all is spelled so, what comes closest (`close`).
+ */
 export function searchMusic(index: MusicIndex, query: string): MusicResults {
   const match = matcher(query);
   // Without a search, the albums that are mostly missing stay out; a search finds them
-  if (!match) return { songs: index.songs, albums: index.albums.filter((a) => !a.partial), artists: index.artists };
+  if (!match) return { songs: index.songs, albums: index.albums.filter((a) => !a.partial), artists: index.artists, close: false };
+  const [albums, artists] = [index.albums.filter((a) => a.id !== NO_ALBUM), index.artists.filter((a) => a.name !== '')];
+  const found: MusicResults = {
+    songs: index.songs.filter((t) => match(songText(t))),
+    albums: albums.filter((a) => match(albumText(a))),
+    artists: artists.filter((a) => match(a.name)),
+    close: false,
+  };
+  const score = found.songs.length + found.albums.length + found.artists.length === 0 ? nearness(query) : null;
+  if (!score) return found;
   return {
-    songs: index.songs.filter((t) => match(`${t.title} ${t.artist} ${t.album}`)),
-    albums: index.albums.filter((a) => a.id !== NO_ALBUM && match(`${a.title} ${a.artist} ${a.various ? a.tracks.map((t) => t.artist).join(' ') : ''}`)),
-    artists: index.artists.filter((a) => a.name !== '' && match(a.name)),
+    songs: nearest(index.songs, score, songText, (t) => t.title),
+    albums: nearest(albums, score, albumText, (a) => a.title),
+    artists: nearest(artists, score, (a) => a.name, (a) => a.name),
+    close: true,
   };
 }
 
@@ -221,12 +239,13 @@ export interface MusicSuggestion {
   detail: string;
 }
 
-/** A few of each kind for the search's list, names that start with what was typed first. */
+/** A few of each kind for the search's list, names that start with what was typed first; or the closest first. */
 export function suggestMusic(index: MusicIndex, query: string, each = 4): MusicSuggestion[] {
   const q = fold(query);
   if (!q) return [];
   const found = searchMusic(index, query);
   const first = <T>(items: T[], name: (x: T) => string) => {
+    if (found.close) return items.slice(0, each);
     const starts = (x: T) => (fold(name(x)).startsWith(q) ? 0 : 1);
     return [...items].sort((a, b) => starts(a) - starts(b) || byName(name)(a, b)).slice(0, each);
   };

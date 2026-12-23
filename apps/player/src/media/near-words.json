@@ -1,0 +1,22 @@
+{
+  "near": [
+    ["joyeaux", "joyaux"],
+    ["mitchel", "mitchell"],
+    ["pricnesse", "princesse"],
+    ["princess", "princesse"],
+    ["samhian", "samhain"],
+    ["internationnal", "internationale"],
+    ["blue", "blue"],
+    ["1975", "1975"]
+  ],
+  "far": [
+    ["blue", "blur"],
+    ["bois", "boys"],
+    ["1975", "1976"],
+    ["12345", "12346"],
+    ["joyaux", "princesse"],
+    ["paris", "pairing"],
+    ["mitchell", "michele"],
+    ["", "blue"]
+  ]
+}

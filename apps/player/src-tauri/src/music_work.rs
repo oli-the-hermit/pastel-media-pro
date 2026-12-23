@@ -2,14 +2,16 @@
 //! use (Plan 9, Round S). The films' shape (`online_work.rs`), without a key.
 //!
 //! Nothing is asked until the person switches "Look up my music" on (off at first), and never for a folder whose own
-//! switch is off. What is sent: an album's artist and title, or the ids its files' tags carry. `music_lookup.rs`
-//! decides what an album is and what is kept; every call waits its turn on the one clock (`musicbrainz::wait_turn`).
+//! switch is off. What is sent: an album's artist and title, or the ids its files' tags carry; when those find
+//! nothing, the artist and title its folder's name says. `music_lookup.rs` decides what an album is and what is kept; every call waits its turn on the one clock (`musicbrainz::wait_turn`).
 
 use crate::db::Db;
 use crate::library::{self, LibTrack, Library};
+use crate::music_groups;
 use crate::music_lookup::{self, AlbumInfo, Candidate, Ctx, Kept, Own, TagIds};
 use crate::music_score::{Mine, MySong};
 use crate::musicbrainz::{Edition, Mb};
+use crate::names;
 use crate::online::{self, Http};
 use crate::online_work::{self, PlaceSwitch, Then};
 use rusqlite::{params, Connection};
@@ -134,6 +136,10 @@ pub fn facts(conn: &Connection, lib: &Library, only: Option<&str>) -> Vec<Facts>
     let albums: Vec<_> = lib.albums.iter().filter(|a| only.is_none_or(|key| a.key == key)).collect();
     let files: Option<Vec<i64>> = only.map(|_| albums.iter().flat_map(|a| a.track_ids.iter().filter_map(|t| file_id(t))).collect());
     let said = tagged(conn, files.as_deref());
+    let roots: HashSet<String> = conn
+        .prepare("SELECT path FROM places")
+        .and_then(|mut st| st.query_map([], |r| r.get::<_, String>(0)).map(|m| m.flatten().map(|p| music_groups::folder_key(&p)).collect()))
+        .unwrap_or_default();
     albums
         .into_iter()
         .map(|a| {
@@ -142,12 +148,27 @@ pub fn facts(conn: &Connection, lib: &Library, only: Option<&str>) -> Vec<Facts>
             let (year, mine_songs) = (songs.iter().find_map(|t| t.year), songs.iter().map(|t| MySong { disc: t.disc, number: t.number, title: t.title.clone(), secs: t.duration }).collect::<Vec<_>>());
             // By the names it shows, the person's own among them: a wrong tag that was put right is looked up right.
             let by: Vec<&str> = if a.artist.is_empty() { tags.iter().map(|t| t.album_artist.as_str()).collect() } else { vec![a.artist.as_str()] };
-            let mine = music_lookup::said(&a.title, &by, year, mine_songs.clone());
+            let folder = music_groups::album_folder(songs.iter().map(|t| t.path.as_str()), &roots).and_then(|(name, above)| names::from_folder(&name, above.as_deref()));
+            // "Unknown Artist" says as much as no artist, and "Unknown Album" is never asked for.
+            let by: Vec<&str> = by.into_iter().map(|b| if names::is_filler(b) { "" } else { b }).collect();
+            let named = !names::is_filler(&a.title);
+            let mine = match music_lookup::said(&a.title, &by, year, mine_songs.clone()).filter(|_| named) {
+                Some(mine) => Some(Mine { folder, ..mine }),
+                // Files without tags in "Joni Mitchell/1971 - Blue"
+                None => folder.filter(|f| (!named || by.iter().all(|b| b.trim().is_empty())) && !a.title.trim().is_empty() && !f.artist.is_empty()).map(|f| Mine {
+                    artist: f.artist,
+                    title: f.album,
+                    year: year.or(f.year),
+                    songs: mine_songs.clone(),
+                    guessed: true,
+                    folder: None,
+                }),
+            };
             let own_tracks = songs.iter().map(|t| t.id.clone()).zip(mine_songs.iter().cloned()).collect();
             Facts {
                 key: a.key.clone(),
                 mine,
-                shown: Mine { artist: a.artist.clone(), title: a.title.clone(), year, songs: mine_songs, guessed: false },
+                shown: Mine { artist: a.artist.clone(), title: a.title.clone(), year, songs: mine_songs, guessed: false, folder: None },
                 ids: TagIds { release: most(tags.iter().filter_map(|t| t.release.as_deref()), tags.len()), group: most(tags.iter().filter_map(|t| t.group.as_deref()), tags.len()) },
                 own: Own {
                     genres: genres_of(tags.iter().filter_map(|t| t.genre.as_deref())),
@@ -212,6 +233,7 @@ pub fn after_library(app: &AppHandle, lib: &Library) {
     let jobs = {
         let db = app.state::<Db>();
         let Ok(conn) = db.conn() else { return };
+        let _ = music_lookup::search_is_new(&conn);
         if !switched_on(&conn) {
             return;
         }
