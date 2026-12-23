@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Play } from './history';
 import type { LibAlbum, LibTrack } from './library';
-import { NO_ALBUM, buildMusic, fold, searchMusic, sortAlbums, sortArtists, sortSongs, suggestMusic, tooLittle } from './music';
+import { NO_ALBUM, albumStillOpen, artistId, buildMusic, fold, searchMusic, sortAlbums, sortArtists, sortSongs, suggestMusic, tooLittle } from './music';
 
 let n = 0;
 const song = (title: string, artist: string, album: string, addedAt = 0): LibTrack => ({
@@ -85,6 +85,13 @@ describe('Music, as its page lists it', () => {
     expect(buildMusic(lib).albums.every((x) => !x.partial)).toBe(true);
     expect(buildMusic(lib, 100).albums.map((x) => x.partial)).toEqual([true, true]);
     expect([tooLittle(2, null, 100), tooLittle(2, 4, 50), tooLittle(1, 4, 50), tooLittle(5, 4, 100)]).toEqual([false, false, true, false]);
+  });
+
+  it('keeps a page open on an album that became one with another, and knows an artist by a new name', () => {
+    expect(albumStillOpen(index, { id: 'gone', song: melt.id })?.title).toBe('Polar Nights');
+    expect(albumStillOpen(index, { id: 'gone', song: demo.id })?.title).not.toBe('Polar Nights');
+    expect(albumStillOpen(index, { id: 'gone' })).toBeUndefined();
+    expect(index.artists.find((a) => a.id === artistId('  MARTA vey'))?.name).toBe('Marta Vey');
   });
 
   it('lists a compilation under each artist with a song on it', () => {

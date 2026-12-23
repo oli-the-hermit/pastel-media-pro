@@ -32,6 +32,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/022_music.sql"),
     include_str!("../migrations/023_fetched.sql"),
     include_str!("../migrations/024_quality.sql"),
+    include_str!("../migrations/025_music_edits.sql"),
 ];
 
 /// Brings a database up to the latest version.
@@ -170,7 +171,7 @@ mod tests {
             .unwrap()
             .collect::<Result<_, _>>()
             .unwrap();
-        for t in ["album_art", "app_settings", "files", "images", "import_items", "import_jobs", "lookups", "metadata", "overrides", "place_filters", "places", "shows", "skipped", "tmdb_docs", "episode_map", "art", "file_tech", "people", "credits", "file_choices", "series_choices", "title_facts", "saved", "watchlists", "watchlist_items", "file_titles", "image_focus", "file_edits", "series_edits", "labels", "title_labels", "collections", "collection_items", "clip_details", "extras", "music_lookups", "music_docs", "tracks", "videos"] {
+        for t in ["album_art", "app_settings", "files", "images", "import_items", "import_jobs", "lookups", "metadata", "overrides", "place_filters", "places", "shows", "skipped", "tmdb_docs", "episode_map", "art", "file_tech", "people", "credits", "file_choices", "series_choices", "title_facts", "saved", "watchlists", "watchlist_items", "file_titles", "image_focus", "file_edits", "series_edits", "labels", "title_labels", "collections", "collection_items", "clip_details", "extras", "music_lookups", "music_docs", "album_edits", "artist_edits", "tracks", "videos"] {
             assert!(tables.iter().any(|x| x == t), "missing table {t}");
         }
     }
@@ -217,7 +218,7 @@ mod tests {
             assert_eq!(rows[1].2.as_deref(), Some("tmdb:2"));
         }
         // The copy is the library as it was
-        let copy = Connection::open(dir.join("library-before-024.db")).unwrap();
+        let copy = Connection::open(dir.join(format!("library-before-{:03}.db", MIGRATIONS.len()))).unwrap();
         let version: i64 = copy.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
         let rows: i64 = copy.query_row("SELECT count(*) FROM lookups", [], |r| r.get(0)).unwrap();
         assert_eq!((version, rows), (7, 7));
@@ -274,7 +275,7 @@ mod tests {
         assert_eq!(conn.query_row("SELECT count(*) FROM clip_details", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
         drop(conn);
         // The library as it was is kept beside it
-        let copy = Connection::open(dir.join("library-before-024.db")).unwrap();
+        let copy = Connection::open(dir.join(format!("library-before-{:03}.db", MIGRATIONS.len()))).unwrap();
         assert_eq!(copy.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 18);
         drop(copy);
         std::fs::remove_dir_all(&dir).ok();

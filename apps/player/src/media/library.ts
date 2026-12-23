@@ -51,6 +51,8 @@ export interface LibAlbum {
   trackIds: string[];
   /** How many songs the album has, when that is known: more than are here for an album that is not whole. */
   total?: number | null;
+  /** What it is called by itself, when the person gave it another name (Edit details). */
+  said?: { title: string; artist: string };
   /** In the browser: the cover's URL on the dev server. */
   cover?: string;
 }

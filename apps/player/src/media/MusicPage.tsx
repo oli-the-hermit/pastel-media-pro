@@ -1,9 +1,10 @@
 import { memo, useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes } from 'react';
 import {
-  AlbumPage, BrowseLayout, Button, Card, Combobox, FilterChips, IconFile, IconInfo, IconLayers, IconMusic, IconPlay, IconSearch, IconShuffle, IconUser, LabelsProvider, Notice,
-  TitleGrid, TitleHeader, TitleTile, Toolbar, ToolbarSpacer, TrackList,
+  AlbumPage, BrowseLayout, Button, Card, Combobox, FilterChips, IconButton, IconEdit, IconFile, IconInfo, IconLayers, IconMusic, IconPlay, IconSearch, IconSettings, IconShuffle, IconUser, LabelsProvider, Menu, Notice,
+  TitleGrid, TitleHeader, TitleTile, Toolbar, ToolbarSpacer, TrackList, iconButtonClass,
   type ComboboxOption, type MenuItem,
 } from '@pastel-studio/react';
+import { isDesktop } from '@pastel-studio/desktop';
 import { useSettings } from '../settings';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
@@ -16,10 +17,11 @@ import { useMissing } from './missing';
 import { shuffled } from './listing';
 import { toAlbum, toTrack, useCover, useLibraryChanges, useLibraryReads, type LibTrack, type Library } from './library';
 import {
-  MUSIC_SORTS, MUSIC_VIEWS, asLibAlbum, buildMusic, searchMusic, sortAlbums, sortArtists, sortSongs, suggestMusic,
+  MUSIC_SORTS, MUSIC_VIEWS, albumStillOpen, artistId, asLibAlbum, buildMusic, searchMusic, sortAlbums, sortArtists, sortSongs, suggestMusic,
   type AlbumEntry, type ArtistEntry, type MusicSort, type MusicView,
 } from './music';
 import { albumLookOk, creditLines, firstOf, kindOf, lookupFailure, reasonsOf, searchOf, useAlbumInfo, type AlbumInfo } from './musicLookup';
+import { MusicEditDialog, type MusicEditTarget } from './MusicEditDialog';
 import { usePlayback } from './playback';
 import { useAddToPlaylist } from './PlaylistActions';
 import { useQueueActions } from './QueueActions';
@@ -33,7 +35,14 @@ const VIEW_OPTIONS = MUSIC_VIEWS.map((value) => ({ value, label: strings.music.v
 const DEFAULT_SORTS: Record<MusicView, MusicSort> = { songs: 'az', albums: 'az', artists: 'az' };
 
 /** What is open over the lists: an album, or an artist (and maybe one of their albums over them). */
-type Opened = { kind: 'album' | 'artist'; id: string };
+type Opened = {
+  kind: 'album' | 'artist';
+  id: string;
+  /** An album's first song, to find the album by when it was made one with another. */
+  song?: string;
+  /** The artist's id before they were renamed: shown until the library was read again. */
+  was?: string;
+};
 
 const albumName = (a: AlbumEntry) => a.title || strings.music.noAlbum;
 const artistName = (name: string) => name || strings.music.unknownArtist;
@@ -54,6 +63,10 @@ export function AlbumTile({ album, current, onOpen, ...rest }: { album: AlbumEnt
     />
   );
 }
+
+/** "Edit details…" of a song, for its row's menu. Only the desktop app keeps edits. */
+const editSong = (song: LibTrack, open: (target: MusicEditTarget) => void): MenuItem[] =>
+  isDesktop() ? [{ key: 'edit', label: strings.edit.details, icon: <IconEdit size={16} />, onSelect: () => open({ kind: 'song', key: song.id, name: song.title }) }] : [];
 
 /** The songs a person likes, by id, and the heart that changes it. */
 export function useLikes(): { liked: ReadonlySet<string>; like: (id: string, on: boolean) => void } {
@@ -98,6 +111,7 @@ export function SongsList({ songs, label, bare = false }: { songs: LibTrack[]; l
   const queueThem = useQueueActions();
   const missing = useMissing();
   const { liked, like } = useLikes();
+  const [detailing, setDetailing] = useState<MusicEditTarget | null>(null);
   const byId = useMemo(() => new Map(songs.map((t) => [t.id, t])), [songs]);
   const tracks = useMemo(
     () =>
@@ -129,11 +143,16 @@ export function SongsList({ songs, label, bare = false }: { songs: LibTrack[]; l
       rowActions={(t) => {
         const song = byId.get(t.id);
         if (song?.missing) return missing.menu({ path: song.path, name: song.title });
-        return song ? [...queueThem([song]), ...addTo([song.path])] : [];
+        return song ? [...queueThem([song]), ...addTo([song.path]), ...editSong(song, setDetailing)] : [];
       }}
     />
   );
-  return bare ? list : <Card padding="sm">{list}</Card>;
+  return (
+    <>
+      {bare ? list : <Card padding="sm">{list}</Card>}
+      <MusicEditDialog target={detailing} onClose={() => setDetailing(null)} />
+    </>
+  );
 }
 
 /** "Released" is the day an album first came out, whichever edition the files are. */
@@ -177,6 +196,7 @@ export function OpenAlbum({ album, backLabel, onBack, copiesOf = NO_COPIES }: { 
   const [editing, setEditing] = useState<EditionTarget | null>(null);
   const [crediting, setCrediting] = useState<CreditsTarget | null>(null);
   const [filing, setFiling] = useState<SongFilesTarget | null>(null);
+  const [detailing, setDetailing] = useState<MusicEditTarget | null>(null);
   const [seen, setSeen] = useState(false);
   const playback = usePlayback();
   const addTo = useAddToPlaylist();
@@ -223,15 +243,23 @@ export function OpenAlbum({ album, backLabel, onBack, copiesOf = NO_COPIES }: { 
   const lookup = album.lookup;
   const target: AlbumTarget | null = lookup ? { key: lookup, ...(album.various ? { title: album.title, artist: '' } : searchOf(album.title, album.artist)) } : null;
   const matched = info?.state === 'matched' || info?.state === 'chosen';
-  // In the album's own menu, after what acts on its songs: which edition it is, and which album.
-  const about: MenuItem[] =
-    info?.on && target && info.state
-      ? [
-          { key: 'album-divider', divider: true },
-          ...(matched && info.group ? [{ key: 'album-edition', label: strings.album.edition, icon: <IconLayers size={16} />, onSelect: () => setEditing({ key: target.key, edition: info.edition, own: info.editionOwn }) }] : []),
-          { key: 'album-find', label: matched ? strings.album.link : strings.album.linkFind, icon: <IconSearch size={16} />, onSelect: () => setFinding(target) },
-        ]
-      : [];
+  // What can be done about the album itself, in its header's corner, as on a title's page (ux.md §6): which album it
+  // is, then the gear with its details and its edition. The songs' own menus and the ⋮ act on the songs.
+  const gear: MenuItem[] = [
+    { key: 'edit', label: strings.edit.details, icon: <IconEdit size={16} />, onSelect: () => setDetailing({ kind: 'album', key: album.coverId, name: album.title, various: album.various }) },
+    ...(info?.on && matched && info.group && lookup
+      ? [{ key: 'album-edition', label: strings.album.edition, icon: <IconLayers size={16} />, onSelect: () => setEditing({ key: lookup, edition: info.edition, own: info.editionOwn }) }]
+      : []),
+  ];
+  const tools =
+    isDesktop() && target ? (
+      <>
+        <IconButton surface="overlay" label={matched ? strings.album.link : strings.album.linkFind} onClick={() => setFinding(target)}>
+          <IconSearch size={18} />
+        </IconButton>
+        <Menu align="end" ariaLabel={strings.edit.menu} items={gear} trigger={<IconSettings size={18} />} triggerClassName={iconButtonClass({ surface: 'overlay' })} surface="overlay" />
+      </>
+    ) : undefined;
   return (
     <div className="mp-page">
       <PageNav backLabel={backLabel} onBack={onBack} />
@@ -272,7 +300,9 @@ export function OpenAlbum({ album, backLabel, onBack, copiesOf = NO_COPIES }: { 
             const song = tracks.find((x) => x.id === t.id);
             if (song) missing.find({ path: song.path, name: song.title });
           }}
-          actions={[...queueThem(tracks), ...addTo(tracks.map((t) => t.path)), ...about]}
+          actions={[...queueThem(tracks), ...addTo(tracks.map((t) => t.path))]}
+          tools={tools}
+          toolsLabel={strings.album.tools}
           saved={isSaved(saved, 'album', key)}
           onSavedChange={(on) => void setSaved('album', key, on).catch((e) => notify(strings.playlists.failed(String(e)), 'error'))}
           likedIds={liked}
@@ -290,7 +320,7 @@ export function OpenAlbum({ album, backLabel, onBack, copiesOf = NO_COPIES }: { 
             const others = song ? copiesOf.get(song.id) : undefined;
             const files: MenuItem[] =
               song && others?.length ? [{ key: 'files', label: strings.album.files.open, icon: <IconFile size={16} />, onSelect: () => setFiling({ title: song.title, files: [song, ...others] }) }] : [];
-            return song ? [...queueThem([song]), ...addTo([song.path]), ...credits, ...files] : [];
+            return song ? [...queueThem([song]), ...addTo([song.path]), ...credits, ...files, ...editSong(song, setDetailing)] : [];
           }}
         />
       </LabelsProvider>
@@ -299,13 +329,15 @@ export function OpenAlbum({ album, backLabel, onBack, copiesOf = NO_COPIES }: { 
       <EditionDialog target={editing} onClose={() => setEditing(null)} />
       <CreditsDialog target={crediting} onClose={() => setCrediting(null)} />
       <SongFilesDialog target={filing} onClose={() => setFiling(null)} />
+      <MusicEditDialog target={detailing} onClose={() => setDetailing(null)} />
     </div>
   );
 }
 
 /** An artist's page: who it is, Play and Shuffle, their albums, then their songs that have no album. */
-function OpenArtist({ artist, onOpenAlbum, onBack }: { artist: ArtistEntry; onOpenAlbum: (id: string) => void; onBack: () => void }) {
+function OpenArtist({ artist, onOpenAlbum, onBack, onRenamed }: { artist: ArtistEntry; onOpenAlbum: (id: string) => void; onBack: () => void; onRenamed: (name: string) => void }) {
   const playback = usePlayback();
+  const [detailing, setDetailing] = useState<MusicEditTarget | null>(null);
   // With the songs of albums too little of which is here, the list is more than "Songs without an album".
   const looseLabel = artist.loose.some((t) => t.album.trim()) ? strings.music.otherSongs : strings.music.noAlbum;
   const albums = useMemo(() => [...artist.albums].sort((a, b) => (a.year ?? 9999) - (b.year ?? 9999) || a.title.localeCompare(b.title)), [artist]);
@@ -319,6 +351,14 @@ function OpenArtist({ artist, onOpenAlbum, onBack }: { artist: ArtistEntry; onOp
         facts={[strings.music.artistFacts(albums.length, artist.songs)]}
         posterShape="round"
         icon={<IconUser size={48} />}
+        toolsLabel={strings.music.artistTools}
+        tools={
+          isDesktop() && artist.name ? (
+            <IconButton surface="overlay" label={strings.edit.details} onClick={() => setDetailing({ kind: 'artist', key: artist.name, name: artist.name })}>
+              <IconEdit size={18} />
+            </IconButton>
+          ) : undefined
+        }
         actions={
           <>
             <Button variant="primary" icon={<IconPlay />} onClick={() => playback.playTracks(all, 0)}>
@@ -342,6 +382,7 @@ function OpenArtist({ artist, onOpenAlbum, onBack }: { artist: ArtistEntry; onOp
           <SongsList songs={artist.loose} label={looseLabel} />
         </section>
       )}
+      <MusicEditDialog target={detailing} onClose={() => setDetailing(null)} onSaved={(words) => onRenamed(words.name)} />
     </div>
   );
 }
@@ -378,6 +419,7 @@ export function MusicPage({ library }: { library: Library }) {
       })),
     [index, query],
   );
+  const openedAlbum = (id: string): Opened => ({ kind: 'album', id, song: index.albums.find((a) => a.id === id)?.tracks[0]?.id });
   const pick = (option: ComboboxOption) => {
     const at = option.id.indexOf(':');
     const [kind, id] = [option.id.slice(0, at), option.id.slice(at + 1)];
@@ -387,7 +429,7 @@ export function MusicPage({ library }: { library: Library }) {
       return;
     }
     setQuery('');
-    setOpened([{ kind: kind === 'artist' ? 'artist' : 'album', id }]);
+    setOpened([kind === 'artist' ? { kind, id } : openedAlbum(id)]);
   };
 
   // Going back to the lists puts the focus on the tile that was opened, so a keyboard user keeps their place.
@@ -414,14 +456,15 @@ export function MusicPage({ library }: { library: Library }) {
 
   const top = opened.at(-1);
   if (top?.kind === 'album') {
-    const album = index.albums.find((a) => a.id === top.id);
+    const album = albumStillOpen(index, top);
     const from = opened.at(-2);
     const artist = from?.kind === 'artist' ? index.artists.find((a) => a.id === from.id) : undefined;
     if (album) return <OpenAlbum key={album.id} album={album} backLabel={artist ? artistName(artist.name) : strings.music.allAlbums} onBack={back} copiesOf={index.copiesOf} />;
   }
   if (top?.kind === 'artist') {
-    const artist = index.artists.find((a) => a.id === top.id);
-    if (artist) return <OpenArtist key={artist.id} artist={artist} onOpenAlbum={(id) => open({ kind: 'album', id })} onBack={back} />;
+    const artist = index.artists.find((a) => a.id === top.id) ?? index.artists.find((a) => a.id === top.was);
+    const renamed = (name: string) => setOpened((list) => list.map((o) => (o === top ? { ...o, id: artistId(name), was: artist?.id } : o)));
+    if (artist) return <OpenArtist artist={artist} onOpenAlbum={(id) => open(openedAlbum(id))} onBack={back} onRenamed={renamed} />;
   }
 
   const count = view === 'songs' ? songs.length : view === 'albums' ? albums.length : artists.length;
@@ -453,7 +496,7 @@ export function MusicPage({ library }: { library: Library }) {
       ) : view === 'songs' ? (
         <SongsList songs={songs} label={strings.music.views.songs} bare />
       ) : view === 'albums' ? (
-        <AlbumsGrid albums={albums} onOpen={(id) => open({ kind: 'album', id })} />
+        <AlbumsGrid albums={albums} onOpen={(id) => open(openedAlbum(id))} />
       ) : (
         <TitleGrid shape="round" aria-label={strings.music.views.artists}>
           {artists.map((a) => (

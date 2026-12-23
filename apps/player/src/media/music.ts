@@ -31,6 +31,8 @@ export interface AlbumEntry {
   coverId: string;
   /** What it is looked up by (`musicLookup.ts`); nothing for the songs without an album, and outside the desktop app. */
   lookup?: string;
+  /** What it is called by itself, when the person gave it another name. */
+  said?: { title: string; artist: string };
   /** When its newest song joined the library. */
   addedAt: number;
   /** How many songs the album has, when that is known. */
@@ -94,7 +96,7 @@ export function buildMusic(library: Pick<Library, 'tracks' | 'albums'>, share: n
     }
     const various = !a.artist && new Set(tracks.map((t) => fold(t.artist))).size > 1;
     const total = a.total ?? null;
-    const entry: AlbumEntry = { id: a.id, title: a.title, artist: a.artist, various, year: a.year, tracks, coverId: a.id, lookup: a.key, addedAt: newest(tracks), total, partial: tooLittle(tracks.length, total, share) };
+    const entry: AlbumEntry = { id: a.id, title: a.title, artist: a.artist, various, year: a.year, tracks, coverId: a.id, lookup: a.key, said: a.said, addedAt: newest(tracks), total, partial: tooLittle(tracks.length, total, share) };
     albums.push(entry);
     for (const t of tracks) albumOf.set(t.id, entry);
   }
@@ -110,7 +112,7 @@ export function buildMusic(library: Pick<Library, 'tracks' | 'albums'>, share: n
     const key = fold(name);
     let a = artists.get(key);
     if (!a) {
-      a = { id: `artist:${key}`, name: name.trim(), albums: [], loose: [], songs: 0, addedAt: 0 };
+      a = { id: artistId(name), name: name.trim(), albums: [], loose: [], songs: 0, addedAt: 0 };
       artists.set(key, a);
     }
     return a;
@@ -203,6 +205,16 @@ export function suggestMusic(index: MusicIndex, query: string, each = 4): MusicS
     ...first(found.songs, (t) => t.title).map((t): MusicSuggestion => ({ kind: 'song', id: t.id, label: t.title, detail: [t.artist, t.album].filter(Boolean).join(' · ') })),
   ];
 }
+
+/** An artist's id, by their name. */
+export const artistId = (name: string) => `artist:${fold(name)}`;
+
+/**
+ * The album a page is open on. When the library was read again and it is gone (it was made one with another in Edit
+ * details), the album its first song is in now.
+ */
+export const albumStillOpen = (index: MusicIndex, open: { id: string; song?: string }) =>
+  index.albums.find((a) => a.id === open.id) ?? (open.song ? index.albumOf.get(open.song) : undefined);
 
 /** The library album behind an entry, for the pieces that still take one (the album page, the cover). */
 export function asLibAlbum(entry: AlbumEntry): LibAlbum {

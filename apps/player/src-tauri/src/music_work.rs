@@ -60,6 +60,8 @@ pub struct Facts {
     pub shown: Mine,
     pub ids: TagIds,
     pub own: Own,
+    /// What the person wrote about it themselves.
+    pub edited: crate::music_edits::Words,
     /// None of its files is in a folder whose music is not looked up.
     pub enabled: bool,
     /// Some of its files were not read for their ids and genre yet (`music_tags.rs`): it waits for that.
@@ -134,7 +136,9 @@ pub fn facts(conn: &Connection, lib: &Library, only: Option<&str>) -> Vec<Facts>
             let songs: Vec<&LibTrack> = a.track_ids.iter().filter_map(|id| tracks.get(id.as_str()).copied()).collect();
             let tags: Vec<&Tagged> = a.track_ids.iter().filter_map(|id| said.get(&file_id(id)?)).collect();
             let (year, mine_songs) = (songs.iter().find_map(|t| t.year), songs.iter().map(|t| MySong { disc: t.disc, number: t.number, title: t.title.clone(), secs: t.duration }).collect::<Vec<_>>());
-            let mine = music_lookup::said(&a.title, &tags.iter().map(|t| t.album_artist.as_str()).collect::<Vec<_>>(), year, mine_songs.clone());
+            // By the names it shows, the person's own among them: a wrong tag that was put right is looked up right.
+            let by: Vec<&str> = if a.artist.is_empty() { tags.iter().map(|t| t.album_artist.as_str()).collect() } else { vec![a.artist.as_str()] };
+            let mine = music_lookup::said(&a.title, &by, year, mine_songs.clone());
             let own_tracks = songs.iter().map(|t| t.id.clone()).zip(mine_songs.iter().cloned()).collect();
             Facts {
                 key: a.key.clone(),
@@ -147,6 +151,7 @@ pub fn facts(conn: &Connection, lib: &Library, only: Option<&str>) -> Vec<Facts>
                     songs: a.track_ids.len(),
                     tracks: own_tracks,
                 },
+                edited: a.own.clone(),
                 enabled: tags.iter().all(|t| t.enabled),
                 unread: tags.iter().any(|t| t.unread),
             }
@@ -407,6 +412,21 @@ pub async fn music_lookup_now(app: AppHandle) -> Result<online_work::Status, Str
     online_work::status(&app)
 }
 
+/// What is known of an album's genres and label by itself: its files' own, else MusicBrainz's.
+pub fn known(conn: &Connection, lib: &Library, key: &str) -> Option<AlbumInfo> {
+    let f = facts(conn, lib, Some(key)).into_iter().next()?;
+    Some(music_lookup::info(conn, key, &f.own))
+}
+
+/// The person gave an album another name: when nothing was found by the one it had, it is asked about again.
+pub fn ask_again(app: &AppHandle, key: &str) -> Result<(), String> {
+    app.state::<Db>().conn()?.execute("DELETE FROM music_lookups WHERE kind = 'album' AND key = ?1 AND state IN ('none', 'failed')", [key]).map_err(|e| e.to_string())?;
+    let state = app.state::<Music>();
+    state.queue.lock().unwrap().retain(|j| j.key != key);
+    state.known.lock().unwrap().remove(key);
+    Ok(())
+}
+
 /// One album of the library as it is now, by its key.
 async fn facts_for(app: &AppHandle, key: &str) -> Result<Option<Facts>, String> {
     let lib = library::library_get(app.clone()).await?;
@@ -425,6 +445,7 @@ pub async fn music_album(app: AppHandle, key: String) -> Result<Option<AlbumInfo
         let conn = db.conn()?;
         (music_lookup::info(&conn, &key, &f.own), switched_on(&conn))
     };
+    crate::music_edits::over(&mut info, &f.edited);
     info.on = on && f.enabled && f.mine.is_some();
     if let Some(mine) = f.mine.filter(|_| info.on && !f.unread && info.state.is_none()) {
         let state = app.state::<Music>();
@@ -745,7 +766,7 @@ mod tests {
         assert!(facts(&conn, &lib, None)[0].unread, "its ids are read before it is asked about");
         drop(conn);
         // The library as it was is kept beside it
-        let copy = Connection::open(dir.join("library-before-024.db")).unwrap();
+        let copy = Connection::open(dir.join(format!("library-before-{:03}.db", crate::db::MIGRATIONS.len()))).unwrap();
         assert_eq!(copy.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 21);
         drop(copy);
         std::fs::remove_dir_all(&dir).ok();

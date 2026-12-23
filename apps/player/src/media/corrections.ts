@@ -115,7 +115,7 @@ export interface EditField {
 }
 
 export interface EditState {
-  /** By field: title, original_title, year, tagline, overview, certification; an episode's episode_name, episode_overview. */
+  /** By field: title, original_title, year, tagline, overview, certification; an episode's episode_name, episode_overview; Music's (`MusicEditDialog.tsx`). */
   fields: Record<string, EditField>;
   /** A film's or a series' categories, with every one that can be chosen; an episode has none of its own. */
   categories: { value: string[]; automatic: string[]; own: boolean; choices: string[] } | null;
@@ -131,6 +131,13 @@ export interface EditChange {
 export const editGet = (what: EditWhat) => invoke<EditState>('edit_get', { what });
 /** Saves the fields that changed. What a person writes is kept: nothing found online replaces it. */
 export const editSave = (what: EditWhat, changes: EditChange[]) => invoke<void>('edit_save', { what, changes });
+/** What Edit details is of in Music: an album or a song by its id, an artist by their name. */
+export interface MusicEditWhat {
+  kind: 'album' | 'song' | 'artist';
+  key: string;
+}
+export const musicEditGet = (what: MusicEditWhat) => invoke<EditState>('music_edit_get', { what });
+export const musicEditSave = (what: MusicEditWhat, changes: EditChange[]) => invoke<void>('music_edit_save', { what, changes });
 export const videoDetails = (path: string) => invoke<Details>('video_details', { path });
 
 /** The folder a path is in. */

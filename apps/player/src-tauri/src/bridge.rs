@@ -246,6 +246,8 @@ fn dispatch(app: &AppHandle, queue: &Arc<Queue>, cmd: &str, args: &Value) -> Res
         "video_stand_alone" => to_value(block(crate::corrections::video_stand_alone(app.clone(), arg(args, "path")?))?),
         "edit_get" => to_value(block(crate::edits::edit_get(app.clone(), arg(args, "what")?))?),
         "edit_save" => to_value(block(crate::edits::edit_save(app.clone(), arg(args, "what")?, arg(args, "changes")?))?),
+        "music_edit_get" => to_value(block(crate::music_edits::music_edit_get(app.clone(), arg(args, "what")?))?),
+        "music_edit_save" => to_value(block(crate::music_edits::music_edit_save(app.clone(), arg(args, "what")?, arg(args, "changes")?))?),
         "pictures_get" => to_value(block(crate::picks::pictures_get(app.clone(), arg(args, "what")?))?),
         "picture_preview" => to_value(block(crate::picks::picture_preview(arg(args, "role")?, arg(args, "path")?))?),
         "picture_frames" => to_value(block(crate::picks::picture_frames(app.clone(), arg(args, "what")?, arg(args, "role")?, arg(args, "moments")?))?),

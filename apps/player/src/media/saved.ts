@@ -106,7 +106,11 @@ export async function setSaved(kind: SavedKind, key: string, on: boolean): Promi
 }
 
 /** An album's key: its artist and title, since its id changes with the library. */
-export const albumKey = (album: { artist: string; title: string }) => `${album.artist}\n${album.title}`.toLowerCase();
+export const albumKey = (album: { artist: string; title: string; said?: { artist: string; title: string } }) => {
+  // By what its files call it: an album the person renamed keeps its heart.
+  const { artist, title } = album.said ?? album;
+  return `${artist}\n${title}`.toLowerCase();
+};
 export const seriesKey = (series: LibSeries) => series.key ?? series.id;
 
 /** Any of a film's files may be the one that was kept: the best of them, which names it, can change. */

@@ -74,7 +74,14 @@ fn is_zero(n: &u32) -> bool {
     *n == 0
 }
 
-#[derive(Serialize, Clone)]
+/// What an album is called by itself, when the person gave it another name.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct AlbumSaid {
+    pub title: String,
+    pub artist: String,
+}
+
+#[derive(Serialize, Clone, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct LibAlbum {
     pub id: String,
@@ -93,6 +100,20 @@ pub struct LibAlbum {
     /// (`merge_matched`): what is kept about them stays.
     #[serde(skip)]
     pub also: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub said: Option<AlbumSaid>,
+    /// What the person's edits of it are kept under (`album_edits`): one, or several for an album made of several;
+    /// none for the songs without an album.
+    #[serde(skip)]
+    pub raw: Vec<String>,
+    /// The person's own words about it, and what those fields were before.
+    #[serde(skip)]
+    pub own: crate::music_edits::Words,
+    #[serde(skip)]
+    pub was: crate::edits::Was,
+    /// Names it was kept under before a set of discs was one album (artist, title): `music_lookup::follow`.
+    #[serde(skip)]
+    pub former: Vec<(String, String)>,
 }
 
 #[derive(Serialize, Clone, Debug, Default)]
@@ -365,6 +386,9 @@ pub struct Library {
     /// and field: what "Use automatic" brings back, and the name TMDB is asked by. Not for the pages.
     #[serde(skip)]
     pub automatic: HashMap<String, crate::edits::Was>,
+    /// The same for the songs, by their id (`music_groups.rs`); an album has its own (`LibAlbum::was`).
+    #[serde(skip)]
+    pub songs_were: HashMap<String, crate::edits::Was>,
 }
 
 #[derive(Default)]
@@ -721,64 +745,19 @@ pub struct VideoEntry {
     pub series_key: Option<String>,
 }
 
-/// Songs into albums (by album artist, or artist, and album title, each read loosely and the title without its
-/// edition's words, so the same album twice is one album; songs without an album share one), and of each album's
-/// files that are the same song one shows (`albums.rs`). Videos into
+/// Songs into albums, and of each album's files that are the same song one shows (`music_groups.rs`). Videos into
 /// films and series (by the show's folder, or else by their title compared loosely, `parse::series_key`). Ids that
 /// are already set are kept (the database's); the others are numbered.
-pub fn assemble(roots: Vec<String>, audio: Vec<(LibTrack, String)>, mut videos: Vec<VideoEntry>) -> (Library, HashMap<String, Vec<PathBuf>>) {
+pub fn assemble(roots: Vec<String>, audio: Vec<(LibTrack, String)>, videos: Vec<VideoEntry>) -> (Library, HashMap<String, Vec<PathBuf>>) {
+    assemble_with(roots, audio, videos, &Default::default())
+}
+
+/// `assemble`, with what the person wrote about their music over it.
+fn assemble_with(roots: Vec<String>, audio: Vec<(LibTrack, String)>, mut videos: Vec<VideoEntry>, music: &crate::music_edits::MusicEdits) -> (Library, HashMap<String, Vec<PathBuf>>) {
     settle_folders(&mut videos);
-    let mut groups: BTreeMap<(String, String), Vec<LibTrack>> = BTreeMap::new();
-    for (mut t, album_artist) in audio {
-        // A song whose tags give no number takes the one its file name starts with.
-        if t.number.is_none() {
-            if let Some((disc, number, _)) = Path::new(&t.path).file_stem().and_then(|s| s.to_str()).and_then(crate::albums::number_in_name) {
-                (t.number, t.disc) = (Some(number), t.disc.or(disc));
-            }
-        }
-        groups.entry((crate::albums::name_key(&album_artist), crate::albums::album_key(&t.album))).or_default().push(t);
-    }
-    let (mut lib, mut sources) = (Library { roots, ..Default::default() }, HashMap::new());
-    // A compilation's songs carry their own artists and often no album artist, which made one album per artist.
-    // Groups that share a title and a folder are one album; it has no artist of its own (the page says "Various artists").
-    let mut merged: Vec<(Vec<LibTrack>, bool)> = vec![];
-    let mut home: HashMap<(String, String), usize> = HashMap::new();
-    for ((_, title), tracks) in groups {
-        let dirs: Vec<String> = tracks.iter().map(|t| Path::new(&t.path).parent().map(|d| d.to_string_lossy().to_lowercase()).unwrap_or_default()).collect();
-        let found = if title.is_empty() { None } else { dirs.iter().find_map(|d| home.get(&(title.clone(), d.clone())).copied()) };
-        let at = match found {
-            Some(at) => {
-                merged[at].0.extend(tracks);
-                merged[at].1 = true;
-                at
-            }
-            None => {
-                merged.push((tracks, false));
-                merged.len() - 1
-            }
-        };
-        for d in dirs {
-            home.entry((title.clone(), d)).or_insert(at);
-        }
-    }
-    for (i, (mut tracks, compilation)) in merged.into_iter().enumerate() {
-        tracks.sort_by_cached_key(crate::albums::place);
-        let id = format!("a{i}");
-        for (j, t) in tracks.iter_mut().enumerate().filter(|(_, t)| t.id.is_empty()) {
-            t.id = format!("{id}t{j}");
-        }
-        let first = &tracks[0];
-        let several = tracks.iter().any(|t| !t.artist.eq_ignore_ascii_case(&first.artist));
-        let artist = if compilation && several { String::new() } else { tracks.iter().map(|t| t.artist.clone()).find(|a| !a.is_empty()).unwrap_or_default() };
-        // The title its files agree on, else the one without an edition's words ("Blue", not "Blue (Deluxe Edition)").
-        let title = if tracks.iter().all(|t| t.album.eq_ignore_ascii_case(&first.album)) { first.album.clone() } else { crate::albums::album_plain(&first.album) };
-        let untitled = title.trim().is_empty();
-        let track_ids = crate::albums::one_of_each(&mut tracks.iter_mut().collect::<Vec<_>>(), untitled);
-        let year = tracks.iter().filter(|t| t.copy_of.is_none()).find_map(|t| t.year);
-        sources.insert(id.clone(), tracks.iter().map(|t| PathBuf::from(&t.path)).collect::<Vec<_>>());
-        lib.albums.push(LibAlbum { id, key: crate::music_lookup::key(&artist, &title), title, artist, year, track_ids, total: None, also: vec![] });
-        lib.tracks.extend(tracks);
-    }
+    let music = crate::music_groups::group(&roots, audio, music);
+    let sources = music.sources;
+    let mut lib = Library { roots, tracks: music.tracks, albums: music.albums, songs_were: music.was, ..Default::default() };
 
     #[derive(Default)]
     struct Show {
@@ -1190,7 +1169,8 @@ pub fn from_db(conn: &Connection) -> rusqlite::Result<(Library, HashMap<String, 
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    let (mut lib, mut sources) = assemble(roots, audio, videos);
+    let (mut lib, mut sources) = assemble_with(roots, audio, videos, &crate::music_edits::load(conn)?);
+    crate::music_lookup::follow(conn, &lib.albums)?;
     merge_matched(conn, &mut lib, &mut sources);
     describe_series(conn, &mut lib.series)?;
     let parts = part_sets(conn)?;
@@ -1278,17 +1258,19 @@ fn merge_matched(conn: &Connection, lib: &mut Library, sources: &mut HashMap<Str
         let shown: HashSet<String> = list.iter().flat_map(|i| lib.albums[*i].track_ids.iter().cloned()).collect();
         let mut songs: Vec<&mut LibTrack> = lib.tracks.iter_mut().filter(|t| shown.contains(&t.id) || t.copy_of.as_ref().is_some_and(|c| shown.contains(c))).collect();
         let track_ids = crate::albums::one_of_each(&mut songs, false);
-        let (mut also, mut files, mut year) = (vec![], vec![], None);
+        let (mut also, mut raw, mut files, mut year) = (vec![], vec![], vec![], None);
         for i in rest {
             let other = &lib.albums[*i];
             also.push(other.key.clone());
             also.extend(other.also.iter().cloned());
+            raw.extend(other.raw.iter().cloned());
             files.extend(sources.remove(&other.id).unwrap_or_default());
             year = year.or(other.year);
         }
         let album = &mut lib.albums[into];
         album.track_ids = track_ids;
         album.also.extend(also);
+        album.raw.extend(raw);
         album.year = album.year.or(year);
         sources.entry(album.id.clone()).or_default().extend(files);
         gone.extend(rest.iter().copied());

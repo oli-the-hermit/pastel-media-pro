@@ -585,10 +585,22 @@ export const strings = {
     sorts: { played: 'Recently played', added: 'Recently added', az: 'A–Z', za: 'Z–A' },
     nothingFound: (query: string) => (query ? `Nothing found for “${query}”` : 'Nothing here yet'),
     artist: 'Artist',
+    artistTools: 'About this artist',
     artistFacts: (albums: number, songs: number) =>
       [albums > 0 ? (albums === 1 ? '1 album' : `${albums} albums`) : '', songs === 1 ? '1 song' : `${songs.toLocaleString()} songs`].filter(Boolean).join(' · '),
     shuffle: 'Shuffle',
     unplayableMark: '(no audio)',
+    /** Edit details of an album, a song and an artist; the words it shares with Streaming's are in `edit`. */
+    edit: {
+      fields: { title: 'Title', artist: 'Artist', album: 'Album', album_artist: 'Album artist', year: 'Year', number: 'Track', disc: 'Disc', genre: 'Genres', label: 'Record label', name: 'Name' } as Record<string, string>,
+      numberError: 'A number, 1 or higher.',
+      failed: 'These details could not be read.',
+      hints: {
+        album: 'Albums with the same title and artist become one: give the discs of a set the same title, and each its disc. Your files are never changed.',
+        song: 'Another album’s title and artist move the song to that album. Your files are never changed.',
+        artist: 'The name shows wherever this artist does. Two artists given the same name become one. Your files are never changed.',
+      },
+    },
     albumSubtitle: (artist: string, songs: number) => `${artist} · ${songs === 1 ? '1 song' : `${songs} songs`}`,
   },
   /** The Library page: what a person made and kept. */
@@ -1045,6 +1057,8 @@ export const strings = {
     /** "9 of 12 songs": the album has more songs than are here. */
     part: (here: number, all: number) => `${here.toLocaleString()} of ${all.toLocaleString()} songs`,
     edition: 'Which edition?',
+    /** The dock at the album's corner. */
+    tools: 'About this album',
     link: 'Not the right album?',
     linkFind: 'Find this album online',
     unsure: (found: string, why: string) => `The app took this for ${found}, and is not sure${why ? `: ${why}` : ''}.`,

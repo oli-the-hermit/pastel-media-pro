@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Button, Field, FieldLock, FormActions, FormRow, ListPickerPanel, Modal, ModalForm, Tabs, TextArea, TextInput } from '@pastel-studio/react';
+import { useEffect, useState, type FormEvent } from 'react';
+import { Button, Field, FieldLock, FormActions, FormRow, ListPickerPanel, Modal, ModalForm, Tabs } from '@pastel-studio/react';
 import { isDesktop } from '@pastel-studio/desktop';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
 import { Failed, Reading } from './States';
-import { editGet, editSave, type EditChange, type EditState, type EditWhat } from './corrections';
+import { editGet, editSave, type EditChange, type EditWhat } from './corrections';
 import { FileInfo } from './DetailsDialog';
+import { automaticHint, EditFieldRow, isYear, LOCK_WORDS, useEditFields } from './EditFields';
 import type { LibSeries, LibVideo } from './library';
 import { MarkForm, SeriesMarkForm } from './MarkDialog';
 import { categoryName, isClip } from './streaming';
@@ -44,12 +45,6 @@ function tabsOf(target: EditTarget): EditTab[] {
   ];
 }
 
-/** A field as the form holds it. It is the person's own once it says something else than the automatic value. */
-interface Held {
-  value: string;
-  own: boolean;
-}
-
 /** The fields in the order they are shown: a film's or a series', and an episode's. */
 const TITLE_FIELDS = ['title', 'original_title', 'tagline', 'overview'];
 const EPISODE_FIELDS = ['episode_name', 'episode_overview'];
@@ -58,74 +53,29 @@ const PAIR = ['year', 'certification'];
 const LONG = new Set(['overview', 'episode_overview']);
 /** Left empty, these are the automatic value again: a title can't have no name. */
 const NEVER_EMPTY = new Set(['title', 'year', 'episode_name']);
-const HINT_MAX = 160;
-
-const LOCK_WORDS = { editedByYou: strings.edit.own, useAutomatic: strings.edit.useAutomatic };
-const isYear = (text: string) => /^(18[7-9]\d|19\d\d|20\d\d|2100)$/.test(text.trim());
 const sameList = (a: string[], b: string[]) => a.length === b.length && [...a].sort().join('\n') === [...b].sort().join('\n');
-/** What the automatic value is, said under a field that holds the person's own. */
-const automaticHint = (text: string) => (text ? strings.edit.automatic(text.length > HINT_MAX ? `${text.slice(0, HINT_MAX).trimEnd()}…` : text) : strings.edit.automaticNone);
 
 function EditForm({ target, onClose }: { target: EditTarget; onClose: () => void }) {
   const notify = useNotify();
-  const [state, setState] = useState<EditState | 'failed' | null>(null);
-  /** Counts the Try agains: each reads the title once more. */
-  const [tries, setTries] = useState(0);
-  const [held, setHeld] = useState<Record<string, Held>>({});
   const [picked, setPicked] = useState<{ value: string[]; own: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   // A save that failed, said above the buttons until the next try.
   const [problem, setProblem] = useState('');
   const { kind, key } = target;
-  useEffect(() => {
-    let alive = true;
-    void editGet({ kind, key }).then(
-      (s) => {
-        if (!alive) return;
-        setState(s);
-        setHeld(Object.fromEntries(Object.entries(s.fields).map(([name, f]) => [name, { value: f.value, own: f.own }])));
-        setPicked(s.categories ? { value: s.categories.value, own: s.categories.own } : null);
-      },
-      () => alive && setState('failed'),
-    );
-    return () => {
-      alive = false;
-    };
-  }, [kind, key, tries]);
-
-  const known = state !== null && state !== 'failed' ? state : null;
-  // Only what changed is sent: every other field stays as it is, the person's own or not.
-  const changes = useMemo((): EditChange[] => {
-    if (!known) return [];
-    const out: EditChange[] = [];
-    for (const [field, was] of Object.entries(known.fields)) {
-      const now = held[field];
-      if (now && (now.own !== was.own || (now.own && now.value !== was.value))) out.push({ field, value: now.own ? now.value : null });
-    }
-    const was = known.categories;
-    if (was && picked && (picked.own !== was.own || (picked.own && !sameList(picked.value, was.value)))) out.push({ field: 'categories', value: picked.own ? picked.value : null });
-    return out;
-  }, [known, held, picked]);
+  const edits = useEditFields(`${kind}:${key}`, () => editGet({ kind, key }), NEVER_EMPTY, (s) => setPicked(s.categories ? { value: s.categories.value, own: s.categories.own } : null));
+  const { state, known, held } = edits;
+  const was = known?.categories;
+  const changes: EditChange[] =
+    was && picked && (picked.own !== was.own || (picked.own && !sameList(picked.value, was.value))) ? [...edits.changes, { field: 'categories', value: picked.own ? picked.value : null }] : edits.changes;
 
   if (state === null) return <Reading size="sm">{strings.edit.reading}</Reading>;
-  if (!known) {
-    const again = () => {
-      setState(null);
-      setTries((n) => n + 1);
-    };
-    return <Failed size="sm" onRetry={again}>{strings.edit.failed}</Failed>;
-  }
+  if (!known) return <Failed size="sm" onRetry={edits.again}>{strings.edit.failed}</Failed>;
 
-  const type = (field: string, text: string) => {
-    const automatic = known.fields[field]?.automatic ?? '';
-    setHeld((h) => ({ ...h, [field]: { value: text, own: text !== automatic && !(NEVER_EMPTY.has(field) && !text.trim()) } }));
-  };
-  const reset = (field: string) => setHeld((h) => ({ ...h, [field]: { value: known.fields[field]?.automatic ?? '', own: false } }));
   const resetAll = () => {
-    setHeld(Object.fromEntries(Object.entries(known.fields).map(([name, f]) => [name, { value: f.automatic, own: false }])));
+    edits.resetAll();
     if (known.categories) setPicked({ value: known.categories.automatic, own: false });
   };
-  const anyOwn = Object.values(held).some((h) => h.own) || !!picked?.own;
+  const anyOwn = edits.anyOwn || !!picked?.own;
   const badYear = !!held.year?.own && !isYear(held.year.value);
 
   const submit = (e: FormEvent) => {
@@ -144,27 +94,18 @@ function EditForm({ target, onClose }: { target: EditTarget; onClose: () => void
       .finally(() => setBusy(false));
   };
 
-  const field = (name: string) => {
-    const was = known.fields[name];
-    const now = held[name];
-    if (!was || !now) return null;
-    const change = (e: { target: { value: string } }) => type(name, e.target.value);
-    return (
-      <Field
-        key={name}
-        label={(strings.edit.fields as Record<string, string>)[name] ?? name}
-        hint={now.own ? automaticHint(was.automatic) : undefined}
-        error={name === 'year' && badYear ? strings.edit.yearError : undefined}
-        action={<FieldLock own={now.own} onReset={() => reset(name)} disabled={busy} labels={LOCK_WORDS} />}
-      >
-        {LONG.has(name) ? (
-          <TextArea value={now.value} onChange={change} placeholder={was.automatic} rows={5} maxLength={4000} />
-        ) : (
-          <TextInput value={now.value} onChange={change} placeholder={was.automatic} maxLength={name === 'year' ? 4 : 300} inputMode={name === 'year' ? 'numeric' : undefined} />
-        )}
-      </Field>
-    );
-  };
+  const field = (name: string) => (
+    <EditFieldRow
+      key={name}
+      edits={edits}
+      name={name}
+      label={(strings.edit.fields as Record<string, string>)[name] ?? name}
+      long={LONG.has(name)}
+      digits={name === 'year' ? 4 : 0}
+      error={name === 'year' && badYear ? strings.edit.yearError : undefined}
+      busy={busy}
+    />
+  );
 
   const categories = known.categories;
   const choices = (categories?.choices ?? []).map((value) => ({ value, label: categoryName(value) })).sort((a, b) => a.label.localeCompare(b.label));
