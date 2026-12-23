@@ -27,6 +27,8 @@ pub mod musicbrainz;
 pub mod online;
 pub mod online_work;
 mod look;
+mod music_edits;
+mod music_groups;
 mod music_lookup;
 mod music_score;
 mod music_tags;
@@ -234,6 +236,8 @@ fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 
         corrections::video_stand_alone,
         edits::edit_get,
         edits::edit_save,
+        music_edits::music_edit_get,
+        music_edits::music_edit_save,
         picks::pictures_get,
         picks::picture_preview,
         picks::picture_frames,

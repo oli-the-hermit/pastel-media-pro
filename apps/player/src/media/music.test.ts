@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Play } from './history';
 import type { LibAlbum, LibTrack } from './library';
-import { NO_ALBUM, buildMusic, fold, searchMusic, sortAlbums, sortArtists, sortSongs, suggestMusic, tooLittle } from './music';
+import { NO_ALBUM, albumStillOpen, artistId, buildMusic, fold, searchMusic, sortAlbums, sortArtists, sortSongs, suggestMusic, tooLittle } from './music';
 
 let n = 0;
 const song = (title: string, artist: string, album: string, addedAt = 0): LibTrack => ({
@@ -87,6 +87,13 @@ describe('Music, as its page lists it', () => {
     expect([tooLittle(2, null, 100), tooLittle(2, 4, 50), tooLittle(1, 4, 50), tooLittle(5, 4, 100)]).toEqual([false, false, true, false]);
   });
 
+  it('keeps a page open on an album that became one with another, and knows an artist by a new name', () => {
+    expect(albumStillOpen(index, { id: 'gone', song: melt.id })?.title).toBe('Polar Nights');
+    expect(albumStillOpen(index, { id: 'gone', song: demo.id })?.title).not.toBe('Polar Nights');
+    expect(albumStillOpen(index, { id: 'gone' })).toBeUndefined();
+    expect(index.artists.find((a) => a.id === artistId('  MARTA vey'))?.name).toBe('Marta Vey');
+  });
+
   it('lists a compilation under each artist with a song on it', () => {
     const a = song('First', 'Cecil Sharp Project', 'English Folk');
     const b = song('Second', 'Bella Hardy', 'English Folk');
@@ -94,6 +101,22 @@ describe('Music, as its page lists it', () => {
     expect(folk.albums[0].various).toBe(true);
     expect(folk.artists.map((x) => [x.name, x.albums.length, x.songs])).toEqual([['Cecil Sharp Project', 1, 1], ['Bella Hardy', 1, 1]]);
     expect(names(searchMusic(folk, 'bella').albums)).toEqual(['English Folk']);
+  });
+
+  it('lists what artists made together under each of them, and leaves a band’s own name whole', () => {
+    const made = (artist: string, i: number) => {
+      const s = song(`Song ${i}`, artist, `Album ${i}`);
+      return { s, a: album(`j${i}`, `Album ${i}`, artist, [s]) };
+    };
+    const all = ['Les Joyaux', 'Blood Axis & Les Joyaux', 'Blood Axis & In Gowan Ring', 'Simon & Garfunkel', 'Ann Lee/Bo Day', 'Bo Day/Ann Lee'].map(made);
+    const joint = buildMusic({ tracks: all.map((x) => x.s), albums: all.map((x) => x.a) });
+    const of = (name: string) => names(joint.artists.find((a) => a.name === name)?.albums ?? []);
+    // By itself elsewhere, or with two different partners
+    expect(of('Les Joyaux')).toEqual(['Album 0', 'Album 1']);
+    expect(of('Blood Axis')).toEqual(['Album 1', 'Album 2']);
+    expect(joint.artists.find((a) => a.name === 'Blood Axis')?.shared).toBe(true);
+    // The joint name stays, and nothing is made up from a name seen once, or twice with the same people
+    expect(joint.artists).toHaveLength(all.length + 1);
   });
 
   it('sorts by name as people file it, the nameless last', () => {

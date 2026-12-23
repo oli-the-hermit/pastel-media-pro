@@ -151,9 +151,13 @@ pub fn number_in_name(stem: &str) -> Option<(Option<u32>, u32, &str)> {
 
 /// Two files of one album that carry the same title are the same song when their numbers agree or their lengths
 /// are within ten seconds (a length that is not known fits any). Two files of one folder with two numbers are two
-/// songs, whatever their lengths: an album may have three interludes.
+/// songs, whatever their lengths: an album may have three interludes. So are two files on two discs: a set may hold
+/// the stereo songs and the mono ones.
 fn same_song(a: &LibTrack, b: &LibTrack) -> bool {
     let dir = |t: &LibTrack| Path::new(&t.path).parent().map(|d| d.to_string_lossy().to_lowercase()).unwrap_or_default();
+    if a.disc.zip(b.disc).is_some_and(|(a, b)| a != b) {
+        return false;
+    }
     let numbered = a.number.is_some() && b.number.is_some();
     let same_place = numbered && a.number == b.number && a.disc.unwrap_or(1) == b.disc.unwrap_or(1);
     if numbered && !same_place && dir(a) == dir(b) {

@@ -632,6 +632,44 @@ pub fn edition_sizes(conn: &Connection) -> HashMap<String, u32> {
     .unwrap_or_default()
 }
 
+/// What a person said of an album stays with it when it is kept under another name than before: the discs of a set
+/// were albums of their own, and an album went by its first song's artist. Its match is theirs when they picked it,
+/// said it was right or said there is none; what was only found is asked again. Its heart comes along too.
+pub fn follow(conn: &Connection, albums: &[crate::library::LibAlbum]) -> rusqlite::Result<()> {
+    if albums.iter().all(|a| a.former.is_empty()) {
+        return Ok(());
+    }
+    let mut asked: HashSet<String> = conn.prepare("SELECT key FROM music_lookups WHERE kind = 'album'")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    let hearts: HashSet<String> = conn.prepare("SELECT key FROM saved WHERE kind = 'album'")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    let heart = |artist: &str, title: &str| format!("{artist}\n{title}").to_lowercase();
+    let names = |a: &crate::library::LibAlbum| a.said.as_ref().map_or_else(|| heart(&a.artist, &a.title), |s| heart(&s.artist, &s.title));
+    // A name another album still goes by is that album's.
+    let taken: HashSet<&str> = albums.iter().map(|a| a.key.as_str()).collect();
+    let taken_hearts: HashSet<String> = if hearts.is_empty() { HashSet::new() } else { albums.iter().map(names).collect() };
+    for a in albums.iter().filter(|a| !a.former.is_empty()) {
+        let keys: Vec<String> = a.former.iter().map(|(artist, title)| key(artist, title)).filter(|k| !taken.contains(k.as_str()) && asked.contains(k)).collect();
+        if !keys.is_empty() && !asked.contains(&a.key) {
+            let theirs: Option<String> = conn
+                .query_row(
+                    "SELECT key FROM music_lookups WHERE kind = 'album' AND key IN (SELECT value FROM json_each(?1)) AND (state IN ('chosen', 'removed') OR (state = 'matched' AND seen_ok = 1))
+                     ORDER BY CASE state WHEN 'chosen' THEN 0 WHEN 'matched' THEN 1 ELSE 2 END, tried_at DESC LIMIT 1",
+                    [serde_json::to_string(&keys).unwrap_or_default()],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if let Some(from) = theirs {
+                conn.execute("UPDATE music_lookups SET key = ?2 WHERE kind = 'album' AND key = ?1", params![from, a.key])?;
+                asked.insert(a.key.clone());
+            }
+        }
+        for was in a.former.iter().map(|(artist, title)| heart(artist, title)).filter(|h| hearts.contains(h) && !taken_hearts.contains(h)) {
+            conn.execute("UPDATE OR IGNORE saved SET key = ?2 WHERE kind = 'album' AND key = ?1", params![was, names(a)])?;
+            conn.execute("DELETE FROM saved WHERE kind = 'album' AND key = ?1", [&was])?;
+        }
+    }
+    Ok(())
+}
+
 /// The year an album first came out, for the albums that were matched: the library fills an album's year with it
 /// when its files name none.
 pub fn first_years(conn: &Connection) -> rusqlite::Result<Vec<(String, u32)>> {

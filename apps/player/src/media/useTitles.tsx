@@ -58,6 +58,25 @@ export function pageScroller(from?: Element | null): HTMLElement | null {
   return (from ?? document.querySelector('[data-mp-page="active"]'))?.closest<HTMLElement>(MAIN) ?? document.querySelector<HTMLElement>(MAIN);
 }
 
+/**
+ * The place of pages that open one over another (`depth`: how many are open): one that opens starts at its top, and
+ * Back returns to where the page under it was scrolled. Call what it returns just before another page opens.
+ */
+export function usePlaces(depth: number): () => void {
+  const left = useRef<number[]>([]);
+  const was = useRef(depth);
+  useLayoutEffect(() => {
+    const deeper = depth > was.current;
+    if (depth === was.current) return;
+    was.current = depth;
+    const main = pageScroller();
+    if (main) main.scrollTop = deeper ? 0 : (left.current[depth] ?? 0);
+  }, [depth]);
+  return () => {
+    left.current[depth] = pageScroller()?.scrollTop ?? 0;
+  };
+}
+
 /** The tile (or button) with this id, in the page these titles are opened over; `row:` and its name is a row's "See all". */
 function tileOf(within: ParentNode, id: string): HTMLElement | undefined {
   const at = id.startsWith('row:') ? `[data-row-id="${CSS.escape(id.slice(4))}"] .ps-media-row-see-all` : `[data-tile-id="${CSS.escape(id)}"]`;

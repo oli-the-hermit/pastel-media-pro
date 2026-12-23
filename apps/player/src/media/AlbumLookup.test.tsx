@@ -113,6 +113,13 @@ const menu = async (user: ReturnType<typeof userEvent.setup>) => {
   return screen.getAllByRole('menuitem').map((i) => i.textContent);
 };
 
+/** The dock at the header's corner: what can be done about the album itself. */
+const dock = () => within(screen.getByRole('group', { name: a.tools }));
+const gear = async (user: ReturnType<typeof userEvent.setup>) => {
+  await user.click(dock().getByRole('button', { name: strings.edit.menu }));
+  return screen.getAllByRole('menuitem').map((i) => i.textContent);
+};
+
 describe('An album’s page, with what was found of it online', () => {
   it('is as it was while nothing was looked up', async () => {
     const user = await open();
@@ -120,9 +127,12 @@ describe('An album’s page, with what was found of it online', () => {
     expect(screen.queryByRole('note')).toBeNull();
     expect(screen.queryByText(a.firstReleased)).toBeNull();
     expect(document.querySelector('.mp-album-more')).toBeNull();
-    // Its menu names nothing that would go online
+    // Beside Play, what acts on its songs; at the corner, what is about the album: it can be found right there
     const items = await menu(user);
-    expect(items.some((i) => i === a.edition || i === a.link || i === a.linkFind)).toBe(false);
+    expect(items.some((i) => i === a.edition || i === strings.edit.details)).toBe(false);
+    await user.keyboard('{Escape}');
+    expect(dock().getByRole('button', { name: a.linkFind })).toBeTruthy();
+    expect(await gear(user)).toEqual([strings.edit.details]);
   });
 
   it('says its kind, when it first came out, its label, its genres and how much of it is here', async () => {
@@ -196,9 +206,8 @@ describe('An album’s page, with what was found of it online', () => {
     await waitFor(() => expect(asked('music_set_match')).toEqual([{ key: KEY, external: 'g3' }]));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: a.match.title })).toBeNull());
 
-    // From the album's own menu: "This has no match"
-    expect(await menu(user)).toContain(a.link);
-    await user.click(screen.getByRole('menuitem', { name: a.link }));
+    // From the album's corner: "This has no match"
+    await user.click(dock().getByRole('button', { name: a.link }));
     await user.click(within(await screen.findByRole('dialog', { name: a.match.title })).getByRole('button', { name: strings.match.none }));
     await waitFor(() => expect(asked('music_set_match')[1]).toEqual({ key: KEY, external: null }));
   });
@@ -206,7 +215,7 @@ describe('An album’s page, with what was found of it online', () => {
   it('lets the edition be chosen, and given back', async () => {
     info = { ...FOUND, look: false };
     const user = await open();
-    expect(await menu(user)).toContain(a.edition);
+    expect(await gear(user)).toEqual([strings.edit.details, a.edition]);
     await user.click(screen.getByRole('menuitem', { name: a.edition }));
     const dialog = await screen.findByRole('dialog', { name: a.editions.title });
     await waitFor(() => expect(asked('music_editions')).toEqual([{ key: KEY }]));
@@ -308,12 +317,11 @@ describe('An album’s page, with what was found of it online', () => {
     expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual([defaultLabels.disc.replace('{disc}', '1'), defaultLabels.disc.replace('{disc}', '2')]);
   });
 
-  it('offers to find an album nothing was found for, and nothing while the lookup is off', async () => {
+  it('offers to find an album nothing was found for, which has no editions to pick', async () => {
     info = { ...NOTHING, state: 'none', on: true };
     const user = await open();
-    const items = await menu(user);
-    expect(items).toContain(a.linkFind);
-    expect(items).not.toContain(a.edition);
+    expect(dock().getByRole('button', { name: a.linkFind })).toBeTruthy();
+    expect(await gear(user)).toEqual([strings.edit.details]);
   });
 });
 

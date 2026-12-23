@@ -31,6 +31,8 @@ export interface AlbumEntry {
   coverId: string;
   /** What it is looked up by (`musicLookup.ts`); nothing for the songs without an album, and outside the desktop app. */
   lookup?: string;
+  /** What it is called by itself, when the person gave it another name. */
+  said?: { title: string; artist: string };
   /** When its newest song joined the library. */
   addedAt: number;
   /** How many songs the album has, when that is known. */
@@ -61,6 +63,8 @@ export interface ArtistEntry {
   loose: LibTrack[];
   songs: number;
   addedAt: number;
+  /** Only named together with others ("Blood Axis & In Gowan Ring"): no song is by this name alone. */
+  shared: boolean;
 }
 
 export interface MusicIndex {
@@ -71,6 +75,30 @@ export interface MusicIndex {
   albumOf: Map<string, AlbumEntry>;
   /** A song's other copies in the library, which are not listed (`LibTrack.copyOf`), by the id of the one that shows. */
   copiesOf: Map<string, LibTrack[]>;
+}
+
+const BETWEEN = /\s*[/;]\s*|,\s+|\s+(?:&|\+|and|with|feat\.?|ft\.?|featuring|vs\.?|x)\s+/i;
+
+/**
+ * Who a name stands for: itself, and each artist of a collaboration. A name is never split for its "&" alone, as a
+ * band's own name may hold one ("Simon & Garfunkel"). A part counts as an artist when the library also has it by
+ * itself, or, with a name of two words or more, together with someone else.
+ */
+function collaborations(names: string[], alone: ReadonlySet<string>): (name: string) => string[] {
+  const partsOf = new Map<string, string[]>();
+  const partners = new Map<string, Set<string>>();
+  for (const name of names) {
+    const parts = name.split(BETWEEN).map((p) => p.trim()).filter(Boolean);
+    if (parts.length < 2 || partsOf.has(fold(name))) continue;
+    partsOf.set(fold(name), parts);
+    const keys = parts.map(fold);
+    for (const key of keys) {
+      const others = keys.filter((k) => k !== key).sort().join('\n');
+      partners.set(key, (partners.get(key) ?? new Set()).add(others));
+    }
+  }
+  const known = (part: string) => alone.has(fold(part)) || (/\s/.test(part) && (partners.get(fold(part))?.size ?? 0) > 1);
+  return (name) => [...new Map([name, ...(partsOf.get(fold(name)) ?? []).filter(known)].map((n) => [fold(n), n])).values()];
 }
 
 const newest = (tracks: LibTrack[]) => tracks.reduce((m, t) => Math.max(m, t.addedAt ?? 0), 0);
@@ -94,7 +122,7 @@ export function buildMusic(library: Pick<Library, 'tracks' | 'albums'>, share: n
     }
     const various = !a.artist && new Set(tracks.map((t) => fold(t.artist))).size > 1;
     const total = a.total ?? null;
-    const entry: AlbumEntry = { id: a.id, title: a.title, artist: a.artist, various, year: a.year, tracks, coverId: a.id, lookup: a.key, addedAt: newest(tracks), total, partial: tooLittle(tracks.length, total, share) };
+    const entry: AlbumEntry = { id: a.id, title: a.title, artist: a.artist, various, year: a.year, tracks, coverId: a.id, lookup: a.key, said: a.said, addedAt: newest(tracks), total, partial: tooLittle(tracks.length, total, share) };
     albums.push(entry);
     for (const t of tracks) albumOf.set(t.id, entry);
   }
@@ -104,13 +132,17 @@ export function buildMusic(library: Pick<Library, 'tracks' | 'albums'>, share: n
     for (const t of loose) albumOf.set(t.id, entry);
   }
 
-  // An artist is who an album is by; a song without an album belongs to its own artist.
+  // An artist is who an album is by; a song without an album belongs to its own artist. What several made together
+  // is listed under their joint name and under each of them.
+  const named = [...albums.flatMap((al) => (al.various ? al.tracks.map((t) => t.artist) : [al.artist])), ...loose.map((t) => t.artist)];
+  const alone = new Set(named.map(fold));
+  const whose = collaborations(named, alone);
   const artists = new Map<string, ArtistEntry>();
   const artist = (name: string) => {
     const key = fold(name);
     let a = artists.get(key);
     if (!a) {
-      a = { id: `artist:${key}`, name: name.trim(), albums: [], loose: [], songs: 0, addedAt: 0 };
+      a = { id: artistId(name), name: name.trim(), albums: [], loose: [], songs: 0, addedAt: 0, shared: !alone.has(key) };
       artists.set(key, a);
     }
     return a;
@@ -118,10 +150,10 @@ export function buildMusic(library: Pick<Library, 'tracks' | 'albums'>, share: n
   for (const al of albums) {
     if (al.id === NO_ALBUM) continue;
     // A compilation is listed under each artist who has a song on it
-    const names = al.various ? al.tracks.map((t) => t.artist) : [al.artist];
+    const names = (al.various ? al.tracks.map((t) => t.artist) : [al.artist]).flatMap(whose);
     for (const name of new Map(names.map((n) => [fold(n), n])).values()) {
       const a = artist(name);
-      const theirs = al.various ? al.tracks.filter((t) => fold(t.artist) === fold(name)) : al.tracks;
+      const theirs = al.various ? al.tracks.filter((t) => whose(t.artist).some((n) => fold(n) === fold(name))) : al.tracks;
       // An album that is mostly missing is not among their albums: its songs are among their other songs
       if (al.partial) a.loose.push(...theirs);
       else a.albums.push(al);
@@ -130,10 +162,11 @@ export function buildMusic(library: Pick<Library, 'tracks' | 'albums'>, share: n
     }
   }
   for (const t of loose) {
-    const a = artist(t.artist);
-    a.loose.push(t);
-    a.songs += 1;
-    a.addedAt = Math.max(a.addedAt, t.addedAt ?? 0);
+    for (const a of whose(t.artist).map(artist)) {
+      a.loose.push(t);
+      a.songs += 1;
+      a.addedAt = Math.max(a.addedAt, t.addedAt ?? 0);
+    }
   }
   return { songs: library.tracks.filter((t) => !t.copyOf), albums, artists: [...artists.values()], albumOf, copiesOf };
 }
@@ -203,6 +236,16 @@ export function suggestMusic(index: MusicIndex, query: string, each = 4): MusicS
     ...first(found.songs, (t) => t.title).map((t): MusicSuggestion => ({ kind: 'song', id: t.id, label: t.title, detail: [t.artist, t.album].filter(Boolean).join(' · ') })),
   ];
 }
+
+/** An artist's id, by their name. */
+export const artistId = (name: string) => `artist:${fold(name)}`;
+
+/**
+ * The album a page is open on. When the library was read again and it is gone (it was made one with another in Edit
+ * details), the album its first song is in now.
+ */
+export const albumStillOpen = (index: MusicIndex, open: { id: string; song?: string }) =>
+  index.albums.find((a) => a.id === open.id) ?? (open.song ? index.albumOf.get(open.song) : undefined);
 
 /** The library album behind an entry, for the pieces that still take one (the album page, the cover). */
 export function asLibAlbum(entry: AlbumEntry): LibAlbum {
