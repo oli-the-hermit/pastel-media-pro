@@ -3,7 +3,12 @@
 //! `AUTO` up it is taken as it is; from `LEAST` up it is taken and shown to the person ("Needs a look"); under that
 //! the album stays without a match.
 
+//!
+//! It is asked loosely and judged strictly (Plan 13): a name that is only close (`names.rs`) is never sure by itself.
+//! The songs decide: as many, and as long or called the same, and it is.
+
 use crate::musicbrainz::{Album, Edition, Release, Song, VARIOUS};
+use crate::names;
 use crate::parse;
 pub use crate::score::{Score, AUTO, LEAST};
 
@@ -26,6 +31,18 @@ pub struct Mine {
     pub songs: Vec<MySong>,
     /// Its names were read from its folder's name, not from tags: whatever is found is a guess.
     pub guessed: bool,
+    /// What its folder's name says, when that is something: asked by when its tags find nothing.
+    pub folder: Option<names::Folder>,
+}
+
+impl Mine {
+    /// The album as its folder's name has it: a guess. Nothing when the folder says what the tags say.
+    pub fn by_folder(&self) -> Option<Mine> {
+        let f = self.folder.as_ref()?;
+        let artist = if f.artist.is_empty() { self.artist.clone() } else { f.artist.clone() };
+        let told = same(&artist, &self.artist) && same(&names::clean(&f.album).name, &names::clean(&self.title).name);
+        (!told && !artist.is_empty()).then(|| Mine { artist, title: f.album.clone(), year: self.year.or(f.year), songs: self.songs.clone(), guessed: true, folder: None })
+    }
 }
 
 /// A name as it is compared and kept: its words, lower case, without accents or punctuation.
@@ -56,7 +73,7 @@ pub fn plain(title: &str) -> String {
     }
 }
 
-fn name_points(mine: &str, theirs: &str) -> (i32, Option<&'static str>) {
+pub fn name_points(mine: &str, theirs: &str) -> (i32, Option<&'static str>) {
     if same(mine, theirs) {
         return (50, None);
     }
@@ -64,20 +81,28 @@ fn name_points(mine: &str, theirs: &str) -> (i32, Option<&'static str>) {
     if same(&a, &b) {
         return (45, Some("edition-name"));
     }
-    let shared = crate::score::overlap(&a, &b);
+    // "Croix De Feu 10'' LP" and "Croix De Feu"
+    let (c, d) = (names::clean(mine).name, names::clean(theirs).name);
+    let (e, f) = (plain(&c), plain(&d));
+    if same(&c, &d) || same(&e, &f) {
+        return (40, Some("cleaned"));
+    }
+    let shared = names::closeness(&c, &d).max(names::closeness(&e, &f));
     if shared >= 0.9 {
         (35, Some("close-name"))
     } else if shared >= 0.75 {
         (20, Some("close-name"))
+    } else if names::begins(&c, &d) || names::begins(&e, &f) {
+        (15, Some("part-name"))
     } else {
         (0, Some("close-name"))
     }
 }
 
-/// An artist's name without a leading "The".
+/// An artist's name without its "The", wherever it is filed: "The Beatles", "Beatles, The".
 fn artist_name(s: &str) -> String {
     let f = folded(s);
-    f.strip_prefix("the ").map(String::from).unwrap_or(f)
+    f.strip_prefix("the ").or(f.strip_suffix(" the")).map(String::from).unwrap_or(f)
 }
 
 fn artist_points(mine: &str, album: &Album) -> (i32, Option<&'static str>) {
@@ -86,14 +111,18 @@ fn artist_points(mine: &str, album: &Album) -> (i32, Option<&'static str>) {
         let various = album.artists.iter().any(|c| c.id == VARIOUS || same(&c.name, "Various Artists"));
         return if various { (15, None) } else { (0, Some("no-artist")) };
     }
-    let mine = artist_name(mine);
+    let (mine, cleaned) = (artist_name(mine), artist_name(&names::clean(mine).name));
     // "Simon & Garfunkel" is one artist; "Lou Reed & Metallica" is two, credited one after the other
     let together = artist_name(&album.artists.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(" and "));
-    if together == mine || album.artists.iter().any(|c| artist_name(&c.name) == mine) {
+    let named = |mine: &str| together == mine || album.artists.iter().any(|c| artist_name(&c.name) == mine);
+    if named(&mine) {
         return (25, None);
     }
-    let close = album.artists.iter().map(|c| crate::score::overlap(&artist_name(&c.name), &mine)).fold(crate::score::overlap(&together, &mine), f64::max);
-    if close >= 0.75 {
+    if named(&cleaned) {
+        return (25, Some("cleaned"));
+    }
+    let close = |theirs: &str| names::closeness(theirs, &cleaned) >= 0.75 || names::holds(theirs, &cleaned);
+    if close(&together) || album.artists.iter().any(|c| close(&artist_name(&c.name))) {
         (10, Some("close-artist"))
     } else {
         (-30, Some("artist-off"))
@@ -124,6 +153,14 @@ pub fn first(mine: &Mine, album: &Album) -> Score {
     add(&mut score, artist_points(&mine.artist, album));
     add(&mut score, year_points(mine.year, album.year()));
     score
+}
+
+/// Reasons that say a name is not the one that was asked for, only close to it.
+const CLOSE: &[&str] = &["close-name", "part-name", "cleaned", "close-artist"];
+
+/// What a name alone can be worth: the album's own name by its own artist, so nothing needs to be asked more loosely.
+pub fn plain_enough(score: &Score) -> bool {
+    score.points >= 60 && !score.reasons.iter().any(|r| CLOSE.contains(r) || *r == "artist-off")
 }
 
 /// How many songs each disc of the album here holds, in order; songs with no disc are on the first.
@@ -196,6 +233,22 @@ fn length_points(mine: &Mine, release: &Release) -> (i32, Option<&'static str>) 
     }
 }
 
+/// The files are this edition's songs: as many as it holds, three at least, and at their places they are as long as its
+/// songs, or called the same. That is what makes an album sure when its name is only close.
+fn songs_agree(mine: &Mine, release: &Release) -> bool {
+    let have = mine.songs.len();
+    if have < 3 || have != release.songs.len() {
+        return false;
+    }
+    let (mut long, mut called) = (0, 0);
+    for s in &mine.songs {
+        let Some(theirs) = s.number.and_then(|n| release.songs.iter().find(|t| t.disc == s.disc.unwrap_or(1) && t.position == n)) else { continue };
+        long += near(s, theirs) as usize;
+        called += (names::closeness(&s.title, &theirs.title) >= 0.75) as usize;
+    }
+    long.max(called) * 5 >= have * 4
+}
+
 /// Lengths that agree, for a song's place in an edition: seven seconds apart at most, as `length_points` counts.
 fn near(mine: &MySong, theirs: &Song) -> bool {
     mine.secs > 0.0 && theirs.length.is_some_and(|l| (l as f64 / 1000.0 - mine.secs).abs() <= 7.0)
@@ -241,8 +294,8 @@ pub fn fit(songs: &[MySong], release: &Release) -> Vec<Option<usize>> {
     out
 }
 
-/// The last word: the edition's songs' lengths, a rival that is as good (`second`: the next best answer's points),
-/// and the cap on a guess.
+/// The last word: the edition's songs' lengths, a rival that is as good (`second`: the next best answer's points), and
+/// a name that is only close or was guessed: sure when the songs agree, and never without that.
 pub fn settle(mut score: Score, mine: &Mine, release: Option<&Release>, second: Option<i32>) -> Score {
     if let Some(r) = release {
         add(&mut score, length_points(mine, r));
@@ -253,8 +306,11 @@ pub fn settle(mut score: Score, mine: &Mine, release: Option<&Release>, second: 
     }
     score.points = score.points.clamp(0, 100);
     if mine.guessed {
-        score.points = score.points.min(AUTO - 1);
         add(&mut score, (0, Some("guess")));
+    }
+    if mine.guessed || score.reasons.iter().any(|r| CLOSE.contains(r)) {
+        let against = score.reasons.iter().any(|r| matches!(*r, "several" | "artist-off" | "lengths-off"));
+        score.points = if !against && release.is_some_and(|r| songs_agree(mine, r)) { score.points.max(AUTO) } else { score.points.min(AUTO - 1) };
     }
     score
 }
@@ -269,7 +325,7 @@ mod tests {
     }
 
     fn mine(artist: &str, title: &str, year: Option<u32>, songs: usize) -> Mine {
-        Mine { artist: artist.into(), title: title.into(), year, songs: (1..=songs as u32).map(|n| MySong { disc: None, number: Some(n), title: format!("Song {n}"), secs: 200.0 }).collect(), guessed: false }
+        Mine { artist: artist.into(), title: title.into(), year, songs: (1..=songs as u32).map(|n| MySong { disc: None, number: Some(n), title: format!("Song {n}"), secs: 200.0 }).collect(), guessed: false, folder: None }
     }
 
     fn edition(id: &str, discs: &[u32], status: Option<&str>, date: &str) -> Edition {
@@ -352,9 +408,49 @@ mod tests {
         let rival = settle(base.clone(), &me, None, Some(70));
         assert_eq!((rival.points, rival.reasons.as_slice()), (65, &["several"][..]));
         assert_eq!(settle(base.clone(), &me, None, Some(60)).points, 80);
-        // Names read from a folder: never sure
-        let guessed = settle(Score { points: 95, reasons: vec![] }, &Mine { guessed: true, ..me.clone() }, Some(&fits), None);
+        // Names read from a folder, or only close: sure when the songs agree, and never without that
+        let folder = Mine { guessed: true, ..me.clone() };
+        let high = Score { points: 95, reasons: vec![] };
+        let guessed = settle(high.clone(), &folder, None, None);
         assert_eq!((guessed.points, guessed.reasons.as_slice()), (AUTO - 1, &["guess"][..]));
+        assert!(settle(high.clone(), &folder, Some(&fits), None).points >= AUTO);
+        for close in ["close-name", "part-name", "cleaned", "close-artist"] {
+            let low = Score { points: 55, reasons: vec![close] };
+            assert_eq!(settle(low.clone(), &me, Some(&fits), None).points, AUTO, "{close}");
+            assert_eq!(settle(low.clone(), &me, Some(&other), None).points, 45, "songs of another length");
+            assert_eq!(settle(low, &me, Some(&fits), Some(55)).points, 50, "two that are as good");
+            assert_eq!(settle(Score { reasons: vec![close], ..high.clone() }, &me, None, None).points, AUTO - 1);
+        }
+        // One song more or less, or fewer than three to compare, proves nothing
+        let few = Release { songs: songs(203)[..2].to_vec(), ..Default::default() };
+        let low = Score { points: 70, reasons: vec!["close-name"] };
+        assert!(settle(low.clone(), &mine("A", "B", None, 2), Some(&few), None).points < AUTO);
+        assert!(settle(low.clone(), &mine("A", "B", None, 3), Some(&fits), None).points < AUTO);
+        // MusicBrainz often has no lengths: then the songs' names
+        let called = |word: &str| Release { songs: (1..=4u32).map(|n| Song { disc: 1, position: n, title: format!("{word} {n}"), ..Default::default() }).collect(), ..Default::default() };
+        assert_eq!(settle(low.clone(), &me, Some(&called("Song")), None).points, AUTO);
+        assert_eq!(settle(low, &me, Some(&called("Other")), None).points, AUTO - 1);
+    }
+
+    #[test]
+    fn a_close_name_is_worth_less_the_further_it_is() {
+        let of = |artist: &str, title: &str, theirs: &Album| {
+            let s = first(&mine(artist, title, None, 0), theirs);
+            (s.points, s.reasons)
+        };
+        let paris = album("Exposition Internationale des Arts et Techniques - Paris 1937", "Les Joyaux De La Princesse", "1998");
+        assert_eq!(of("Les Joyaux De La Princesse", "Exposition Internationale", &paris), (40, vec!["part-name"]));
+        let feu = album("Croix de Bois - Croix de Feu", "Les Joyaux de la Princesse", "2000");
+        assert_eq!(of("(2006) Les Joyaux De La Princesse", "Croix De Bois, Croix De Feu 10'' LP", &feu), (65, vec!["cleaned"]));
+        assert_eq!(of("Les Joyeaux De La Princesse", "Croix De Bois - Croix De Feu", &feu), (60, vec!["close-artist"]));
+        let blue = album("Blue", "Joni Mitchell", "1971");
+        assert_eq!(of("Joni Mitchel", "Blue", &blue), (60, vec!["close-artist"]));
+        // All of a short name's words in a longer one say nothing; nor do two numbers of a series
+        assert_eq!(of("John Coltrane", "Blue", &album("Blue Train", "John Coltrane", "1957")).0, 25);
+        assert_eq!(of("Queen", "Greatest Hits", &album("Greatest Hits II", "Queen", "1991")).0, 25);
+        assert_eq!(of("Beatles, The", "Help!", &album("Help!", "The Beatles", "1965")), (75, vec![]));
+        assert_eq!(of("Nick Cave", "The Boatman's Call", &album("The Boatman's Call", "Nick Cave & The Bad Seeds", "1997")), (60, vec!["close-artist"]));
+        assert_eq!(of("Sting & Shaggy", "44/876", &album("44/876", "Sting", "2018")).0, 20);
     }
 
     #[test]

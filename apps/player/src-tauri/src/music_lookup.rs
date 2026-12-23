@@ -8,8 +8,9 @@
 
 use crate::db;
 use crate::music_score::{self, Mine, MySong, AUTO, LEAST};
+use crate::names;
 use crate::musicbrainz::{Album, Credit, Credits, Edition, Mb, Release};
-use crate::online::Failure;
+use crate::online::{self, Failure};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -40,7 +41,7 @@ pub struct TagIds {
 ///
 /// - One artist: asked by that name. "Various Artists", or several artists: an album by many.
 /// - No artist at all (files without tags, their album named after their folder): asked only when the folder reads
-///   "Artist - Album", and whatever is found is a guess.
+///   "Artist - Album", with a year anywhere (`names::from_folder`), and whatever is found is a guess.
 pub fn said(title: &str, album_artists: &[&str], year: Option<u32>, songs: Vec<MySong>) -> Option<Mine> {
     let title = title.trim();
     if title.is_empty() {
@@ -54,12 +55,11 @@ pub fn said(title: &str, album_artists: &[&str], year: Option<u32>, songs: Vec<M
     }
     match names.as_slice() {
         [] => {
-            let (artist, album) = title.split_once(" - ")?;
-            let (artist, album) = (artist.trim(), album.trim());
-            (!artist.is_empty() && !album.is_empty()).then(|| Mine { artist: artist.into(), title: album.into(), year, songs, guessed: true })
+            let f = names::from_folder(title, None).filter(|f| !f.artist.is_empty())?;
+            Some(Mine { artist: f.artist, title: f.album, year: year.or(f.year), songs, guessed: true, folder: None })
         }
-        [one] if !music_score::same(one, "Various Artists") && !music_score::same(one, "Various") => Some(Mine { artist: one.to_string(), title: title.into(), year, songs, guessed: false }),
-        _ => Some(Mine { artist: String::new(), title: title.into(), year, songs, guessed: false }),
+        [one] if !music_score::same(one, "Various Artists") && !music_score::same(one, "Various") => Some(Mine { artist: one.to_string(), title: title.into(), year, songs, guessed: false, folder: None }),
+        _ => Some(Mine { artist: String::new(), title: title.into(), year, songs, guessed: false, folder: None }),
     }
 }
 
@@ -257,6 +257,59 @@ pub fn album(ctx: &Ctx, key: &str, mine: &Mine, ids: &TagIds, want_genres: bool)
     by_name(ctx, key, mine, want_genres)
 }
 
+/// What an album is called when it is asked for: one by many is filed under MusicBrainz's "Various Artists".
+fn artist_of(mine: &Mine) -> &str {
+    if mine.artist.trim().is_empty() {
+        "Various Artists"
+    } else {
+        &mine.artist
+    }
+}
+
+/// An answer of a search, by how good it is, and whether it was the folder's name that fits it.
+struct Found {
+    score: music_score::Score,
+    album: Album,
+    folder: bool,
+}
+
+/// MusicBrainz's answers for an album, the best first. Its names are asked for as they are; only when no answer is
+/// plain enough are they asked for without what was added to them, then by their words in any order, and last by
+/// what the folder is called. So an album with good tags costs one search.
+fn search_for(mb: &Mb, mine: &Mine) -> Result<Vec<Found>, Failure> {
+    let folder = mine.by_folder();
+    let mut found: Vec<Found> = vec![];
+    let add = |albums: Vec<Album>, found: &mut Vec<Found>| {
+        for album in albums {
+            if found.iter().any(|f| f.album.id == album.id) {
+                continue;
+            }
+            let score = music_score::first(mine, &album);
+            let by_folder = folder.as_ref().map(|f| music_score::first(f, &album)).filter(|s| s.points > score.points);
+            found.push(Found { folder: by_folder.is_some(), score: by_folder.unwrap_or(score), album });
+        }
+        // MusicBrainz's own order between those that are as good
+        found.sort_by(|a, b| b.score.points.cmp(&a.score.points));
+        found.first().is_some_and(|f| music_score::plain_enough(&f.score))
+    };
+    let (artist, title) = (names::clean(artist_of(mine)).name, names::clean(&mine.title).name);
+    if add(mb.search(artist_of(mine), &mine.title, 8)?, &mut found) {
+        return Ok(found);
+    }
+    let shorter = !music_score::same(&artist, artist_of(mine)) || !music_score::same(&title, &mine.title);
+    if shorter && add(mb.search(&artist, &title, 8)?, &mut found) {
+        return Ok(found);
+    }
+    let sure_name = |found: &[Found]| found.first().is_some_and(|f| f.score.points >= 60);
+    if !sure_name(&found) {
+        add(mb.search_words(&artist, &title, 25)?, &mut found);
+    }
+    if let Some(f) = folder.as_ref().filter(|_| !sure_name(&found)) {
+        add(mb.search_words(&f.artist, &f.title, 25)?, &mut found);
+    }
+    Ok(found)
+}
+
 /// The most a search's answer can still gain from its edition's songs, their lengths and having no rival.
 const STILL_TO_GAIN: i32 = 25;
 
@@ -265,22 +318,22 @@ fn by_name(ctx: &Ctx, key: &str, mine: &Mine, want_genres: bool) -> Result<Kept,
         note(ctx.conn, key, Note { state: "none", external: None, edition: None, score: None, reasons: vec![], look: false });
         Ok(Kept::Nothing)
     };
-    // An album by many is filed under MusicBrainz's "Various Artists".
-    let artist = if mine.artist.trim().is_empty() { "Various Artists" } else { mine.artist.as_str() };
-    let found = ctx.mb.search(artist, &mine.title, 8)?;
-    let mut ranked: Vec<(music_score::Score, &Album)> = found.iter().map(|a| (music_score::first(mine, a), a)).collect();
-    ranked.sort_by(|a, b| b.0.points.cmp(&a.0.points));
-    let Some(best) = ranked.first().map(|r| r.0.points).filter(|p| p + STILL_TO_GAIN >= LEAST) else { return nothing() };
-    // The best answer, and the next when it is nearly as good, are looked at with their editions.
+    let found = search_for(ctx.mb, mine)?;
+    let Some(best) = found.first().map(|f| f.score.points).filter(|p| p + STILL_TO_GAIN >= LEAST) else { return nothing() };
+    // The best answer, and the next when it is nearly as good, are looked at with their editions; one more when no name
+    // is plainly the album's, as then it is the songs that decide.
+    let look_at = if music_score::plain_enough(&found[0].score) { 2 } else { 3 };
     let mut tried = vec![];
-    for (first, album) in ranked.iter().take(2).filter(|(s, _)| best - s.points <= 10) {
-        let editions = editions_of(ctx, &album.id)?;
+    for f in found.iter().take(look_at).filter(|f| best - f.score.points <= 10) {
+        let editions = editions_of(ctx, &f.album.id)?;
         let edition = music_score::pick(mine, &editions).cloned();
-        tried.push((music_score::with_edition(first, mine, edition.as_ref()), *album, edition));
+        tried.push((music_score::with_edition(&f.score, mine, edition.as_ref()), &f.album, edition, f.folder));
     }
     tried.sort_by(|a, b| b.0.points.cmp(&a.0.points));
-    let rival = tried.get(1).map(|t| t.0.points).or_else(|| ranked.get(1).map(|r| r.0.points));
-    let (score, album, edition) = tried.remove(0);
+    let rival = tried.get(1).map(|t| t.0.points).or_else(|| found.get(1).map(|f| f.score.points));
+    let (score, album, edition, folder) = tried.remove(0);
+    let guess = if folder { mine.by_folder() } else { None };
+    let mine = guess.as_ref().unwrap_or(mine);
     if score.points + 10 < LEAST {
         return nothing();
     }
@@ -414,14 +467,29 @@ pub struct Candidate {
     pub year: Option<u32>,
 }
 
-/// MusicBrainz's albums of that name, by that artist when one is given.
+/// MusicBrainz's albums of that name, by that artist when one is given, the closest first ("Find it online…"). Names
+/// that are only close come after the ones that fit.
 pub fn search(mb: &Mb, artist: &str, title: &str) -> Result<Vec<Candidate>, Failure> {
     if title.trim().is_empty() {
         return Ok(vec![]);
     }
-    Ok(mb
-        .search(artist.trim(), title.trim(), 12)?
+    let (artist, title) = (artist.trim(), title.trim());
+    let mut found = mb.search(artist, title, 12)?;
+    if found.len() < 6 {
+        for a in mb.search_words(artist, title, 25)? {
+            if !found.iter().any(|f| f.id == a.id) {
+                found.push(a);
+            }
+        }
+    }
+    let typed = Mine { artist: artist.into(), title: title.into(), ..Default::default() };
+    let points = |a: &Album| if artist.is_empty() { music_score::name_points(title, &a.title).0 } else { music_score::first(&typed, a).points };
+    // Between those that are as good, the one that shares the most words
+    let alike = |a: &Album| (names::closeness(&names::clean(title).name, &names::clean(&a.title).name) * 100.0) as i32;
+    found.sort_by_key(|a| std::cmp::Reverse((points(a), alike(a))));
+    Ok(found
         .into_iter()
+        .take(12)
         .map(|a| Candidate { year: a.year(), artist: a.artists.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", "), id: a.id, title: a.title, primary: a.primary, secondary: a.secondary })
         .collect())
 }
@@ -734,6 +802,21 @@ pub fn seen_ok(conn: &Connection, key: &str) -> rusqlite::Result<()> {
     conn.execute("UPDATE music_lookups SET seen_ok = 1 WHERE kind = ?1 AND key = ?2", params![KIND, key]).map(|_| ())
 }
 
+/// The search as it is now (Plan 13: by the best match). Raised when it changes so much that what found nothing is
+/// worth asking again.
+const SEARCH: &str = "2";
+
+/// What an older search found nothing for is asked again, once: albums, and covers asked for by name. Whether it was.
+pub fn search_is_new(conn: &Connection) -> rusqlite::Result<bool> {
+    if online::setting(conn, "music_search").as_deref() == Some(SEARCH) {
+        return Ok(false);
+    }
+    ask_unfound_again(conn)?;
+    conn.execute("DELETE FROM album_art WHERE state = 'none' AND key NOT LIKE 'g:%'", [])?;
+    online::set_setting(conn, "music_search", SEARCH)?;
+    Ok(true)
+}
+
 /// "Look up now": what found nothing, or got no answer, is asked again.
 pub fn ask_unfound_again(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute("DELETE FROM music_lookups WHERE kind = 'album' AND (state = 'failed' OR (state = 'none' AND seen_ok = 0))", []).map(|_| ())
@@ -796,7 +879,7 @@ mod tests {
     }
 
     fn mine(artist: &str, title: &str, songs: u32) -> Mine {
-        Mine { artist: artist.into(), title: title.into(), year: None, songs: (1..=songs).map(|n| MySong { disc: None, number: Some(n), title: format!("Song {n}"), secs: 200.0 }).collect(), guessed: false }
+        Mine { artist: artist.into(), title: title.into(), year: None, songs: (1..=songs).map(|n| MySong { disc: None, number: Some(n), title: format!("Song {n}"), secs: 200.0 }).collect(), guessed: false, folder: None }
     }
 
     fn state(conn: &Connection, key: &str) -> (String, Option<String>, Option<i32>, bool) {
@@ -922,14 +1005,96 @@ mod tests {
         seen_ok(&conn, "folk-part").unwrap();
         assert_eq!((look_count(&conn), info(&conn, "folk-part", &Own::default()).look), (0, false));
 
-        // Files without tags in a folder "Joni Mitchell - Blue": everything fits, and it is still a guess
+        // Files without tags in a folder "(1971) Joni Mitchell - Blue": a guess, until its songs agree
         fake.set("/release-group/", 200, body(json!({ "release-groups": [blue()] })));
         fake.set("/release", 200, body(json!({ "releases": [listed("e1", 10, "1971")] })));
         fake.set("/release/e1", 200, body(release("e1", blue(), 10, 200)));
-        let guess = said("Joni Mitchell - Blue", &[""], None, mine("", "", 10).songs).unwrap();
+        let guess = said("(1971) Joni Mitchell - Blue", &[""], None, mine("", "", 10).songs).unwrap();
+        assert_eq!((guess.artist.as_str(), guess.title.as_str(), guess.year), ("Joni Mitchell", "Blue", Some(1971)));
         assert_eq!(album(&ctx, "guess", &guess, &TagIds::default(), false), Ok(Kept::Whole));
         let r = row(&conn, "guess").unwrap();
-        assert_eq!((r.score, r.look, r.reasons.contains(&"guess".to_string())), (Some(AUTO - 1), true, true));
+        assert!(r.score.is_some_and(|s| s >= AUTO) && !r.look && r.reasons.contains(&"guess".to_string()), "{r:?}");
+        let part = Mine { songs: guess.songs[..6].to_vec(), ..guess };
+        assert_eq!(album(&ctx, "guess-part", &part, &TagIds::default(), false), Ok(Kept::Whole));
+        let r = row(&conn, "guess-part").unwrap();
+        assert_eq!((r.score, r.look), (Some(AUTO - 1), true));
+    }
+
+    /// What was searched for, readable: each query of the addresses that were asked.
+    fn queries(asked: &[String]) -> Vec<String> {
+        let plain = |q: &str| q.replace("%22", "\"").replace("%3A", ":").replace("%28", "(").replace("%29", ")").replace("%7E", "~").replace("%27", "'").replace("%2C", ",").replace(['+'], " ").replace("%20", " ");
+        asked.iter().filter_map(|a| a.split_once("query=")).map(|(_, q)| plain(q.split('&').next().unwrap())).collect()
+    }
+
+    #[test]
+    fn a_name_that_fits_nothing_is_asked_shorter_then_by_its_words_then_as_its_folder_has_it() {
+        let ljdlp = ("ljdlp", "Les Joyaux de la Princesse");
+        let feu = || group(BLUE, "Croix de Bois - Croix de Feu", ljdlp, "2000", "EP", &[]);
+        let fake = Fake::start(vec![("/release-group/", 200, body(json!({ "release-groups": [] }))), ("/release", 200, body(json!({ "releases": [listed("e1", 4, "2000")] }))), ("/release/e1", 200, body(release("e1", feu(), 4, 200)))]);
+        let (http, conn) = (Http::new(), db::memory());
+        let mb = Mb { http: &http, base: fake.url.clone(), pause: &|| {} };
+        let ctx = Ctx { conn: &conn, mb: &mb };
+        let folder = names::from_folder("(2000) Les Joyaux De La Princesse - Croix De Feu", None);
+        let odd = Mine { folder, ..mine("(2000) L.J.D.L.P.", "Croix De Bois, Croix De Feu 10'' LP", 4) };
+        assert_eq!(album(&ctx, "k", &odd, &TagIds::default(), false), Ok(Kept::Nothing));
+        assert_eq!(
+            queries(&fake.asked()),
+            [
+                "artist:\"(2000) L.J.D.L.P.\" AND releasegroup:\"Croix De Bois, Croix De Feu 10'' LP\"",
+                "artist:\"L.J.D.L.P.\" AND releasegroup:\"Croix De Bois, Croix De Feu\"",
+                "artist:(j OR p) AND releasegroup:(croix~1 OR bois OR feu)",
+                "artist:(joyaux~1 OR princesse~1) AND releasegroup:(croix~1 OR feu)",
+            ]
+        );
+        // The words find it among others: close, and sure since the four songs are as long
+        let other = group(FOLK, "Croix de Guerre", ljdlp, "1999", "Album", &[]);
+        fake.set("/release-group/", 200, body(json!({ "release-groups": [other, feu()] })));
+        let near = mine("Les Joyeaux De La Princesse", "Croix De Bois, Croix De Feu 10'' LP", 4);
+        assert_eq!(album(&ctx, "near", &near, &TagIds::default(), false), Ok(Kept::Whole));
+        let r = row(&conn, "near").unwrap();
+        assert_eq!((r.external.as_deref(), r.look, r.reasons.as_slice()), (Some(BLUE), false, &["cleaned".to_string(), "close-artist".into()][..]));
+        // Not all of it is here: taken all the same, and shown to the person
+        let part = Mine { songs: near.songs[..3].to_vec(), ..near.clone() };
+        assert_eq!(album(&ctx, "part", &part, &TagIds::default(), false), Ok(Kept::Whole));
+        assert!(row(&conn, "part").unwrap().look);
+        // Found by the folder's name alone
+        let lost = Mine { folder: names::from_folder("(2000) Les Joyaux De La Princesse - Croix De Bois - Croix De Feu", None), ..mine("Unknown", "Disc", 4) };
+        assert_eq!(album(&ctx, "folder", &lost, &TagIds::default(), false), Ok(Kept::Whole));
+        let r = row(&conn, "folder").unwrap();
+        assert_eq!((r.external.as_deref(), r.look, r.reasons.as_slice()), (Some(BLUE), false, &["guess".to_string()][..]));
+        // "Find it online…": the closest first
+        let listed = search(&mb, "Les Joyeaux", "Croix De Feu").unwrap();
+        assert_eq!(listed.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), [BLUE, FOLK]);
+    }
+
+    #[test]
+    fn a_question_the_service_does_not_take_is_no_answer_and_a_busy_one_waits() {
+        let fake = Fake::start(vec![("/release-group/", 400, b"{}".to_vec())]);
+        let (http, conn) = (Http::new(), db::memory());
+        let mb = Mb { http: &http, base: fake.url.clone(), pause: &|| {} };
+        assert_eq!(mb.search_words("Joni", "Blue", 25), Ok(vec![]));
+        assert_eq!(mb.search_words("", "()", 25), Ok(vec![]));
+        drop(conn);
+    }
+
+    #[test]
+    fn what_an_older_search_did_not_find_is_asked_again_once() {
+        let conn = db::memory();
+        let count = |sql: &str| conn.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+        let fill = || {
+            conn.execute_batch(
+                "INSERT OR REPLACE INTO music_lookups(kind, key, state, external_id, tried_at, seen_ok) VALUES ('album', 'a', 'none', NULL, 5, 0), ('album', 'b', 'matched', 'x', 5, 0), ('album', 'c', 'removed', NULL, 5, 0), ('album', 'd', 'chosen', 'y', 5, 0);
+                 INSERT OR REPLACE INTO album_art(key, state, tried_at) VALUES ('j|blue', 'none', 5), ('g:x', 'none', 5), ('j|hejira', 'found', 5);",
+            )
+            .unwrap()
+        };
+        fill();
+        assert_eq!(search_is_new(&conn), Ok(true));
+        assert_eq!((count("SELECT COUNT(*) FROM music_lookups"), count("SELECT COUNT(*) FROM music_lookups WHERE key = 'a'")), (3, 0));
+        assert_eq!((count("SELECT COUNT(*) FROM album_art"), count("SELECT COUNT(*) FROM album_art WHERE key = 'j|blue'")), (2, 0));
+        fill();
+        assert_eq!(search_is_new(&conn), Ok(false));
+        assert_eq!(count("SELECT COUNT(*) FROM music_lookups"), 4);
     }
 
     #[test]

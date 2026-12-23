@@ -138,8 +138,25 @@ describe('Music, as its page lists it', () => {
     expect(names(searchMusic(index, 'pol ni').albums)).toEqual(['Polar Nights']);
     expect(names(searchMusic(index, 'marta').songs)).toEqual(['Low Tide', 'Demo 3']);
     expect(names(searchMusic(index, 'QUIET').artists)).toEqual(['The Quiet Hours']);
-    expect(searchMusic(index, 'ights').songs).toEqual([]); // the middle of a word doesn't count
+    expect(searchMusic(index, 'ghts').songs).toEqual([]); // the middle of a word doesn't count
     expect(searchMusic(index, '  ').songs).toHaveLength(6);
+  });
+
+  it('finds what comes closest when nothing is spelled as it was typed, the closest first', () => {
+    const near = searchMusic(index, 'Polar Nihgts');
+    expect([near.close, names(near.albums)]).toEqual([true, ['Polar Nights']]);
+    // A word that is nowhere, among two that are; a word still being typed, with a typo in it
+    expect(names(searchMusic(index, 'polar nights deluxe').albums)).toEqual(['Polar Nights']);
+    expect(names(searchMusic(index, 'aurroa').artists)).toEqual(['Aurora Collective']);
+    expect(suggestMusic(index, 'polar nihgts')[0]).toMatchObject({ kind: 'album', label: 'Polar Nights' });
+    // The artist, before what they made with another
+    const [own, joint] = [song('Un', 'Les Joyaux', 'Un'), song('Deux', 'Blood Axis & Les Joyaux', 'Deux')];
+    const both = buildMusic({ tracks: [joint, own], albums: [album('d', 'Deux', 'Blood Axis & Les Joyaux', [joint]), album('u', 'Un', 'Les Joyaux', [own])] });
+    expect(names(searchMusic(both, 'les joyeaux').artists)[0]).toBe('Les Joyaux');
+    // Too little of it, or nothing alike; and an exact find is never mixed with close ones
+    expect(searchMusic(index, 'marta zzzzzz')).toMatchObject({ songs: [], albums: [], artists: [] });
+    expect(searchMusic(index, 'xylophone').artists).toEqual([]);
+    expect(searchMusic(index, 'polar').close).toBe(false);
   });
 
   it('suggests a few of each kind, what starts with the text first', () => {

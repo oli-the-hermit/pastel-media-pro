@@ -584,6 +584,8 @@ export const strings = {
     kinds: { song: 'Songs', album: 'Albums', artist: 'Artists' },
     sorts: { played: 'Recently played', added: 'Recently added', az: 'A–Z', za: 'Z–A' },
     nothingFound: (query: string) => (query ? `Nothing found for “${query}”` : 'Nothing here yet'),
+    /** Over the results when nothing is spelled as it was typed. */
+    closest: (query: string) => `Nothing is spelled “${query}”. The closest first:`,
     artist: 'Artist',
     artistTools: 'About this artist',
     artistFacts: (albums: number, songs: number) =>
@@ -952,7 +954,7 @@ export const strings = {
       heading: 'Music',
       lookUp: 'Look up my music',
       lookUpHint:
-        'Albums, artists and songs are looked up at MusicBrainz. It sends the artist’s and the album’s name, or the ids in your files’ tags, and nothing else. No key is needed, and your files are never changed.',
+        'Albums, artists and songs are looked up at MusicBrainz. It sends the artist’s and the album’s name, or the ids in your files’ tags; when they find nothing, the names in the album’s folder name. Nothing else is sent. No key is needed, and your files are never changed.',
       matched: (n: number) => (n === 1 ? '1 album found' : `${n.toLocaleString()} albums found`),
       troubleOffline: 'No connection to MusicBrainz. Lookups go on by themselves when it is back.',
       troubleService: 'MusicBrainz is having problems. Lookups go on by themselves in a moment.',
@@ -1066,6 +1068,8 @@ export const strings = {
     reasons: {
       'edition-name': 'the name has an edition in it',
       'close-name': 'the name is only similar',
+      'part-name': 'the name is only a part of the full one',
+      cleaned: 'a year or a format was left out of the name',
       'no-artist': 'the files name no artist',
       'close-artist': 'the artist’s name is only similar',
       'artist-off': 'another artist',

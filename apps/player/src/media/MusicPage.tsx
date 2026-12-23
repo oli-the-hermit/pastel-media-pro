@@ -104,7 +104,7 @@ export function AlbumsGrid({ albums, onOpen }: { albums: AlbumEntry[]; onOpen: (
 /**
  * Songs as a list: their number in it, title and artist, album, when they were added, length. The whole list is
  * handed over: the design system's TrackList draws only the rows near the screen once there are many. `bare` inside a
- * card that is already there (a shelf's content card), else on a card of its own.
+ * shelf (which has no cards, 2026-12-23), else on a card of its own.
  */
 export function SongsList({ songs, label, bare = false }: { songs: LibTrack[]; label: string; bare?: boolean }) {
   const playback = usePlayback();
@@ -406,9 +406,10 @@ export function MusicPage({ library }: { library: Library }) {
   const { albumShare } = useSettings();
   const index = useMemo(() => buildMusic({ tracks: library.tracks, albums: library.albums }, albumShare), [library.tracks, library.albums, albumShare]);
   const found = useMemo(() => searchMusic(index, query), [index, query]);
-  const songs = useMemo(() => sortSongs(found.songs, sort, history), [found, sort, history]);
-  const albums = useMemo(() => sortAlbums(found.albums, sort, history), [found, sort, history]);
-  const artists = useMemo(() => sortArtists(found.artists, sort, history), [found, sort, history]);
+  // What comes closest is shown the closest first, whatever the order in use.
+  const songs = useMemo(() => (found.close ? found.songs : sortSongs(found.songs, sort, history)), [found, sort, history]);
+  const albums = useMemo(() => (found.close ? found.albums : sortAlbums(found.albums, sort, history)), [found, sort, history]);
+  const artists = useMemo(() => (found.close ? found.artists : sortArtists(found.artists, sort, history)), [found, sort, history]);
 
   const suggestions = useMemo<ComboboxOption[]>(
     () =>
@@ -472,9 +473,10 @@ export function MusicPage({ library }: { library: Library }) {
   }
 
   const count = view === 'songs' ? songs.length : view === 'albums' ? albums.length : artists.length;
-  // A shelf (ux.md §6, the restyle): every control in the toolbar card, the covers or the songs in the content card.
+  // A shelf (ux.md §6, the restyle): every control at the top, the covers or the songs below, with no cards (2026-12-23).
   return (
     <BrowseLayout
+      bare
       label={strings.music.views[view]}
       toolbar={
         <Toolbar label={strings.music.controls} className="mp-toolbar">
@@ -495,6 +497,13 @@ export function MusicPage({ library }: { library: Library }) {
         </Toolbar>
       }
     >
+      {found.close && count > 0 ? (
+        <div className="mp-found mp-found--over">
+          <p className="mp-found-count" role="status">
+            {strings.music.closest(query.trim())}
+          </p>
+        </div>
+      ) : null}
       {count === 0 ? (
         <Nothing size="page" icon={<IconSearch />} title={strings.music.nothingFound(query.trim())} />
       ) : view === 'songs' ? (

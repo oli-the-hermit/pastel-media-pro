@@ -7,6 +7,7 @@
 
 use crate::db::{self, Db};
 use crate::library;
+use crate::names;
 use crate::online::{self, Failure, Http};
 use crate::tmdb::same_name;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -43,6 +44,13 @@ fn phrase(s: &str) -> String {
     s.replace('\\', " ").replace('"', " ")
 }
 
+/// "artist:(joyeaux~1 OR princesse~1)": any of the words, a long one with a letter off too. The words are letters and
+/// digits alone and in lower case (`names::asked`), so none of them is a word of the query's own.
+fn any_of(field: &str, words: &[String]) -> String {
+    let word = |w: &String| if w.chars().count() >= 5 && !w.chars().any(|c| c.is_ascii_digit()) { format!("{w}~1") } else { w.clone() };
+    format!("{field}:({})", words.iter().map(word).collect::<Vec<_>>().join(" OR "))
+}
+
 /// What asks for covers: MusicBrainz for an album's id, the Cover Art Archive for its picture. `pause` runs before
 /// every call: the real one waits its turn (`wait_turn`), so covers and album details together stay under a call a
 /// second.
@@ -64,22 +72,29 @@ pub fn group_key(id: &str) -> String {
     format!("g:{id}")
 }
 
-/// The release group that is this album, or nothing when MusicBrainz has no plain answer: its title must be the
-/// album's and, for an album with an artist, one of its credited artists must be that artist.
+/// The release group that is this album, or nothing when MusicBrainz has no plain answer. Its title must be the album's
+/// and, for an album with an artist, one of its credited artists must be that artist; without what was added to the
+/// names, and a typo aside, when no answer has them as they are. Nobody is shown what a cover was taken from, so a
+/// name that is only a part of the other is not enough here.
 pub fn search(art: &Art, artist: &str, title: &str) -> Result<Option<Group>, Failure> {
-    let query = if artist.is_empty() { format!("releasegroup:\"{}\"", phrase(title)) } else { format!("artist:\"{}\" AND releasegroup:\"{}\"", phrase(artist), phrase(title)) };
-    (art.pause)();
-    let answer = art.http.json(&format!("{}/release-group/", art.mb), &[("query", &query), ("fmt", "json"), ("limit", "8")], None);
-    answered(None);
-    let answer = answer?;
-    let groups = answer.get("release-groups").and_then(Value::as_array).cloned().unwrap_or_default();
-    let credited = |g: &Value| {
-        let credits = g.get("artist-credit").and_then(Value::as_array).cloned().unwrap_or_default();
-        artist.is_empty() || credits.iter().any(|c| c.get("name").or_else(|| c.get("artist").and_then(|a| a.get("name"))).and_then(Value::as_str).is_some_and(|n| same_name(n, artist)))
-    };
-    Ok(groups.iter().find(|g| g.get("title").and_then(Value::as_str).is_some_and(|t| same_name(t, title)) && credited(g)).and_then(|g| {
-        Some(Group { mbid: g.get("id")?.as_str()?.to_string(), year: g.get("first-release-date").and_then(Value::as_str).and_then(|d| d.get(..4)?.parse().ok()).filter(|y| *y > 1800) })
-    }))
+    let mb = Mb { http: art.http, base: art.mb.clone(), pause: art.pause };
+    let group = |a: &Album| Group { mbid: a.id.clone(), year: a.year().and_then(|y| u16::try_from(y).ok()).filter(|y| *y > 1800) };
+    let fits = |found: &[Album], artist: &str, title: &str, same: &dyn Fn(&str, &str) -> bool| found.iter().find(|a| same(&a.title, title) && (artist.is_empty() || a.artists.iter().any(|c| same(&c.name, artist)))).map(group);
+    let found = mb.search(artist, title, 8)?;
+    if let Some(g) = fits(&found, artist, title, &same_name) {
+        return Ok(Some(g));
+    }
+    let (by, called) = (names::clean(artist).name, names::clean(title).name);
+    if by != artist || called != title {
+        let found = mb.search(&by, &called, 8)?;
+        if let Some(g) = fits(&found, &by, &called, &same_name) {
+            return Ok(Some(g));
+        }
+    }
+    let found = mb.search_words(&by, &called, 25)?;
+    let nearly = |a: &str, b: &str| names::closeness(&names::clean(a).name, &names::clean(b).name) >= 0.9;
+    // An album by many has no artist to check it by: only its own name will do.
+    Ok(fits(&found, &by, &called, &same_name).or_else(|| if by.is_empty() { None } else { fits(&found, &by, &called, &nearly) }))
 }
 
 /// A release group's front cover, 500 px, from the Cover Art Archive; nothing when it has none (404).
@@ -469,6 +484,23 @@ impl<'a> Mb<'a> {
         let query = if artist.trim().is_empty() { format!("releasegroup:\"{}\"", phrase(title)) } else { format!("artist:\"{}\" AND releasegroup:\"{}\"", phrase(artist), phrase(title)) };
         let answer = self.ask("release-group/", &[("query", &query), ("limit", &limit.to_string())])?;
         Ok(list(&answer, "release-groups").iter().filter_map(album_of).collect())
+    }
+
+    /// Albums by the words of their names, in any order and with a letter off, for names that fit no album as they
+    /// are. It finds much that is not meant: the caller ranks it (`music_score.rs`). An answer that can't be read, or a
+    /// question the service does not take, is no answer.
+    pub fn search_words(&self, artist: &str, title: &str, limit: u32) -> Result<Vec<Album>, Failure> {
+        let titled = names::asked(title);
+        if titled.is_empty() {
+            return Ok(vec![]);
+        }
+        let by = names::asked(artist);
+        let query = if by.is_empty() { any_of("releasegroup", &titled) } else { format!("{} AND {}", any_of("artist", &by), any_of("releasegroup", &titled)) };
+        match self.ask("release-group/", &[("query", &query), ("limit", &limit.to_string())]) {
+            Ok(answer) => Ok(list(&answer, "release-groups").iter().filter_map(album_of).collect()),
+            Err(Failure::Other(_) | Failure::NotFound) => Ok(vec![]),
+            Err(e) => Err(e),
+        }
     }
 
     /// An album's editions (the first hundred), without their songs.

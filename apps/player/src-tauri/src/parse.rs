@@ -371,7 +371,7 @@ pub fn show_folder_in(rel: &str, library_folder: Option<&str>) -> Option<String>
 
 /// Lower case, letters and digits only, words apart by spaces: "Pokémon" and "Pokemon", "Law & Order" and "Law and
 /// Order" are one name.
-fn folded(title: &str) -> String {
+pub(crate) fn folded(title: &str) -> String {
     let unaccented = |c: char| match c {
         'á' | 'à' | 'ä' | 'â' | 'ã' | 'å' => 'a',
         'é' | 'è' | 'ë' | 'ê' => 'e',

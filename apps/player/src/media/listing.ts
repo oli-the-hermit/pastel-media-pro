@@ -42,6 +42,77 @@ export function matcher(query: string): ((text: string) => boolean) | null {
   };
 }
 
+/** How many letters are to be changed, added, left out or swapped with their neighbour to make one word the other. */
+function apart(a: string[], b: string[]): number {
+  let [before, last] = [[] as number[], Array.from({ length: b.length + 1 }, (_, j) => j)];
+  for (let i = 1; i <= a.length; i++) {
+    const row = [i];
+    for (let j = 1; j <= b.length; j++) {
+      row[j] = Math.min(last[j] + 1, row[j - 1] + 1, last[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) row[j] = Math.min(row[j], before[j - 2] + 1);
+    }
+    [before, last] = [last, row];
+  }
+  return last[b.length];
+}
+
+/**
+ * One word with a typo in it: a letter off in a word of five or more, two in one of nine or more; a number has no
+ * typos. The same rule finds albums at MusicBrainz (`names.rs`): both are tested against `near-words.json`.
+ */
+export function near(a: string, b: string): boolean {
+  if (a === b) return true;
+  if (/^\d*$/.test(a) || /^\d*$/.test(b)) return false;
+  const [x, y] = [[...a], [...b]];
+  const shorter = Math.min(x.length, y.length);
+  const allowed = shorter < 5 ? 0 : shorter < 9 ? 1 : 2;
+  return allowed > 0 && Math.abs(x.length - y.length) <= allowed && apart(x, y) <= allowed;
+}
+
+/** Words that say little: typed, they count for nearly nothing. */
+const SMALL = new Set('the a an of and in on at to for by with de la le les l d el los las du des et en un une y o e il di da der die das und von'.split(' '));
+/** A typo's word is nearly the word; and this much of what was typed must be found. */
+const [NEARLY, ENOUGH] = [0.85, 0.6];
+
+/**
+ * For a search that found nothing as it was typed: how much of it a text holds, 0 to 1, typos forgiven and a word or
+ * two missing. Long words count for more. 0 is too little to be shown. Nothing typed: null.
+ */
+export function nearness(query: string): ((text: string) => number) | null {
+  const typed = [...new Set(fold(query).split(' ').filter(Boolean))].map((word) => ({ word, weight: SMALL.has(word) ? 0.25 : 0.6 + 0.1 * Math.min([...word].length, 8) }));
+  if (typed.length === 0) return null;
+  const all = typed.reduce((sum, t) => sum + t.weight, 0);
+  // A library says the same words again and again: each is compared once.
+  const seen = new Map<string, number[]>();
+  const compared = (word: string) => {
+    let of = seen.get(word);
+    if (!of) {
+      of = typed.map((t) => (word.startsWith(t.word) ? 1 : near(t.word, word) || near(t.word, word.slice(0, t.word.length)) ? NEARLY : 0));
+      seen.set(word, of);
+    }
+    return of;
+  };
+  return (text) => {
+    const best = typed.map(() => 0);
+    for (const word of fold(text).split(' ')) compared(word).forEach((v, i) => (best[i] = Math.max(best[i], v)));
+    const found = typed.reduce((sum, t, i) => sum + t.weight * best[i], 0) / all;
+    return found >= ENOUGH ? found : 0;
+  };
+}
+
+/** The items a search comes nearest to, the nearest first; of those as near, the one with the fewest words beside them. */
+export function nearest<T>(items: readonly T[], score: (text: string) => number, text: (x: T) => string, name: (x: T) => string): T[] {
+  const az = byName(name);
+  return items
+    .map((item) => {
+      const said = text(item);
+      return { item, near: score(said), words: said.split(/\s+/).length };
+    })
+    .filter((x) => x.near > 0)
+    .sort((a, b) => b.near - a.near || a.words - b.words || az(a.item, b.item))
+    .map((x) => x.item);
+}
+
 /** The same items in a random order (Shuffle). */
 export function shuffled<T>(items: readonly T[]): T[] {
   const out = [...items];

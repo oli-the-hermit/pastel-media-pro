@@ -33,6 +33,7 @@ mod music_lookup;
 mod music_score;
 mod music_tags;
 mod music_work;
+mod names;
 mod numbering;
 mod open;
 mod clips;
