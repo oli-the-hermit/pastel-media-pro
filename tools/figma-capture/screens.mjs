@@ -58,6 +58,23 @@ const songMenu = async (page) => {
   await page.getByRole('button', { name: /^More actions for / }).filter({ visible: true }).first().click();
   await page.waitForTimeout(500);
 };
+/**
+ * The feed's picture is drawn by the engine behind the page, where nothing can read it: the first video's own
+ * still, taken from its tile, stands in its place. `controls` keeps what goes away when the mouse rests.
+ */
+const still = async (page) => {
+  await page.evaluate(() => {
+    const shown = [...document.querySelectorAll('main .ps-title-tile img')].filter((img) => img.checkVisibility() && img.naturalWidth);
+    const style = document.createElement('style');
+    style.textContent = `.mp-feed { background: #000 !important; box-shadow: none !important; }
+      .mp-feed-hole { background: #000 ${shown[0] ? `url("${shown[0].currentSrc}") 50% 50% / cover no-repeat` : ''} !important; box-shadow: none !important; }`;
+    document.head.append(style);
+  });
+};
+const controls = async (page) => {
+  await page.waitForTimeout(1500);
+  await page.addStyleTag({ content: '.mp-feed-chrome { opacity: 1 !important; visibility: visible !important; }' });
+};
 /** Rolls the page down to a heading of it. */
 const to = (heading) => async (page) => {
   await page.getByRole('heading', { name: heading, exact: true }).filter({ visible: true }).first().evaluate((h) => h.scrollIntoView({ block: 'start' }));
@@ -147,7 +164,7 @@ const SCREENS = [
   { name: 'Streaming · series', steps: streaming('Series'), wait: 1500 },
   { name: 'Streaming · clips', steps: streaming('Clips'), wait: 1500 },
   { name: 'Streaming · verticals', steps: streaming('Verticals'), wait: 1500 },
-  { name: 'Streaming · the feed', steps: then(streaming('Verticals'), press('Play all')), wait: 2500 },
+  { name: 'Streaming · the feed', steps: then(streaming('Verticals'), still, press('Play all'), controls), wait: 1500 },
   { name: 'Notifications', steps: then(nav('Streaming'), bell), wait: 1500 },
   { name: 'Streaming · collections', steps: streaming('Collections') },
   { name: 'Streaming · watchlists', steps: streaming('Watchlists') },
