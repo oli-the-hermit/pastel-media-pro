@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { strings } from '../strings';
+import { GenresRow } from './GenreTiles';
 import type { Play } from './history';
 import { useSaved } from './saved';
 import { buildHome, categoryName, hiddenOf, shelfOf, type Home, type Shelves } from './streaming';
@@ -58,7 +59,7 @@ export function StreamingHome({ shelves, history, hero, onHero, onOpen, onSaga, 
 
 /**
  * What Movies and Series open on (ux.md §6, Plan 10's Round Y): rows of that shelf alone, without a banner: Continue
- * watching, what was added last, what was saved, the best by score, on Movies the sagas and the pinned collections,
+ * watching, the genres as pictures, what was added last, what was saved, the best by score, on Movies the sagas and the pinned collections,
  * then a row for every category several titles are of, the largest first. `home` is `buildShelf`'s.
  */
 export function ShelfRows({ shelf, home, shelves, history, onOpen, onSaga, onCollection, onSeeAll }: RowsOpen & {
@@ -76,6 +77,7 @@ export function ShelfRows({ shelf, home, shelves, history, onOpen, onSaga, onCol
   return (
     <div className="mp-home">
       <ContinueRow picks={home.continuing} {...row} />
+      <GenresRow shelf={shelf} titles={films ? only.films : only.series} onOpen={(category, from) => onSeeAll(shelf, { category }, from)} />
       <TilesRow row="new" title={words.added} titles={films ? ofFilms(home.newFilms) : ofSeries(home.newSeries)} {...row} onSeeAll={(from) => onSeeAll(shelf, { sort: 'added' }, from)} />
       <TilesRow row="saved" title={words.saved} titles={kept} {...row} onSeeAll={(from) => onSeeAll(shelf, { saved: true }, from)} />
       <TilesRow row="top" title={words.top} titles={films ? ofFilms(home.topFilms) : ofSeries(home.topSeries)} {...row} onSeeAll={(from) => onSeeAll(shelf, { sort: 'rating' }, from)} />

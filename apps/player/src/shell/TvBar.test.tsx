@@ -5,7 +5,6 @@ import { TvBar } from './TvBar';
 
 const bigPicture = vi.hoisted(() => ({ leave: vi.fn(() => Promise.resolve()) }));
 vi.mock('./bigPicture', () => ({ leaveBigPicture: bigPicture.leave }));
-vi.mock('../media/import/ImportQueue', () => ({ ImportIndicator: () => null }));
 
 afterEach(() => {
   bigPicture.leave.mockClear();

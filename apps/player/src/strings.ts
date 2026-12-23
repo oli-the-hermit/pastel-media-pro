@@ -80,9 +80,11 @@ export const strings = {
     kinds: { film: 'Films', series: 'Series', episode: 'Episodes', clip: 'Clips', vertical: 'Verticals' },
     /** The person's own, found by their names. */
     yours: 'Your labels and collections',
-    /** The tabs of Movies and Series. TMDB pairs some genres of series (the last three). */
-    categoriesLabel: 'Category',
-    allCategories: 'All',
+    /** The genres of Movies and Series: pictures in their rows, a choice in the filters. TMDB pairs some genres of series (the last three). */
+    categoriesLabel: 'Genre',
+    categoriesRow: 'Genres',
+    allCategories: 'All genres',
+    fewerCategories: 'Show less',
     categories: {
       anime: 'Anime',
       action: 'Action',
@@ -128,6 +130,13 @@ export const strings = {
     },
     /** The rows Movies, Series and a category's page open on: the section says the kind already. */
     rows: { added: 'Recently added', saved: 'Saved', top: 'Top rated' },
+    /** How many titles are shown, over them and on a genre's picture. */
+    counts: {
+      movies: (n: number) => (n === 1 ? '1 film' : `${n.toLocaleString()} films`),
+      series: (n: number) => `${n.toLocaleString()} series`,
+      clips: (n: number) => (n === 1 ? '1 clip' : `${n.toLocaleString()} clips`),
+      verticals: (n: number) => (n === 1 ? '1 video' : `${n.toLocaleString()} videos`),
+    },
     /** How Movies and Series show their titles. */
     layoutLabel: 'Show titles as',
     layouts: { rows: 'Rows', grid: 'Grid' },
@@ -142,21 +151,31 @@ export const strings = {
     films: (n: number) => (n === 1 ? '1 film' : `${n} films`),
     watched: (n: number, of: number) => (n === of ? 'All watched' : `${n} of ${of} watched`),
   },
-  /** What a shelf is narrowed by: one chip each, with a ticked list. */
+  /** What a shelf is narrowed by: a column beside the titles. */
   browse: {
+    title: 'Filters',
+    /** The button that opens it, with how many are in use. */
+    open: (n: number) => (n === 0 ? 'Filters' : `Filters, ${n} in use`),
+    close: 'Close the filters',
+    onlySaved: 'Only what I saved',
+    remove: (name: string) => `Remove the filter ${name}`,
+    /** Nothing in this shelf can be told apart yet. */
+    none: 'There is nothing to filter by here yet.',
     filters: { decade: 'Decade', score: 'Score', picture: 'Resolution', age: 'Age rating', channel: 'Channel', folder: 'Folder', label: 'Labels', collection: 'Collections' },
     decade: (start: string) => `${start}s`,
     scores: { '8': '8 and up', '7': '7 to 8', '6': '6 to 7', low: 'Under 6' },
     pictures: { '4k': 'Ultra HD', fhd: 'Full HD', hd: 'HD', sd: 'SD', hdr: 'High dynamic range' },
     /** Each resolution's logo, before its words in the Resolution filter. */
     pictureLogos: { '4k': '4K', fhd: '1080p', hd: '720p', sd: 'SD', hdr: 'HDR' },
-    clear: 'Clear',
-    clearFilters: 'Clear the filters',
-    /** A chip that is on or off: only what was saved. */
+    clear: 'Clear all',
+    /** Among the filters in use: only what was saved. */
     saved: 'Saved',
   },
   /** Every list's sort menu: its name, with the order in use. */
   lists: {
+    /** The button with how titles are shown: rows or a grid, their size, their order. */
+    view: 'View',
+    sortBy: 'Sort by',
     sortedBy: (order: string) => `Sort by: ${order}`,
     /** The slider beside it (Pastel Studio Pro's): its name and its value, for a screen reader. */
     tileSize: 'Tile size',
@@ -166,6 +185,24 @@ export const strings = {
     openMini: 'Open mini player',
     closeMini: 'Close mini player',
     help: 'Help',
+  },
+  /** The bell in the top bar: the library's work under way, and what waits for the person. */
+  notifications: {
+    title: 'Notifications',
+    open: (n: number) => (n === 0 ? 'Notifications' : `Notifications, ${n} open`),
+    going: 'Going on',
+    waiting: 'Waiting for you',
+    finished: 'Finished',
+    clearFinished: 'Clear finished',
+    none: 'Nothing is waiting for you.',
+    review: 'Review',
+    lookHint: 'The app is not sure of the match, or found none.',
+    missing: (n: number) => (n === 1 ? "1 file can't be found" : `${n.toLocaleString()} files can't be found`),
+    missingHint: 'Moved, renamed or deleted, or on a drive that is not connected.',
+    folders: (n: number) => (n === 1 ? "1 folder can't be found" : `${n} folders can't be found`),
+    /** The short note when work starts, and when it ends with how it went. */
+    started: (what: string) => `${what}. The bell shows how far it is.`,
+    ended: (what: string, result: string) => `${what}: ${result}`,
   },
   /** Big Picture: the window over the whole screen, for a TV and a controller (Plan 8). */
   privacy: {
@@ -508,8 +545,6 @@ export const strings = {
     import: (n: number) => (n === 0 ? 'Add' : `Add ${n.toLocaleString()}`),
   },
   queue: {
-    title: 'Library',
-    indicator: (n: number) => (n === 0 ? 'Library imports' : `Library imports, ${n} going`),
     finding: 'Finding files…',
     adding: (what: string) => `Adding ${what}`,
     checking: (what: string) => `Checking ${what}`,

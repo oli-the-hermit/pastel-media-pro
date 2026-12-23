@@ -3,7 +3,6 @@ import {
   AccountMenu, AppShell, AppShellPage, EmptyState, IconLogOut, IconPlay, NavRail, NowPlayingBar, ToastRegion, useDrawer, useSpatialFocus, useToasts,
 } from '@pastel-studio/react';
 import { ImportProvider } from './media/import/ImportFlow';
-import { ImportQueue } from './media/import/ImportQueue';
 import { NoFolders } from './media/LibraryFolders';
 import { isEmptyLibrary, useLibrary, type Library } from './media/library';
 import { pickFiles, useOpenedFiles } from './media/opened';
@@ -19,7 +18,7 @@ import { WatchlistDialogs } from './media/WatchlistActions';
 import { LibraryPage } from './media/LibraryPage';
 import { StreamingPage } from './media/StreamingPage';
 import { rememberLastPage, useSettings } from './settings';
-import { accountViews } from './shell/accountViews';
+import { accountViews, HELP } from './shell/accountViews';
 import { AppTopBar } from './shell/AppTopBar';
 import { useBigPictureDialogs } from './shell/BigPictureDialogs';
 import { useBigPictureWindow } from './shell/bigPicture';
@@ -27,11 +26,14 @@ import { useTileSize } from './media/TileSizeSlider';
 import { HelpDialog } from './shell/HelpDialog';
 import { TvBar } from './shell/TvBar';
 import { TvKeyboard } from './shell/TvKeyboard';
+import { Notifications } from './shell/Notifications';
 import { NotifyContext } from './shell/notify';
 import { usePadInput } from './shell/input';
 import { usePageKeys } from './shell/pageKeys';
 import { pageLabel, startPage, visiblePages, type PageKey } from './shell/pages';
+import type { SettingsTab } from './shell/SettingsView';
 import { usePlayerShortcuts } from './shell/shortcuts';
+import { TopBarPlace } from './shell/topBarParts';
 import { strings } from './strings';
 import { useAppearance } from './theme';
 
@@ -80,6 +82,9 @@ function Main({ launchedWithFiles }: { launchedWithFiles: boolean }) {
   const settings = useSettings();
   const [page, setPage] = useState<PageKey>(() => startPage(settings, launchedWithFiles));
   const [helpOpen, setHelpOpen] = useState(false);
+  // The profile menu's view that is open, and the tab Settings starts on.
+  const [view, setView] = useState<{ key: string | null; tab?: SettingsTab }>({ key: null });
+  const [topBarPlace, setTopBarPlace] = useState<HTMLElement | null>(null);
   const drawer = useDrawer('pastelmedia_drawer');
   const appearance = useAppearance();
   const { toasts, showToast, dismissToast } = useToasts();
@@ -203,6 +208,10 @@ function Main({ launchedWithFiles }: { launchedWithFiles: boolean }) {
     woke: bigPicture.padWoke,
   });
 
+  // Streaming's sections stand in the top bar, in place of the title; not while the page only asks for a folder.
+  const partsInBar = !tv && page === 'streaming' && !(library && isEmptyLibrary(library));
+  const notifications = <Notifications library={library} quiet={watching} onReviewFiles={tv ? undefined : () => setView({ key: 'settings', tab: 'library' })} />;
+
   return (
     <NotifyContext.Provider value={showToast}>
       <ImportProvider>
@@ -225,14 +234,14 @@ function Main({ launchedWithFiles }: { launchedWithFiles: boolean }) {
             variant={drawer.expanded ? 'expanded' : 'rail'}
             brand={BRAND}
             onToggle={drawer.canExpand ? drawer.toggle : undefined}
-            footer={({ expanded }) => <AccountMenu profile={PROFILE} compact={!expanded} views={accountViews(appearance)} exit={exit} />}
+            footer={({ expanded }) => <AccountMenu profile={PROFILE} compact={!expanded} views={accountViews(appearance, view.tab)} view={view.key} onViewChange={(key) => (key === HELP ? setHelpOpen(true) : setView({ key }))} exit={exit} />}
           />
         )}
         topBar={
           tv ? (
-            <TvBar pages={pages} page={page} onSelect={selectPage} onRootBack={bigPicture.rootBack} onOpenHelp={() => setHelpOpen(true)} />
+            <TvBar pages={pages} page={page} onSelect={selectPage} onRootBack={bigPicture.rootBack} onOpenHelp={() => setHelpOpen(true)} notifications={notifications} />
           ) : (
-            <AppTopBar title={pageLabel(page)} onOpenHelp={() => setHelpOpen(true)} />
+            <AppTopBar title={pageLabel(page)} partsRef={partsInBar ? setTopBarPlace : undefined} notifications={notifications} />
           )
         }
         bottomBar={playback.current && page !== 'player' ? <NowPlaying library={library} /> : undefined}
@@ -240,8 +249,6 @@ function Main({ launchedWithFiles }: { launchedWithFiles: boolean }) {
           <>
             {/* What comes and goes by itself is no stop for the arrows of a remote. */}
             <div className="mp-passing" data-ps-spatial={tv ? 'skip' : undefined}>
-              {/* Not over a film: the corner is the player's, for what can be skipped and what plays next. */}
-              {watching ? undefined : <ImportQueue />}
               <ToastRegion toasts={toasts} onDismiss={dismissToast} />
             </div>
             <HelpDialog open={helpOpen} onClose={() => setHelpOpen(false)} />
@@ -251,7 +258,9 @@ function Main({ launchedWithFiles }: { launchedWithFiles: boolean }) {
       >
         {pages.map(({ key }) => (
           <AppShellPage key={key} active={key === page} fill={key === 'player' && video} data-mp-page={key === page ? 'active' : 'idle'} {...(key === 'player' ? {} : arrows)}>
-            <PageContent page={key} library={library} onOpenFiles={openFiles} onLeaveVideo={leaveVideo} />
+            <TopBarPlace.Provider value={tv ? undefined : key === page ? topBarPlace : null}>
+              <PageContent page={key} library={library} onOpenFiles={openFiles} onLeaveVideo={leaveVideo} />
+            </TopBarPlace.Provider>
           </AppShellPage>
         ))}
       </AppShell>

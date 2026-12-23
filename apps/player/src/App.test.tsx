@@ -183,10 +183,21 @@ describe('App', () => {
     expect(screen.getByRole('status').textContent).toContain(strings.account.switchProfileLater);
   });
 
+  it('has the notifications in the top bar, and Help in the profile menu', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    expect(screen.queryByRole('button', { name: strings.topBar.help })).toBeNull();
+    await user.click(screen.getByRole('button', { name: strings.notifications.open(0) }));
+    expect(within(screen.getByRole('dialog', { name: strings.notifications.title })).getByText(strings.notifications.none)).toBeTruthy();
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('button', { name: strings.account.defaultName }));
+    await user.click(screen.getByRole('menuitem', { name: strings.topBar.help }));
+    expect(screen.getByRole('dialog', { name: strings.topBar.help })).toBeTruthy();
+  });
+
   it('has no window controls or mini player button in a browser', () => {
     render(<App />);
     expect(screen.queryByRole('button', { name: strings.topBar.openMini })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Minimize' })).toBeNull();
-    expect(screen.getByRole('button', { name: strings.topBar.help })).toBeTruthy();
   });
 });
