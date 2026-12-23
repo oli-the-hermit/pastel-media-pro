@@ -92,15 +92,15 @@ function progress(s: OnlineStatus): string {
 function musicProgress(m: MusicStatus): string {
   if (m.trouble === 'offline') return strings.online.music.troubleOffline;
   if (m.trouble === 'service') return strings.online.music.troubleService;
-  return [strings.online.music.matched(m.matched), m.unmatched > 0 ? strings.online.unmatched(m.unmatched) : '', m.waiting > 0 ? strings.online.waiting(m.waiting) : ''].filter(Boolean).join(' · ');
+  return [strings.online.music.matched(m.matched), m.unmatched > 0 ? strings.online.unmatched(m.unmatched) : '', m.artists ? strings.online.music.artists(m.artists) : '', m.waiting > 0 ? strings.online.waiting(m.waiting) : ''].filter(Boolean).join(' · ');
 }
 
 /**
  * The "Music" part: "Look up my music" (off at first, no key), and once it is on how far it is, Look up now, the
- * albums that need a look, and each music folder's own switch. The covers switch stays as it was, under it.
+ * albums and the artists that need a look, and each music folder's own switch. The covers switch stays as it was, under it.
  */
 function MusicGroup({ status, failed }: { status: OnlineStatus; failed: (e: unknown) => void }) {
-  const [looking, setLooking] = useState(false);
+  const [looking, setLooking] = useState<'albums' | 'artists' | null>(null);
   const words = strings.online.music;
   const music = status.music;
   return (
@@ -116,8 +116,13 @@ function MusicGroup({ status, failed }: { status: OnlineStatus; failed: (e: unkn
                   {strings.online.lookUpNow}
                 </Button>
                 {music.look > 0 ? (
-                  <Button size="sm" onClick={() => setLooking(true)}>
+                  <Button size="sm" onClick={() => setLooking('albums')}>
                     {strings.album.look.open(music.look)}
+                  </Button>
+                ) : undefined}
+                {music.artistLook ? (
+                  <Button size="sm" onClick={() => setLooking('artists')}>
+                    {strings.artist.look.open(music.artistLook)}
                   </Button>
                 ) : undefined}
               </>
@@ -125,7 +130,8 @@ function MusicGroup({ status, failed }: { status: OnlineStatus; failed: (e: unkn
           >
             {musicProgress(music)}
           </Notice>
-          <LookDialog open={looking} kind="albums" onClose={() => setLooking(false)} />
+          <LookDialog open={looking === 'albums'} kind="albums" onClose={() => setLooking(null)} />
+          <LookDialog open={looking === 'artists'} kind="artists" onClose={() => setLooking(null)} />
           {music.places.length > 0 ? (
             <Field label={words.foldersLabel} hint={words.foldersHint} group>
               {music.places.map((p) => (

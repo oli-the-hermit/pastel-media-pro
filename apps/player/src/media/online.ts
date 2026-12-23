@@ -43,6 +43,9 @@ export interface MusicStatus {
   unmatched: number;
   /** How many albums want a person's look. */
   look: number;
+  /** How many artists were found, and how many want a look (missing before Round U). */
+  artists?: number;
+  artistLook?: number;
   waiting: number;
   /** Why lookups stopped: there is no connection, or MusicBrainz has a fault. */
   trouble: 'offline' | 'service' | null;

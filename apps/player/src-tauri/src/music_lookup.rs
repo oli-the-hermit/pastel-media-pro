@@ -80,23 +80,28 @@ pub enum Kept {
 
 /// What is written down of an album that was asked about.
 #[derive(Debug, Clone, Default, PartialEq)]
-struct Row {
-    state: String,
-    external: Option<String>,
-    edition: Option<String>,
-    edition_own: bool,
-    score: Option<i32>,
-    reasons: Vec<String>,
-    look: bool,
-    seen_ok: bool,
+pub(crate) struct Row {
+    pub state: String,
+    pub external: Option<String>,
+    pub edition: Option<String>,
+    pub edition_own: bool,
+    pub score: Option<i32>,
+    pub reasons: Vec<String>,
+    pub look: bool,
+    pub seen_ok: bool,
 }
 
-fn reasons_of(json: Option<String>) -> Vec<String> {
+pub(crate) fn reasons_of(json: Option<String>) -> Vec<String> {
     json.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default()
 }
 
 fn row(conn: &Connection, key: &str) -> Option<Row> {
-    conn.query_row("SELECT state, external_id, edition, edition_own, score, reasons, look, seen_ok FROM music_lookups WHERE kind = ?1 AND key = ?2", params![KIND, key], |r| {
+    row_of(conn, KIND, key)
+}
+
+/// What is written down of an album or an artist (`artist_lookup.rs`).
+pub(crate) fn row_of(conn: &Connection, kind: &str, key: &str) -> Option<Row> {
+    conn.query_row("SELECT state, external_id, edition, edition_own, score, reasons, look, seen_ok FROM music_lookups WHERE kind = ?1 AND key = ?2", params![kind, key], |r| {
         Ok(Row { state: r.get(0)?, external: r.get(1)?, edition: r.get(2)?, edition_own: r.get(3)?, score: r.get(4)?, reasons: reasons_of(r.get(5)?), look: r.get(6)?, seen_ok: r.get(7)? })
     })
     .optional()
@@ -105,13 +110,13 @@ fn row(conn: &Connection, key: &str) -> Option<Row> {
 }
 
 /// What a lookup came to.
-struct Note<'a> {
-    state: &'a str,
-    external: Option<&'a str>,
-    edition: Option<&'a str>,
-    score: Option<i32>,
-    reasons: Vec<String>,
-    look: bool,
+pub(crate) struct Note<'a> {
+    pub state: &'a str,
+    pub external: Option<&'a str>,
+    pub edition: Option<&'a str>,
+    pub score: Option<i32>,
+    pub reasons: Vec<String>,
+    pub look: bool,
 }
 
 /// Spread out, so a library that came in one day is not asked again in one day.
@@ -121,6 +126,10 @@ fn refresh_at(key: &str, now: i64) -> i64 {
 }
 
 fn note(conn: &Connection, key: &str, n: Note) {
+    note_of(conn, KIND, key, n);
+}
+
+pub(crate) fn note_of(conn: &Connection, kind: &str, key: &str, n: Note) {
     let now = db::now();
     // A person's own choice is never written over by what was found by itself, the edition they picked stays while
     // the album is the same one, and what they found fine stays fine.
@@ -133,27 +142,27 @@ fn note(conn: &Connection, key: &str, n: Note) {
            tried_at = excluded.tried_at,
            seen_ok = CASE WHEN music_lookups.external_id IS excluded.external_id AND music_lookups.state = excluded.state THEN music_lookups.seen_ok ELSE 0 END,
            score = excluded.score, reasons = excluded.reasons, look = excluded.look, refresh_at = excluded.refresh_at",
-        params![KIND, key, n.state, n.external, n.edition, now, n.score, (!n.reasons.is_empty()).then(|| serde_json::to_string(&n.reasons).unwrap_or_default()), n.look, n.external.map(|_| refresh_at(key, now))],
+        params![kind, key, n.state, n.external, n.edition, now, n.score, (!n.reasons.is_empty()).then(|| serde_json::to_string(&n.reasons).unwrap_or_default()), n.look, n.external.map(|_| refresh_at(key, now))],
     );
 }
 
 /// No answer this time (no connection, a fault at the service): asked again another time. An album that was matched
 /// before keeps what it has.
-pub fn failed(conn: &Connection, key: &str) {
+pub fn failed(conn: &Connection, kind: &str, key: &str) {
     let _ = conn.execute(
         "INSERT INTO music_lookups(kind, key, state, tried_at) VALUES (?1, ?2, 'failed', ?3)
          ON CONFLICT(kind, key) DO UPDATE SET tried_at = excluded.tried_at WHERE music_lookups.state = 'failed'",
-        params![KIND, key, db::now()],
+        params![kind, key, db::now()],
     );
 }
 
-fn keep_doc<T: Serialize>(conn: &Connection, kind: &str, id: &str, what: &T) {
+pub(crate) fn keep_doc<T: Serialize>(conn: &Connection, kind: &str, id: &str, what: &T) {
     if let Ok(json) = serde_json::to_string(what) {
         let _ = conn.execute("INSERT OR REPLACE INTO music_docs(kind, id, lang, json, fetched_at) VALUES (?1, ?2, '', ?3, ?4)", params![kind, id, json, db::now()]);
     }
 }
 
-fn doc<T: DeserializeOwned>(conn: &Connection, kind: &str, id: &str) -> Option<T> {
+pub(crate) fn doc<T: DeserializeOwned>(conn: &Connection, kind: &str, id: &str) -> Option<T> {
     let json: String = conn.query_row("SELECT json FROM music_docs WHERE kind = ?1 AND id = ?2 AND lang = ''", params![kind, id], |r| r.get(0)).ok()?;
     serde_json::from_str(&json).ok()
 }
@@ -274,9 +283,9 @@ struct Found {
 }
 
 /// MusicBrainz's answers for an album, the best first. Its names are asked for as they are; only when no answer is
-/// plain enough are they asked for without what was added to them, then by their words in any order, and last by
-/// what the folder is called. So an album with good tags costs one search.
-fn search_for(mb: &Mb, mine: &Mine) -> Result<Vec<Found>, Failure> {
+/// plain enough are they asked for without what was added to them, then by the artist's `other` name, by their words
+/// in any order, and last by what the folder is called. So an album with good tags costs one search.
+fn search_for(mb: &Mb, mine: &Mine, other: Option<&Mine>) -> Result<Vec<Found>, Failure> {
     let folder = mine.by_folder();
     let mut found: Vec<Found> = vec![];
     let add = |albums: Vec<Album>, found: &mut Vec<Found>| {
@@ -284,7 +293,8 @@ fn search_for(mb: &Mb, mine: &Mine) -> Result<Vec<Found>, Failure> {
             if found.iter().any(|f| f.album.id == album.id) {
                 continue;
             }
-            let score = music_score::first(mine, &album);
+            let named = music_score::first(mine, &album);
+            let score = other.map(|o| music_score::first(o, &album)).filter(|s| s.points > named.points).unwrap_or(named);
             let by_folder = folder.as_ref().map(|f| music_score::first(f, &album)).filter(|s| s.points > score.points);
             found.push(Found { folder: by_folder.is_some(), score: by_folder.unwrap_or(score), album });
         }
@@ -299,6 +309,11 @@ fn search_for(mb: &Mb, mine: &Mine) -> Result<Vec<Found>, Failure> {
     let shorter = !music_score::same(&artist, artist_of(mine)) || !music_score::same(&title, &mine.title);
     if shorter && add(mb.search(&artist, &title, 8)?, &mut found) {
         return Ok(found);
+    }
+    if let Some(o) = other {
+        if add(mb.search(&o.artist, &title, 8)?, &mut found) {
+            return Ok(found);
+        }
     }
     let sure_name = |found: &[Found]| found.first().is_some_and(|f| f.score.points >= 60);
     if !sure_name(&found) {
@@ -318,7 +333,9 @@ fn by_name(ctx: &Ctx, key: &str, mine: &Mine, want_genres: bool) -> Result<Kept,
         note(ctx.conn, key, Note { state: "none", external: None, edition: None, score: None, reasons: vec![], look: false });
         Ok(Kept::Nothing)
     };
-    let found = search_for(ctx.mb, mine)?;
+    // The name MusicBrainz knows the artist by, when it is another one (`artist_lookup.rs`)
+    let other = crate::artist_lookup::other_name(ctx.conn, &mine.artist).map(|artist| Mine { artist, folder: None, ..mine.clone() });
+    let found = search_for(ctx.mb, mine, other.as_ref())?;
     let Some(best) = found.first().map(|f| f.score.points).filter(|p| p + STILL_TO_GAIN >= LEAST) else { return nothing() };
     // The best answer, and the next when it is nearly as good, are looked at with their editions; one more when no name
     // is plainly the album's, as then it is the songs that decide.
@@ -365,13 +382,17 @@ fn by_name(ctx: &Ctx, key: &str, mine: &Mine, want_genres: bool) -> Result<Kept,
 // ---------------------------------------------------------------------------------------------------------------
 // The person's own answers
 
-fn stored(e: rusqlite::Error) -> Failure {
+pub(crate) fn stored(e: rusqlite::Error) -> Failure {
     Failure::Other(e.to_string())
 }
 
 fn choose(conn: &Connection, key: &str, external: Option<&str>) -> rusqlite::Result<()> {
+    choose_of(conn, KIND, key, external)
+}
+
+pub(crate) fn choose_of(conn: &Connection, kind: &str, key: &str, external: Option<&str>) -> rusqlite::Result<()> {
     // `tried_at` 0: should the album's details not be fetched now, they are asked for again by themselves.
-    conn.execute("INSERT OR REPLACE INTO music_lookups(kind, key, state, external_id, tried_at) VALUES (?1, ?2, ?3, ?4, 0)", params![KIND, key, if external.is_some() { "chosen" } else { "removed" }, external]).map(|_| ())
+    conn.execute("INSERT OR REPLACE INTO music_lookups(kind, key, state, external_id, tried_at) VALUES (?1, ?2, ?3, ?4, 0)", params![kind, key, if external.is_some() { "chosen" } else { "removed" }, external]).map(|_| ())
 }
 
 /// The albums whose kept edition was asked for before songs had credits (Round T): each is asked for once more,
@@ -764,7 +785,7 @@ pub fn places(conn: &Connection, albums: &[(String, Vec<(String, MySong)>)]) -> 
 
 /// The matches that are sure: a person's own pick, or one found by itself that does not want a look (or was
 /// looked at and said to be right).
-const SURE: &str = "(l.state = 'chosen' OR (l.state = 'matched' AND (l.look = 0 OR l.seen_ok = 1)))";
+pub(crate) const SURE: &str = "(l.state = 'chosen' OR (l.state = 'matched' AND (l.look = 0 OR l.seen_ok = 1)))";
 
 /// The album of MusicBrainz's each album here was matched with, by key, for the matches that are sure: albums
 /// that share one are one album (`library::merge_matched`).
@@ -902,9 +923,9 @@ pub fn search_is_new(conn: &Connection) -> rusqlite::Result<bool> {
     Ok(true)
 }
 
-/// "Look up now": what found nothing, or got no answer, is asked again.
+/// "Look up now": what found nothing, or got no answer, is asked again, albums and artists.
 pub fn ask_unfound_again(conn: &Connection) -> rusqlite::Result<()> {
-    conn.execute("DELETE FROM music_lookups WHERE kind = 'album' AND (state = 'failed' OR (state = 'none' AND seen_ok = 0))", []).map(|_| ())
+    conn.execute("DELETE FROM music_lookups WHERE kind IN ('album', 'artist') AND (state = 'failed' OR (state = 'none' AND seen_ok = 0))", []).map(|_| ())
 }
 
 /// What was asked about albums that are in the library no more is let go, with what was kept of MusicBrainz's
@@ -1414,10 +1435,10 @@ mod tests {
         let fault = album(&ctx, "k", &me, &TagIds::default(), false);
         assert_eq!(fault, Err(Failure::Server(500)));
         assert_eq!(crate::online_work::then(&fault, &mut misses), crate::online_work::Then::Leave(std::time::Duration::from_secs(60)));
-        failed(&conn, "k");
+        failed(&conn, KIND, "k");
         assert_eq!(state(&conn, "k").0, "matched");
         // One that was never matched is written down as tried, and "Look up now" asks it again
-        failed(&conn, "new");
+        failed(&conn, KIND, "new");
         assert_eq!(state(&conn, "new").0, "failed");
         ask_unfound_again(&conn).unwrap();
         assert_eq!(row(&conn, "new"), None);

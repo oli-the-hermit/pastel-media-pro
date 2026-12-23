@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { IconSearch, IconLayers, ActionRow, Button, EmptyState, FactList, Field, FormActions, FormHint, IconMusic, ListRow, Modal, ModalForm, Select, TextInput } from '@pastel-studio/react';
+import { useEffect, useState } from 'react';
+import { IconLayers, EmptyState, FactList, Field, FormActions, FormHint, IconMusic, Modal, ModalForm, Select } from '@pastel-studio/react';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
+import { FindDialog } from './FindDialog';
 import { Failed, Reading } from './States';
 import type { LibTrack } from './library';
 import { albumEditions, creditLines, editionLine, kindOf, lookupFailure, searchAlbums, setAlbumEdition, setAlbumMatch, type AlbumCandidate, type Edition, type Listed } from './musicLookup';
@@ -25,119 +26,18 @@ const about = (c: AlbumCandidate) => [c.artist, kindOf(c)?.word ?? ''].filter(Bo
  * is, or say it has no match. The answer is kept: no later lookup undoes it. The files are never changed.
  */
 export function AlbumMatchDialog({ target, onClose }: { target: AlbumTarget | null; onClose: () => void }) {
-  const notify = useNotify();
-  const [title, setTitle] = useState('');
-  const [artist, setArtist] = useState('');
-  const [found, setFound] = useState<AlbumCandidate[] | null>(null);
-  const [problem, setProblem] = useState('');
-  // A pick that could not be kept, said above the buttons until the next try.
-  const [trouble, setTrouble] = useState('');
-  const [busy, setBusy] = useState(false);
-  /** Counts the searches: an answer that comes after a newer search was started is let go. */
-  const turn = useRef(0);
-
-  const search = (album: string, by: string) => {
-    if (!target || !album.trim()) return;
-    const mine = ++turn.current;
-    setBusy(true);
-    setProblem('');
-    void searchAlbums(album, by)
-      .then(
-        (answer) => mine === turn.current && setFound(answer),
-        (e) => {
-          if (mine !== turn.current) return;
-          setFound(null);
-          setProblem(lookupFailure(e));
-        },
-      )
-      .finally(() => mine === turn.current && setBusy(false));
-  };
-  // Opened: what the library calls it is searched for at once.
-  const opened = target?.key ?? '';
-  useEffect(() => {
-    if (!target) return;
-    setTitle(target.title);
-    setArtist(target.artist);
-    setFound(null);
-    setTrouble('');
-    search(target.title, target.artist);
-    // Only when another album is asked about
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [opened]);
-
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    search(title, artist);
-  };
-  const choose = (group: string | null) => {
-    if (!target) return;
-    setBusy(true);
-    setTrouble('');
-    void setAlbumMatch(target.key, group)
-      .then(
-        () => {
-          notify(group == null ? words.removed : words.saved, 'success');
-          onClose();
-        },
-        (e) => setTrouble(lookupFailure(e)),
-      )
-      .finally(() => setBusy(false));
-  };
-
   return (
-    <Modal isOpen={target !== null} title={words.title} onClose={onClose} dismissible wide>
-      {target ? (
-        <ModalForm as="div">
-          <form className="mp-match-search" onSubmit={submit}>
-            <Field label={words.albumLabel}>
-              <TextInput value={title} onChange={(e) => setTitle(e.target.value)} maxLength={300} />
-            </Field>
-            <Field label={words.artistLabel} className="mp-match-artist">
-              <TextInput value={artist} onChange={(e) => setArtist(e.target.value)} placeholder={words.artistHint} maxLength={300} />
-            </Field>
-            <Button type="submit" variant="primary" disabled={busy || !title.trim()}>
-              {strings.match.search}
-            </Button>
-          </form>
-          <FormHint>{words.hint}</FormHint>
-          {problem ? (
-            <Failed size="sm">{problem}</Failed>
-          ) : found === null ? (
-            busy ? <Reading size="sm">{strings.match.searching}</Reading> : undefined
-          ) : found.length === 0 ? (
-            <EmptyState size="sm" icon={<IconSearch />} title={words.nothing} />
-          ) : (
-            <>
-              <FormHint role="status">{words.found(found.length)}</FormHint>
-              <div className="mp-match-list">
-                <div role="list" className="mp-rows" aria-label={words.results}>
-                  {found.map((c) => (
-                    <div role="listitem" key={c.id}>
-                      <ListRow
-                        icon={<IconMusic size={18} />}
-                        title={[c.title, c.year ? `(${c.year})` : ''].filter(Boolean).join(' ')}
-                        description={about(c)}
-                        disabled={busy}
-                        onClick={() => choose(c.id)}
-                      />
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </>
-          )}
-          <Problem>{trouble}</Problem>
-          <ActionRow>
-            <Button disabled={busy} onClick={() => choose(null)}>
-              {strings.match.none}
-            </Button>
-            <Button disabled={busy} onClick={onClose}>
-              {strings.match.cancel}
-            </Button>
-          </ActionRow>
-        </ModalForm>
-      ) : undefined}
-    </Modal>
+    <FindDialog<AlbumCandidate>
+      about={target?.key ?? null}
+      start={[target?.title ?? '', target?.artist ?? '']}
+      fields={[{ label: words.albumLabel }, { label: words.artistLabel, placeholder: words.artistHint, className: 'mp-match-artist' }]}
+      words={words}
+      icon={<IconMusic size={18} />}
+      row={(c) => ({ title: [c.title, c.year ? `(${c.year})` : ''].filter(Boolean).join(' '), description: about(c) })}
+      search={([title, artist]) => searchAlbums(title, artist)}
+      choose={(group) => setAlbumMatch(target?.key ?? '', group)}
+      onClose={onClose}
+    />
   );
 }
 

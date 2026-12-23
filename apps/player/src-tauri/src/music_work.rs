@@ -3,8 +3,10 @@
 //!
 //! Nothing is asked until the person switches "Look up my music" on (off at first), and never for a folder whose own
 //! switch is off. What is sent: an album's artist and title, or the ids its files' tags carry; when those find
-//! nothing, the artist and title its folder's name says. `music_lookup.rs` decides what an album is and what is kept; every call waits its turn on the one clock (`musicbrainz::wait_turn`).
+//! nothing, the artist and title its folder's name says. After the albums come their artists, by name or by the id an
+//! album or a tag gave (`artist_lookup.rs`; their commands are in `artist_work.rs`). `music_lookup.rs` decides what an album is and what is kept; every call waits its turn on the one clock (`musicbrainz::wait_turn`).
 
+use crate::artist_lookup::{self, Here, Pair};
 use crate::db::Db;
 use crate::library::{self, LibTrack, Library};
 use crate::music_groups;
@@ -36,9 +38,25 @@ struct Job {
     credits_only: bool,
 }
 
+/// What waits to be asked: the albums, then their artists.
+#[derive(Clone, Debug, PartialEq)]
+enum Work {
+    Album(Job),
+    Artist(Box<Here>),
+}
+
+impl Work {
+    fn is_album(&self, key: &str) -> bool {
+        matches!(self, Work::Album(j) if j.key == key)
+    }
+    fn is_artist(&self, key: &str) -> bool {
+        matches!(self, Work::Artist(h) if h.key == key)
+    }
+}
+
 #[derive(Default)]
 pub struct Music {
-    queue: Mutex<VecDeque<Job>>,
+    queue: Mutex<VecDeque<Work>>,
     known: Mutex<HashSet<String>>,
     wake: Condvar,
     started: AtomicBool,
@@ -46,6 +64,8 @@ pub struct Music {
     trouble: Mutex<Option<String>>,
     /// Counts the times everything was started over: a worker that rests wakes up, and lets go of what it held.
     round: AtomicU64,
+    /// Names that are probably one artist, as the library was read last.
+    pairs: Mutex<Vec<Pair>>,
 }
 
 pub fn switched_on(conn: &Connection) -> bool {
@@ -70,12 +90,14 @@ pub struct Facts {
     pub unread: bool,
 }
 
-struct Tagged {
+pub(crate) struct Tagged {
     album_artist: String,
     genre: Option<String>,
     label: Option<String>,
     release: Option<String>,
     group: Option<String>,
+    /// The album artist's id, else the song's artist's.
+    artist: Option<String>,
     enabled: bool,
     unread: bool,
 }
@@ -88,13 +110,13 @@ fn file_id(track: &str) -> Option<i64> {
 fn tagged(conn: &Connection, only: Option<&[i64]>) -> HashMap<i64, Tagged> {
     let ids = serde_json::to_string(only.unwrap_or_default()).unwrap_or_else(|_| "[]".into());
     conn.prepare(
-        "SELECT t.file_id, t.album_artist, t.genre, t.label, t.mb_release, t.mb_group, COALESCE(p.music_enabled, 1), t.tags_read = 0 AND f.missing = 0
+        "SELECT t.file_id, t.album_artist, t.genre, t.label, t.mb_release, t.mb_group, COALESCE(p.music_enabled, 1), t.tags_read = 0 AND f.missing = 0, t.mb_artist
          FROM tracks t JOIN files f ON f.id = t.file_id LEFT JOIN places p ON p.id = f.place_id
          WHERE f.removed_at IS NULL AND (?1 = 0 OR t.file_id IN (SELECT value FROM json_each(?2)))",
     )
     .and_then(|mut st| {
         st.query_map(params![only.is_some(), ids], |r| {
-            Ok((r.get(0)?, Tagged { album_artist: r.get::<_, Option<String>>(1)?.unwrap_or_default(), genre: r.get(2)?, label: r.get(3)?, release: r.get(4)?, group: r.get(5)?, enabled: r.get(6)?, unread: r.get(7)? }))
+            Ok((r.get(0)?, Tagged { album_artist: r.get::<_, Option<String>>(1)?.unwrap_or_default(), genre: r.get(2)?, label: r.get(3)?, release: r.get(4)?, group: r.get(5)?, enabled: r.get(6)?, unread: r.get(7)?, artist: r.get(8)? }))
         })
         .map(|m| m.flatten().collect())
     })
@@ -130,12 +152,39 @@ fn genres_of<'a>(tags: impl Iterator<Item = &'a str>) -> Vec<String> {
     counts.into_iter().take(5).map(|c| c.0).collect()
 }
 
+/// The artists of the library, with what their files' tags say.
+fn artists(lib: &Library, said: &HashMap<i64, Tagged>) -> Vec<Here> {
+    artist_lookup::gather(lib).into_iter().map(|h| with_tags(h, said)).collect()
+}
+
+fn with_tags(mut here: Here, said: &HashMap<i64, Tagged>) -> Here {
+    let tags = |ids: &[String]| -> Vec<&Tagged> { ids.iter().filter_map(|id| said.get(&file_id(id)?)).filter(|t| t.enabled).collect() };
+    let (own, rest) = (tags(&here.own), tags(&here.rest));
+    here.enabled = !own.is_empty() || !rest.is_empty();
+    here.unread = own.iter().chain(&rest).any(|t| t.unread);
+    let ids: Vec<&str> = own.iter().filter_map(|t| t.artist.as_deref()).collect();
+    here.tag = most(ids.iter().copied(), ids.len());
+    here.genres = genres_of(here.own.iter().filter_map(|id| said.get(&file_id(id)?)?.genre.as_deref()));
+    here
+}
+
+/// One artist of the library as it is now, by their name.
+pub(crate) fn artist_here(conn: &Connection, lib: &Library, name: &str) -> Option<Here> {
+    let key = crate::albums::name_key(name);
+    let here = artist_lookup::gather(lib).into_iter().find(|h| h.key == key)?;
+    let files: Vec<i64> = here.own.iter().chain(&here.rest).filter_map(|id| file_id(id)).collect();
+    Some(with_tags(here, &tagged(conn, Some(&files))))
+}
+
 /// What the library's albums say of themselves; of the one with this key only, when one is given.
 pub fn facts(conn: &Connection, lib: &Library, only: Option<&str>) -> Vec<Facts> {
+    let files: Option<Vec<i64>> = only.map(|key| lib.albums.iter().filter(|a| a.key == key).flat_map(|a| a.track_ids.iter().filter_map(|t| file_id(t))).collect());
+    facts_of(conn, lib, only, &tagged(conn, files.as_deref()))
+}
+
+fn facts_of(conn: &Connection, lib: &Library, only: Option<&str>, said: &HashMap<i64, Tagged>) -> Vec<Facts> {
     let tracks: HashMap<&str, &LibTrack> = lib.tracks.iter().map(|t| (t.id.as_str(), t)).collect();
     let albums: Vec<_> = lib.albums.iter().filter(|a| only.is_none_or(|key| a.key == key)).collect();
-    let files: Option<Vec<i64>> = only.map(|_| albums.iter().flat_map(|a| a.track_ids.iter().filter_map(|t| file_id(t))).collect());
-    let said = tagged(conn, files.as_deref());
     let roots: HashSet<String> = conn
         .prepare("SELECT path FROM places")
         .and_then(|mut st| st.query_map([], |r| r.get::<_, String>(0)).map(|m| m.flatten().map(|p| music_groups::folder_key(&p)).collect()))
@@ -219,7 +268,7 @@ fn pending(conn: &Connection, all: Vec<Facts>, now: i64) -> Vec<Job> {
     first
 }
 
-fn start(app: &AppHandle) {
+pub(crate) fn start(app: &AppHandle) {
     let state = app.state::<Music>();
     if !state.started.swap(true, Ordering::SeqCst) {
         let app = app.clone();
@@ -228,33 +277,47 @@ fn start(app: &AppHandle) {
     state.wake.notify_one();
 }
 
-/// Called with each library the pages are given: albums not asked about yet are queued.
+/// Called with each library the pages are given: albums and artists not asked about yet are queued.
 pub fn after_library(app: &AppHandle, lib: &Library) {
-    let jobs = {
+    let state = app.state::<Music>();
+    let (jobs, people) = {
         let db = app.state::<Db>();
         let Ok(conn) = db.conn() else { return };
         let _ = music_lookup::search_is_new(&conn);
         if !switched_on(&conn) {
             return;
         }
-        let all = facts(&conn, lib, None);
+        let said = tagged(&conn, None);
+        let (all, people) = (facts_of(&conn, lib, None, &said), artists(lib, &said));
         // What was asked about albums that left the library goes with them.
         if !all.is_empty() {
             // An album that was made one with another keeps what was asked about it: that is what makes them one.
             music_lookup::prune(&conn, &all.iter().map(|f| f.key.clone()).chain(lib.albums.iter().flat_map(|a| a.also.iter().cloned())).collect());
         }
-        pending(&conn, all, crate::db::now())
+        if !people.is_empty() {
+            artist_lookup::prune(&conn, &people.iter().map(|h| h.key.as_str()).collect());
+        }
+        *state.pairs.lock().unwrap() = artist_lookup::pairs(&conn, &people);
+        (pending(&conn, all, crate::db::now()), artist_lookup::pending(&conn, people, crate::db::now()))
     };
-    if jobs.is_empty() {
+    if jobs.is_empty() && people.is_empty() {
         return;
     }
-    let state = app.state::<Music>();
     {
-        let mut known = state.known.lock().unwrap();
         let mut queue = state.queue.lock().unwrap();
+        let mut known = state.known.lock().unwrap();
+        // Albums go before the artists that wait already: an artist is known best by their albums.
+        let mut at = queue.iter().position(|w| matches!(w, Work::Artist(_))).unwrap_or(queue.len());
         for job in jobs {
             if known.insert(job.key.clone()) {
-                queue.push_back(job);
+                queue.insert(at, Work::Album(job));
+                at += 1;
+            }
+        }
+        let waiting: HashSet<String> = queue.iter().filter_map(|w| if let Work::Artist(h) = w { Some(h.key.clone()) } else { None }).collect();
+        for (name, here) in people {
+            if !waiting.contains(&here.key) && known.insert(name) {
+                queue.push_back(Work::Artist(Box::new(here)));
             }
         }
     }
@@ -262,7 +325,7 @@ pub fn after_library(app: &AppHandle, lib: &Library) {
 }
 
 /// The pages are told: an album has its details now, and its cover may be asked for by what it was matched with.
-fn announce(app: &AppHandle) {
+pub(crate) fn announce(app: &AppHandle) {
     library::forget_covers(app);
     online_work::announce(app);
 }
@@ -320,7 +383,15 @@ fn worker(app: AppHandle) {
             continue;
         };
         let ctx = Ctx { conn: db, mb: &mb };
-        let outcome = if job.credits_only { music_lookup::credits_again(&ctx, &job.key) } else { music_lookup::album(&ctx, &job.key, &job.mine, &job.ids, job.want_genres) };
+        let mut freed = vec![];
+        let outcome = match &job {
+            Work::Album(j) if j.credits_only => music_lookup::credits_again(&ctx, &j.key),
+            Work::Album(j) => music_lookup::album(&ctx, &j.key, &j.mine, &j.ids, j.want_genres),
+            Work::Artist(here) => artist_lookup::artist(&ctx, here, &mut freed),
+        };
+        if !freed.is_empty() {
+            state.known.lock().unwrap().retain(|k| !freed.contains(k));
+        }
         found += (outcome == Ok(Kept::Whole)) as usize;
         let next = online_work::then(&outcome, &mut misses);
         let current = || state.round.load(Ordering::SeqCst) == round;
@@ -338,7 +409,10 @@ fn worker(app: AppHandle) {
             }
             Then::Leave(wait) => {
                 // No answer for this one: tried again another time. An album that was matched before keeps what it has.
-                music_lookup::failed(db, &job.key);
+                match &job {
+                    Work::Album(j) => music_lookup::failed(db, "album", &j.key),
+                    Work::Artist(here) => music_lookup::failed(db, artist_lookup::KIND, &here.key),
+                }
                 wait
             }
             Then::Again(wait) => {
@@ -378,6 +452,9 @@ pub struct Status {
     pub unmatched: u64,
     /// How many albums want a person's look.
     pub look: u64,
+    /// How many artists are known, and how many want a look: the unsure ones, and names that are probably one artist.
+    pub artists: u64,
+    pub artist_look: u64,
     pub waiting: u64,
     /// "offline" or "service" (MusicBrainz has a fault), when lookups stopped.
     pub trouble: Option<String>,
@@ -397,7 +474,9 @@ pub fn status(app: &AppHandle, conn: &Connection) -> Status {
     let (matched, unmatched) = music_lookup::counts(conn);
     let waiting = state.queue.lock().unwrap().len() as u64;
     let trouble = state.trouble.lock().unwrap().clone();
-    Status { on: switched_on(conn), places, matched, unmatched, look: music_lookup::look_count(conn), waiting, trouble }
+    let (artists, unsure) = artist_lookup::counts(conn);
+    let artist_look = unsure + state.pairs.lock().unwrap().len() as u64;
+    Status { on: switched_on(conn), places, matched, unmatched, look: music_lookup::look_count(conn), artists, artist_look, waiting, trouble }
 }
 
 /// Settings → Online: "Look up my music". Switching it on looks up every folder that holds songs; what was found
@@ -448,9 +527,37 @@ pub fn known(conn: &Connection, lib: &Library, key: &str) -> Option<AlbumInfo> {
 pub fn ask_again(app: &AppHandle, key: &str) -> Result<(), String> {
     app.state::<Db>().conn()?.execute("DELETE FROM music_lookups WHERE kind = 'album' AND key = ?1 AND state IN ('none', 'failed')", [key]).map_err(|e| e.to_string())?;
     let state = app.state::<Music>();
-    state.queue.lock().unwrap().retain(|j| j.key != key);
+    state.queue.lock().unwrap().retain(|w| !w.is_album(key));
     state.known.lock().unwrap().remove(key);
     Ok(())
+}
+
+/// An artist whose page was opened is asked about before everything else.
+pub(crate) fn ask_first(app: &AppHandle, here: Here) {
+    let state = app.state::<Music>();
+    {
+        let mut queue = state.queue.lock().unwrap();
+        let waiting = queue.iter().position(|w| w.is_artist(&here.key)).and_then(|at| queue.remove(at));
+        match waiting {
+            Some(work) => queue.push_front(work),
+            None => {
+                if state.known.lock().unwrap().insert(format!("{}\n{}", artist_lookup::KIND, here.key)) {
+                    queue.push_front(Work::Artist(Box::new(here)));
+                }
+            }
+        }
+    }
+    start(app);
+}
+
+/// The names that are probably one artist; `forget` takes one out that the person answered.
+pub(crate) fn pairs(app: &AppHandle, forget: Option<(&str, &str)>) -> Vec<Pair> {
+    let state = app.state::<Music>();
+    let mut pairs = state.pairs.lock().unwrap();
+    if let Some((a, b)) = forget {
+        pairs.retain(|p| !((p.from.name == a && p.to.name == b) || (p.from.name == b && p.to.name == a)));
+    }
+    pairs.clone()
 }
 
 /// One album of the library as it is now, by its key.
@@ -477,7 +584,7 @@ pub async fn music_album(app: AppHandle, key: String) -> Result<Option<AlbumInfo
         let state = app.state::<Music>();
         {
             let mut queue = state.queue.lock().unwrap();
-            match queue.iter().position(|j| j.key == key) {
+            match queue.iter().position(|w| w.is_album(&key)) {
                 Some(at) => {
                     if let Some(job) = queue.remove(at) {
                         queue.push_front(job);
@@ -485,7 +592,7 @@ pub async fn music_album(app: AppHandle, key: String) -> Result<Option<AlbumInfo
                 }
                 None => {
                     if state.known.lock().unwrap().insert(key.clone()) {
-                        queue.push_front(Job { key, mine, ids: f.ids, want_genres: f.own.genres.is_empty(), credits_only: false });
+                        queue.push_front(Work::Album(Job { key, mine, ids: f.ids, want_genres: f.own.genres.is_empty(), credits_only: false }));
                     }
                 }
             }
@@ -496,7 +603,7 @@ pub async fn music_album(app: AppHandle, key: String) -> Result<Option<AlbumInfo
 }
 
 /// What a command answers while "Look up my music" is off: nothing is sent anywhere then.
-fn off() -> String {
+pub(crate) fn off() -> String {
     "music-off".to_string()
 }
 
