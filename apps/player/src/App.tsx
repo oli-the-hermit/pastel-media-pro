@@ -33,6 +33,7 @@ import { usePageKeys } from './shell/pageKeys';
 import { pageLabel, startPage, visiblePages, type PageKey } from './shell/pages';
 import type { SettingsTab } from './shell/SettingsView';
 import { usePlayerShortcuts } from './shell/shortcuts';
+import { useSongBar } from './shell/songBar';
 import { TopBarPlace } from './shell/topBarParts';
 import { strings } from './strings';
 import { useAppearance } from './theme';
@@ -58,7 +59,7 @@ function PageContent({ page, library, onOpenFiles, onLeaveVideo }: PageContentPr
   return <EmptyState>{strings.pages[page].empty}</EmptyState>;
 }
 
-/** The bar along the bottom while songs play, on every page but the player's. */
+/** The bar along the bottom with the song that is loaded, where `useSongBar` gives it a place. */
 function NowPlaying({ library }: { library: Library | null }) {
   const playback = usePlayback();
   const track = useNowPlayingTrack(library);
@@ -90,6 +91,7 @@ function Main({ launchedWithFiles }: { launchedWithFiles: boolean }) {
   const { toasts, showToast, dismissToast } = useToasts();
   const playback = usePlayback();
   const pages = visiblePages(settings);
+  const songBar = useSongBar(page, playback.engine.playing);
   // Read the first time a page that shows it opens; never at launch (D16), never for a hidden Streaming tab.
   const library = useLibrary(page === 'music' || page === 'playlists' || (page === 'streaming' && settings.showStreaming));
   const exit = { label: strings.account.switchProfile, icon: <IconLogOut />, onSelect: () => showToast(strings.account.switchProfileLater, 'info') };
@@ -245,7 +247,7 @@ function Main({ launchedWithFiles }: { launchedWithFiles: boolean }) {
             <AppTopBar title={pageLabel(page)} partsRef={partsInBar ? setTopBarPlace : undefined} notifications={notifications} />
           )
         }
-        bottomBar={playback.current && page !== 'player' ? <NowPlaying library={library} /> : undefined}
+        bottomBar={playback.current && songBar ? <NowPlaying library={library} /> : undefined}
         overlays={
           <>
             {/* What comes and goes by itself is no stop for the arrows of a remote. */}
