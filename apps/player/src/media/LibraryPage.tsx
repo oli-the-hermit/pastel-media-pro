@@ -19,7 +19,7 @@ import { useRemembered } from './remember';
 import { Nothing } from './States';
 import { albumKey, filmKeys, savedOf, seriesKey, setSaved, useSaved } from './saved';
 import { asVersion, continueWatching, hiddenOf, hideKey, shelve, videoName, type HomePick } from './streaming';
-import { useTitles } from './useTitles';
+import { usePlaces, useTitles } from './useTitles';
 import { leftLabel, SeriesTile, VideoGrid, VideoTile } from './VideoPages';
 import { savedTitles, type WatchTitle } from './watchlists';
 import { copyPaths, partsOf, playFor } from './parts';
@@ -200,6 +200,7 @@ export function LibraryPage({ library }: { library: Library }) {
   const organise = useOrganiseDialogs();
   const notify = useNotify();
   const [album, setAlbum] = useState<{ id: string; song?: string } | null>(null);
+  const leaving = usePlaces(album ? 1 : 0);
   const [playlist, setPlaylist] = useState<string | null>(null);
   const [clearing, setClearing] = useState(false);
   const shelves = useMemo(() => shelve(library, history), [library, history]);
@@ -236,7 +237,10 @@ export function LibraryPage({ library }: { library: Library }) {
   };
 
   if (stack.view) return <>{stack.view}</>;
-  const showAlbum = (id: string) => setAlbum({ id, song: music.albums.find((a) => a.id === id)?.tracks[0]?.id });
+  const showAlbum = (id: string) => {
+    leaving();
+    setAlbum({ id, song: music.albums.find((a) => a.id === id)?.tracks[0]?.id });
+  };
   const openAlbum = album === null ? undefined : albumStillOpen(music, album);
   if (openAlbum) return <OpenAlbum key={openAlbum.id} album={openAlbum} backLabel={strings.pages.playlists.label} onBack={() => setAlbum(null)} />;
 

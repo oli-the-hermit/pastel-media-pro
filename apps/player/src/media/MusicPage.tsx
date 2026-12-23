@@ -30,6 +30,7 @@ import { sameItems, useLatest } from './steady';
 import { albumKey, isSaved, savedOf, setSaved, useSaved } from './saved';
 import { SortMenu } from './SortMenu';
 import { TileSizeSlider } from './TileSizeSlider';
+import { usePlaces } from './useTitles';
 
 const VIEW_OPTIONS = MUSIC_VIEWS.map((value) => ({ value, label: strings.music.views[value] }));
 const DEFAULT_SORTS: Record<MusicView, MusicSort> = { songs: 'az', albums: 'az', artists: 'az' };
@@ -398,6 +399,7 @@ export function MusicPage({ library }: { library: Library }) {
   const [sorts, setSorts] = useRemembered<Record<MusicView, MusicSort>>('pastelmedia_music_sort', DEFAULT_SORTS, (v) => !!v && typeof v === 'object');
   const [query, setQuery] = useState('');
   const [opened, setOpened] = useState<Opened[]>([]);
+  const leaving = usePlaces(opened.length);
   const sort = MUSIC_SORTS.includes(sorts[view]) ? sorts[view] : 'az';
   // The history is only read once something asks for it: the "Recently played" order.
   const history = useHistory(sort === 'played');
@@ -429,6 +431,7 @@ export function MusicPage({ library }: { library: Library }) {
       return;
     }
     setQuery('');
+    leaving();
     setOpened([kind === 'artist' ? { kind, id } : openedAlbum(id)]);
   };
 
@@ -436,6 +439,7 @@ export function MusicPage({ library }: { library: Library }) {
   const returnTo = useRef<string | null>(null);
   const open = (o: Opened) => {
     if (opened.length === 0) returnTo.current = o.id;
+    leaving();
     setOpened((list) => [...list, o]);
   };
   const back = () => setOpened((list) => list.slice(0, -1));

@@ -32,12 +32,13 @@ const LIBRARY: Library = {
   albums: [album('a0', 'Polar Nights', 'Aurora Collective', [lights]), album('a1', 'Low Tide', 'Marta Vey', [tide]), album('a2', '', 'Marta Vey', [demo]), album('a3', '', '', [stray])],
 };
 
-function open() {
+function open(container?: HTMLElement) {
   const user = userEvent.setup();
   render(
     <PlaybackProvider>
       <MusicPage library={LIBRARY} />
     </PlaybackProvider>,
+    container ? { container } : undefined,
   );
   return user;
 }
@@ -86,5 +87,23 @@ describe('Music', () => {
     expect(screen.getByRole('heading', { name: 'Marta Vey' })).toBeTruthy();
     await user.click(screen.getByRole('button', { name: strings.music.allArtists }));
     expect(view(strings.music.views.artists).getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('opens a page at its top, and comes back to where the one under it was scrolled', async () => {
+    // What scrolls is the shell's, around every page
+    const main = document.body.appendChild(document.createElement('main'));
+    main.className = 'ps-app-shell-main';
+    const user = open(main);
+    await user.click(view(strings.music.views.artists));
+    main.scrollTop = 900;
+    await user.click(screen.getByText('Marta Vey'));
+    expect(main.scrollTop).toBe(0);
+    main.scrollTop = 120;
+    await user.click(screen.getByText('Low Tide', { selector: '.ps-title-tile-title' }));
+    expect(main.scrollTop).toBe(0);
+    await user.click(screen.getByRole('button', { name: 'Marta Vey' }));
+    expect(main.scrollTop).toBe(120);
+    await user.click(screen.getByRole('button', { name: strings.music.allArtists }));
+    expect(main.scrollTop).toBe(900);
   });
 });
