@@ -1009,7 +1009,8 @@ export function SeriesTitle({ series, season: asked, backLabel, onBack, onPerson
           </div>
         </div>
         {view === 'row' ? (
-          <MediaRow title={seasonName(season)} headingLevel={3}>
+          // With several seasons the menu above names the one that shows; a single season has only this title.
+          <MediaRow title={seasons.length > 1 ? strings.watch.episodes : seasonName(season)} headingLevel={3}>
             {episodes.map((e) => (
               <EpisodeTile key={e.id} episode={e} history={history} current={playback.video?.id === e.id} onOpen={() => open(e)} />
             ))}
