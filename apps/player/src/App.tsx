@@ -223,6 +223,7 @@ function Main({ launchedWithFiles }: { launchedWithFiles: boolean }) {
       <AppShell
         data-mp-shell=""
         {...windowArrows}
+        compact={!tv}
         surface={watching && playback.pictureReady ? 'transparent' : 'solid'}
         // Big Picture has no menu at the side: its bar at the top holds the sections.
         nav={tv ? undefined : (
