@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes } from 'react';
 import {
-  AlbumPage, BrowseLayout, Button, Card, Combobox, FilterChips, IconButton, IconEdit, IconFile, IconInfo, IconLayers, IconMusic, IconPlay, IconSearch, IconSettings, IconShuffle, IconUser, LabelsProvider, Menu, Notice,
+  AlbumPage, BrowseLayout, Button, Card, Combobox, FilterChips, IconButton, IconEdit, IconFile, IconFileImage, IconInfo, IconLayers, IconMusic, IconPlay, IconSearch, IconSettings, IconShuffle, IconUser, LabelsProvider, Menu, Notice,
   TitleGrid, TitleHeader, TitleTile, Toolbar, ToolbarSpacer, TrackList, iconButtonClass,
   type ComboboxOption, type MenuItem,
 } from '@pastel-studio/react';
@@ -11,6 +11,8 @@ import { strings } from '../strings';
 import { PageNav } from './PageNav';
 import { Nothing } from './States';
 import { AlbumMatchDialog, CreditsDialog, EditionDialog, SongFilesDialog, type AlbumTarget, type CreditsTarget, type EditionTarget, type SongFilesTarget } from './AlbumDialogs';
+import { CompareDialog, type CompareTarget } from './AlbumCompare';
+import { CoverDialog, type CoverTarget } from './CoverDialog';
 import { useHistory } from './history';
 import { AddButtons } from './LibraryFolders';
 import { useMissing } from './missing';
@@ -53,7 +55,7 @@ export function AlbumTile({ album, current, onOpen, ...rest }: { album: AlbumEnt
   return (
     <TitleTile
       title={albumName(album)}
-      subtitle={strings.music.albumSubtitle(album.various ? strings.music.variousArtists : artistName(album.artist), album.tracks.length)}
+      subtitle={strings.music.albumSubtitle(album.various ? strings.music.variousArtists : artistName(album.artist), album.tracks.length, album.apart)}
       image={cover}
       icon={<IconMusic size={28} />}
       current={current}
@@ -79,7 +81,7 @@ export function useLikes(): { liked: ReadonlySet<string>; like: (id: string, on:
 
 /** The same album to look at: its name, who it is by, its cover and its songs. */
 const sameAlbum = (a: AlbumEntry, b: AlbumEntry) =>
-  a === b || (a.id === b.id && a.title === b.title && a.artist === b.artist && a.various === b.various && a.coverId === b.coverId && sameItems(a.tracks, b.tracks));
+  a === b || (a.id === b.id && a.title === b.title && a.artist === b.artist && a.various === b.various && a.coverId === b.coverId && a.apart === b.apart && sameItems(a.tracks, b.tracks));
 
 /** A grid's album, drawn again only when the album itself changes, or whether it is the one that plays. */
 const GridAlbum = memo(
@@ -198,6 +200,8 @@ export function OpenAlbum({ album, backLabel, onBack, copiesOf = NO_COPIES }: { 
   const [crediting, setCrediting] = useState<CreditsTarget | null>(null);
   const [filing, setFiling] = useState<SongFilesTarget | null>(null);
   const [detailing, setDetailing] = useState<MusicEditTarget | null>(null);
+  const [covering, setCovering] = useState<CoverTarget | null>(null);
+  const [comparing, setComparing] = useState<CompareTarget | null>(null);
   const [seen, setSeen] = useState(false);
   const playback = usePlayback();
   const addTo = useAddToPlaylist();
@@ -248,6 +252,7 @@ export function OpenAlbum({ album, backLabel, onBack, copiesOf = NO_COPIES }: { 
   // is, then the gear with its details and its edition. The songs' own menus and the ⋮ act on the songs.
   const gear: MenuItem[] = [
     { key: 'edit', label: strings.edit.details, icon: <IconEdit size={16} />, onSelect: () => setDetailing({ kind: 'album', key: album.coverId, name: album.title, various: album.various }) },
+    { key: 'cover', label: strings.album.cover.menu, icon: <IconFileImage size={16} />, onSelect: () => setCovering({ id: album.coverId, name: album.title }) },
     ...(info?.on && matched && info.group && lookup
       ? [{ key: 'album-edition', label: strings.album.edition, icon: <IconLayers size={16} />, onSelect: () => setEditing({ key: lookup, edition: info.edition, own: info.editionOwn }) }]
       : []),
@@ -271,6 +276,9 @@ export function OpenAlbum({ album, backLabel, onBack, copiesOf = NO_COPIES }: { 
             <>
               <Button size="sm" onClick={() => void albumLookOk(lookup).then(() => setSeen(true), (e) => notify(lookupFailure(e), 'error'))}>
                 {strings.look.right}
+              </Button>
+              <Button size="sm" variant="tonal" onClick={() => setComparing({ key: lookup, albumId: album.coverId })}>
+                {strings.album.compare.menu}
               </Button>
               {info.on ? (
                 <Button size="sm" variant="tonal" onClick={() => setFinding(target)}>
@@ -327,6 +335,23 @@ export function OpenAlbum({ album, backLabel, onBack, copiesOf = NO_COPIES }: { 
       </LabelsProvider>
       <AlbumMore info={info} year={album.year} />
       <AlbumMatchDialog target={finding} onClose={() => setFinding(null)} />
+      <CompareDialog
+        target={comparing}
+        onRight={() => {
+          setSeen(true);
+          setComparing(null);
+        }}
+        onOther={
+          info?.on
+            ? () => {
+                setComparing(null);
+                setFinding(target);
+              }
+            : undefined
+        }
+        onClose={() => setComparing(null)}
+      />
+      <CoverDialog target={covering} onClose={() => setCovering(null)} />
       <EditionDialog target={editing} onClose={() => setEditing(null)} />
       <CreditsDialog target={crediting} onClose={() => setCrediting(null)} />
       <SongFilesDialog target={filing} onClose={() => setFiling(null)} />

@@ -141,7 +141,8 @@ describe('Streaming title pages', () => {
     expect(within(views).getByRole('button', { name: strings.videos.viewList }).getAttribute('aria-pressed')).toBe('true');
     await user.click(within(views).getByRole('button', { name: strings.videos.viewRow }));
     // The row: one card per episode of the season, named by its number and its own title; no list beside it
-    const row = screen.getByRole('region', { name: strings.videos.season(1) });
+    // The menu above says which season: the row is headed by what it holds
+    const row = screen.getByRole('region', { name: strings.watch.episodes });
     const cards = within(row).getAllByRole('button').filter((b) => b.className.includes('ps-episode-card'));
     expect(cards).toHaveLength(2);
     expect(cards[0].textContent).toContain('Secrets');
@@ -208,7 +209,7 @@ describe('Streaming title pages', () => {
     window.localStorage.setItem('pastelmedia_episode_view', '"row"');
     const user = await open('series');
     await user.click(within(screen.getByRole('list', { name: strings.streaming.views.series.label })).getAllByRole('button')[0]);
-    const cards = within(screen.getByRole('region', { name: strings.videos.season(1) })).getAllByRole('button').filter((b) => b.className.includes('ps-episode-card'));
+    const cards = within(screen.getByRole('region', { name: strings.watch.episodes })).getAllByRole('button').filter((b) => b.className.includes('ps-episode-card'));
     await user.click(cards[0]);
     expect(screen.getByRole('heading', { name: 'Secrets' })).toBeTruthy();
     window.localStorage.removeItem('pastelmedia_episode_view');

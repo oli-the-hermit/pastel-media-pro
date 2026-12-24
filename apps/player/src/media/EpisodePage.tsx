@@ -11,7 +11,7 @@ import { PicturesDialog } from './PicturesDialog';
 import { usePlayback } from './playback';
 import { languagesOf } from './quality';
 import { asVersion } from './streaming';
-import { CastCard, EpisodeTile, TitlePage, lengthOf, movieBadges, seasonName, seasonOf, useTrying, versionOption } from './VideoPages';
+import { EpisodeTile, TitlePage, lengthOf, movieBadges, seasonName, seasonOf, useTrying, versionOption } from './VideoPages';
 import { useWake } from './wake';
 import { neighbour } from './watching';
 
@@ -49,12 +49,12 @@ export function EpisodeTitle({ series, episode, onOpen, onPerson, onBack, onMark
   const [editing, setEditing] = useState<EditTarget | null>(null);
   const [picturing, setPicturing] = useState<EditTarget | null>(null);
   const found = useEpisodeInfo(series.key ? episode.path : undefined, episode);
-  // Who directed and wrote it, where a title's page says who made the title.
+  // Who directed and wrote it and who is in it, where a title's page says so of the title.
   const info = useMemo(
     (): TitleInfo | null =>
-      found && found.crew.length > 0
+      found && found.crew.length + found.guests.length > 0
         ? {
-            tagline: null, certification: null, originalTitle: null, status: null, cast: [], studios: [], saga: null, inSaga: [], similar: [],
+            tagline: null, certification: null, originalTitle: null, status: null, cast: found.guests, studios: [], saga: null, inSaga: [], similar: [],
             logo: null, logoTone: null, backdrop: null, backdropOf: null, look: false, reasons: [],
             crew: found.crew.map((p) => (p.role && WRITING.has(p.role) ? { ...p, role: 'Writer' } : p)),
           }
@@ -131,6 +131,7 @@ export function EpisodeTitle({ series, episode, onOpen, onPerson, onBack, onMark
       }
       note={video.missing ? strings.missing.short : undefined}
       info={info}
+      castName={strings.videos.guests}
       onPerson={onPerson}
       gear={gear}
       onBack={onBack}
@@ -138,13 +139,6 @@ export function EpisodeTitle({ series, episode, onOpen, onPerson, onBack, onMark
     >
       <EditDialog target={editing} onClose={() => setEditing(null)} onMarked={onMarked} />
       <PicturesDialog target={picturing} onClose={() => setPicturing(null)} />
-      {found && found.guests.length > 0 && onPerson ? (
-        <MediaRow title={strings.videos.guests} headingLevel={3}>
-          {found.guests.map((p) => (
-            <CastCard key={`${p.id}-${p.role ?? ''}`} person={p} onOpen={onPerson} />
-          ))}
-        </MediaRow>
-      ) : undefined}
       {others.length > 1 ? (
         <MediaRow title={strings.videos.moreOf(found?.seasonName ?? seasonName(season))} headingLevel={3}>
           {others.map((e) => (

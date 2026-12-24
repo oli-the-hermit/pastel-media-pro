@@ -53,6 +53,8 @@ export interface LibAlbum {
   total?: number | null;
   /** What it is called by itself, when the person gave it another name (Edit details). */
   said?: { title: string; artist: string };
+  /** Its discs' own names, by their number ("Paris 1937"), of those that have one. */
+  discNames?: Record<number, string>;
   /** In the browser: the cover's URL on the dev server. */
   cover?: string;
 }
@@ -595,6 +597,7 @@ export function toAlbum(a: LibAlbum, tracks: LibTrack[], cover?: string, more?: 
     cover,
     // Its discs, each under its heading when there are several (a list of songs from many albums has none).
     tracks: tracks.map((t) => ({ ...toTrack(t, cover), disc: t.disc ?? undefined })),
+    discNames: a.discNames,
     // What was found of it online: its kind, its label, the day it first came out.
     ...more,
   };

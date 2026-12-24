@@ -7,7 +7,8 @@ import { blockedInBigPicture } from '../shell/bigPicture';
 import { strings } from '../strings';
 import type { EditWhat } from './corrections';
 
-export type PictureRole = 'poster' | 'backdrop' | 'logo' | 'still';
+/** `cover`: an album's (`albumCovers.ts`). */
+export type PictureRole = 'poster' | 'backdrop' | 'logo' | 'still' | 'cover';
 export type Tone = 'light' | 'dark' | 'mixed';
 
 /** One of TMDB's pictures of a title. */
@@ -65,6 +66,12 @@ export const pictureOpen = async (role: PictureRole) =>
   blockedInBigPicture() ? null : invoke<Made | null>('picture_open', { role, title: strings.pictures.openTitle, images: strings.pictures.images });
 export const picturePick = (what: EditWhat, role: PictureRole, source: PickSource) => invoke<void>('picture_pick', { what, role, source });
 
+/** Why a picture could not be made or kept, in words. */
+export function pictureProblem(e: unknown): string {
+  const why = String(e);
+  return why === 'too-large' ? strings.pictures.tooLarge : why === 'not-a-picture' ? strings.pictures.notPicture : why === 'picture-gone' ? strings.pictures.gone : strings.match.failed(why);
+}
+
 /** One of TMDB's pictures, small, to choose by. */
 export interface Preview {
   url: string;
@@ -77,7 +84,7 @@ const waiting: (() => void)[] = [];
 let running = 0;
 
 /** A few at a time: a title can have two dozen of each. */
-function inTurn<T>(work: () => Promise<T>): Promise<T> {
+export function inTurn<T>(work: () => Promise<T>): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const run = () => {
       running += 1;

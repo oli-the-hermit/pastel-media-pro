@@ -615,6 +615,24 @@ pub async fn music_look_ok(app: AppHandle, key: String) -> Result<(), String> {
     music_lookup::seen_ok(&*app.state::<Db>().conn()?, &key).map_err(|e| e.to_string())
 }
 
+/// An album here beside the one it was taken for; nothing when it was taken for none.
+#[tauri::command]
+pub async fn music_compare(app: AppHandle, key: String) -> Result<Option<music_lookup::Compared>, String> {
+    let Some(f) = facts_for(&app, &key).await? else { return Ok(None) };
+    let db = app.state::<Db>();
+    let conn = db.conn()?;
+    Ok(music_lookup::compare(&conn, &key, &f.shown))
+}
+
+/// The cover of the album this one was taken for, by its hash in the image cache (`musicbrainz::group_cover`).
+#[tauri::command]
+pub async fn music_found_cover(app: AppHandle, key: String) -> Result<Option<String>, String> {
+    library::ensure_ready(&app)?;
+    let group = music_lookup::group_of(&*app.state::<Db>().conn()?, &key);
+    let Some(group) = group else { return Ok(None) };
+    tauri::async_runtime::spawn_blocking(move || crate::musicbrainz::group_cover(&app, &group)).await.map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

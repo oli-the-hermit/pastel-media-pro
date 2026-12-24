@@ -4,11 +4,11 @@ import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
 import type { EditTarget } from './EditDialog';
 import { usePosters } from './library';
-import { frameMoments, pictureFrames, pictureOpen, picturePick, picturesGet, previewOf, type Made, type PickSource, type PictureRole, type PictureState, type Preview, type Tone } from './pictures';
+import { frameMoments, pictureFrames, pictureOpen, picturePick, picturesGet, pictureProblem, previewOf, type Made, type PickSource, type PictureRole, type PictureState, type Preview, type Tone } from './pictures';
 import { Problem } from './Problem';
 import { Failed, Reading } from './States';
 
-const SHAPES: Record<PictureRole, PictureShape> = { poster: 'poster', backdrop: 'wide', logo: 'logo', still: 'wide' };
+const SHAPES: Record<PictureRole, PictureShape> = { poster: 'poster', backdrop: 'wide', logo: 'logo', still: 'wide', cover: 'square' };
 /** The tile's value for the picture shown now, and for the automatic one behind a pick. */
 const NOW = 'now';
 const AUTOMATIC = 'automatic';
@@ -73,10 +73,7 @@ function PicturesForm({ target, only, onClose }: { target: EditTarget; only?: Pi
   const urls = usePosters(hashes);
   const urlOf = (hash: string | null) => (hash ? (urls[hashes.indexOf(hash)] ?? undefined) : null);
 
-  const failed = (e: unknown) => {
-    const why = String(e);
-    setProblem(why === 'too-large' ? strings.pictures.tooLarge : why === 'not-a-picture' ? strings.pictures.notPicture : why === 'picture-gone' ? strings.pictures.gone : strings.match.failed(why));
-  };
+  const failed = (e: unknown) => setProblem(pictureProblem(e));
   /** Frames of the video for one of the pictures, at other moments each time. `quiet`: nobody asked, so nothing is said when none can be made. */
   const makeFrames = (of: PictureRole, quiet: boolean) => {
     const batch = batches[of] ?? 0;

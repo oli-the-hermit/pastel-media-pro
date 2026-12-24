@@ -21,6 +21,9 @@ pub struct MySong {
     pub secs: f64,
 }
 
+/// How many seconds apart two lengths of one song may be: rips and pressings differ by a few.
+pub const APART: f64 = 7.0;
+
 /// What an album here says about itself.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Mine {
@@ -218,7 +221,7 @@ fn length_points(mine: &Mine, release: &Release) -> (i32, Option<&'static str>) 
         let Some(number) = s.number else { continue };
         let Some(theirs) = release.songs.iter().find(|t| t.disc == s.disc.unwrap_or(1) && t.position == number).and_then(|t| t.length) else { continue };
         pairs += 1;
-        near += ((theirs as f64 / 1000.0 - s.secs).abs() <= 7.0) as usize;
+        near += ((theirs as f64 / 1000.0 - s.secs).abs() <= APART) as usize;
     }
     if pairs < 3 {
         return (0, None);
@@ -251,7 +254,7 @@ fn songs_agree(mine: &Mine, release: &Release) -> bool {
 
 /// Lengths that agree, for a song's place in an edition: seven seconds apart at most, as `length_points` counts.
 fn near(mine: &MySong, theirs: &Song) -> bool {
-    mine.secs > 0.0 && theirs.length.is_some_and(|l| (l as f64 / 1000.0 - mine.secs).abs() <= 7.0)
+    mine.secs > 0.0 && theirs.length.is_some_and(|l| (l as f64 / 1000.0 - mine.secs).abs() <= APART)
 }
 
 /// Which of the edition's songs each song here is (Round T), by its index in `release.songs`. Titles come first:

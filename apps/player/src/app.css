@@ -419,6 +419,9 @@ body {
   margin-inline-start: auto;
 }
 
+/* A title's poster (or its name, without one) stands on the same left edge as the rows under it. */
+.mp-title-header { --ps-title-header-inset-start: 0px; }
+
 .mp-heading-sm {
   margin: 0;
   font-size: var(--ps-font-size-lg);
@@ -578,39 +581,71 @@ body {
   color: var(--ps-warning);
 }
 
-/* Who made a title, beside its text: each by name, to open. */
+/* What a person keeps of a title, beside Play: a thin line, then the bare icons. */
+.mp-title-keep {
+  display: flex;
+  align-items: center;
+  gap: var(--ps-space-4);
+  padding-inline-start: var(--ps-space-10);
+  border-inline-start: 1px solid var(--ps-surface-4);
+}
+
+/* Who plays in a title and who made it, beside its text: each by name, to open. */
 .mp-credits {
   display: flex;
   flex-direction: column;
   gap: var(--ps-space-14);
 }
 
-.mp-credits dl {
+.mp-credits-list {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(calc(var(--ps-space-32) * 4), 1fr));
   gap: var(--ps-space-14) var(--ps-space-24);
   margin: 0;
 }
 
-.mp-credits dt {
+.mp-credits-list dt {
   color: var(--ps-text-2);
   font-size: var(--ps-font-size-sm);
 }
 
-.mp-credits dd {
+.mp-credits-list dd {
   margin: 0;
   font-size: var(--ps-font-size-md);
   color: var(--ps-text-1);
 }
 
 /* A name that opens a person lines up with its label, not with its own padding. */
-.mp-credits dd.is-link {
+.mp-credits-list dd.is-link {
   margin-inline-start: calc(var(--ps-space-10) * -1);
 }
 
+/* A quotation over the names: the largest words of the column. */
 .mp-tagline {
-  margin: 0;
+  margin: 0 0 var(--ps-space-10);
+  color: var(--ps-text-1);
+  font-size: var(--ps-font-size-2xl);
   font-style: italic;
+  line-height: var(--ps-leading-snug);
+  text-wrap: balance;
+}
+
+.mp-credits-more { align-self: flex-end; }
+
+/* The whole cast and crew, in their dialog. */
+.mp-full-credits {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-24);
+  max-height: 68vh;
+  overflow-y: auto;
+}
+
+.mp-full-cast {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(calc(var(--ps-space-32) * 4), 1fr));
+  gap: var(--ps-space-16) var(--ps-space-8);
+  justify-items: center;
 }
 
 /* A page open over another (a title's, someone's, a saga's): the wrapper draws nothing, it only says which tab's tiles are its own. */
@@ -1064,6 +1099,21 @@ body {
   max-height: 56vh;
   padding: var(--ps-space-6);
   margin: calc(var(--ps-space-6) * -1);
+  overflow-y: auto;
+}
+
+/* An album beside the one it was taken for: why it is not sure, then the two, which scroll by themselves. */
+.mp-compare-why {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ps-space-8);
+  color: var(--ps-text-2);
+  font-size: var(--ps-font-size-sm);
+}
+
+.mp-compare {
+  height: 60vh;
   overflow-y: auto;
 }
 

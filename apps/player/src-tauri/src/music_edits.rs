@@ -17,6 +17,9 @@ use tauri::{AppHandle, Manager};
 pub const ALBUM: [&str; 6] = ["title", "artist", "year", "genre", "label", "disc"];
 pub const SONG: [&str; 7] = ["title", "artist", "album", "album_artist", "number", "disc", "year"];
 
+/// The cover the person chose for an album: the picture's hash (`album_covers.rs`). Not a field of Edit details.
+pub const COVER: &str = "cover";
+
 /// The person's own words, by field.
 pub type Words = HashMap<String, String>;
 
@@ -194,6 +197,17 @@ fn rename(conn: &Connection, shown: &str, name: Option<&str>) -> rusqlite::Resul
     }
     if name != shown && !theirs.iter().any(|(from, _)| **from == key) {
         conn.execute("INSERT OR REPLACE INTO artist_edits(key, name, was, edited_at) VALUES (?1, ?2, ?3, ?4)", params![key, name, shown, db::now()])?;
+    }
+    Ok(())
+}
+
+/// Keeps the cover the person chose for an album, or lets go of it ("Use automatic").
+pub fn set_cover(conn: &Connection, album: &LibAlbum, hash: Option<&str>) -> rusqlite::Result<()> {
+    for key in &album.raw {
+        match hash {
+            Some(hash) => conn.execute("INSERT OR REPLACE INTO album_edits(key, field, value, edited_at) VALUES (?1, ?2, ?3, ?4)", params![key, COVER, hash, db::now()])?,
+            None => conn.execute("DELETE FROM album_edits WHERE key = ?1 AND field = ?2", params![key, COVER])?,
+        };
     }
     Ok(())
 }

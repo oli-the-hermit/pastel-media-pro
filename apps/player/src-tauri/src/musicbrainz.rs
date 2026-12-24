@@ -590,26 +590,66 @@ fn images_dir(app: &AppHandle) -> PathBuf {
     dir
 }
 
+/// What was kept of a cover that was looked for: how it went, and the picture.
+type Row = Option<(String, Option<String>)>;
+
+fn row_of(conn: &Connection, key: &str) -> Row {
+    conn.query_row("SELECT state, cover FROM album_art WHERE key = ?1", [key], |r| Ok((r.get(0)?, r.get(1)?))).optional().ok().flatten()
+}
+
+/// The kept cover's hash, while its picture is here.
+fn kept(app: &AppHandle, row: &Row) -> Option<String> {
+    match row {
+        Some((state, Some(hash))) if state == "found" => images_dir(app).join(format!("{hash}.jpg")).is_file().then(|| hash.clone()),
+        _ => None,
+    }
+}
+
+/// The cover of one of MusicBrainz's albums, by its id: the one that is here, else asked for now, for a person who is
+/// waiting, while online covers are switched on. Nothing when it has none, or may not be asked for.
+pub fn group_cover(app: &AppHandle, group: &str) -> Option<String> {
+    let conn = app.state::<Db>().another().ok()?;
+    let row = row_of(&conn, &group_key(group));
+    if let Some(hash) = kept(app, &row) {
+        return Some(hash);
+    }
+    if row.is_some_and(|(state, _)| state == "none") || online::setting(&conn, SETTING).as_deref() != Some("1") {
+        return None;
+    }
+    let art = Art { pause: &wait_turn_first, ..Art::new(online::shared()) };
+    look_up(&conn, &images_dir(app), &art, "", "", Some(group)).ok()?;
+    kept(app, &row_of(&conn, &group_key(group)))
+}
+
+/// The cover found online for an album of the library that is here already; nothing is asked.
+pub fn cover_here(app: &AppHandle, key: &str, artist: &str, title: &str) -> Option<String> {
+    let conn = app.state::<Db>().another().ok()?;
+    let group = crate::music_lookup::group_of(&conn, key);
+    group.and_then(|g| kept(app, &row_of(&conn, &group_key(&g)))).or_else(|| kept(app, &row_of(&conn, &album_key(artist, title))))
+}
+
+/// The same, asked for when it is not here (`group_cover`): only for an album that was matched.
+pub fn cover_asked(app: &AppHandle, key: &str, artist: &str, title: &str) -> Option<String> {
+    let group = crate::music_lookup::group_of(&*app.state::<Db>().conn().ok()?, key);
+    cover_here(app, key, artist, title).or_else(|| group_cover(app, &group?))
+}
+
 /// An album with no cover of its own, as a page asks for it: the cover found online before, by its hash in the
 /// image cache; or nothing, and when the person switched online covers on, the album is queued to be looked up.
 pub fn cover_for(app: &AppHandle, album_id: &str) -> Option<String> {
-    let (artist, title) = library::album_named(app, album_id)?;
+    let (album, artist, title) = library::album_named(app, album_id)?;
     if title.trim().is_empty() {
         return None;
     }
-    type Row = Option<(String, Option<String>)>;
     let (group, by_group, by_name, on): (Option<String>, Row, Row, bool) = {
         let db = app.state::<Db>();
         let conn = db.conn().ok()?;
-        let row = |key: &str| conn.query_row("SELECT state, cover FROM album_art WHERE key = ?1", [key], |r| Ok((r.get(0)?, r.get(1)?))).optional().ok().flatten();
+        let row = |key: &str| row_of(&conn, key);
         // An album that was matched has its cover under the id of what it was matched with.
-        let group = crate::music_lookup::group_of(&conn, &crate::music_lookup::key(&artist, &title));
+        let group = crate::music_lookup::group_of(&conn, &album);
         (group.clone(), group.as_deref().and_then(|g| row(&group_key(g))), row(&album_key(&artist, &title)), online::setting(&conn, SETTING).as_deref() == Some("1"))
     };
-    let kept = |row: &Row| match row {
-        Some((state, Some(hash))) if state == "found" => images_dir(app).join(format!("{hash}.jpg")).is_file().then(|| hash.clone()),
-        _ => None,
-    };
+    let kept = |row: &Row| kept(app, row);
     let wanted = Wanted { album_id: album_id.to_string(), artist, title, group };
     let row = if wanted.group.is_some() { &by_group } else { &by_name };
     if let Some(hash) = kept(row) {

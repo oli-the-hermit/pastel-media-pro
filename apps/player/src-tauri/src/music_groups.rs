@@ -20,7 +20,11 @@ const NUMBERS: [&str; 10] = ["one", "two", "three", "four", "five", "six", "seve
 /// "Greatest Hits CD2", "Greatest Hits, Disc 2", "Greatest Hits Disc Two": no brackets and no dash.
 static BARE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(.*[^\s,:;_-])[\s,:;_-]+(?:(?:disc|disk|cd)[\s_]*#?(\d{1,2})|(?:disc|disk)\s+(one|two|three|four|five|six|seven|eight|nine|ten))$").unwrap());
 /// "Greatest Hits: CD 3 Paris 1937", "Greatest Hits, Disc Two - Live": the disc after a comma or a colon, then a name of its own.
-static NAMED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(.*[^\s,:;_-])\s*[,:;]\s*(?:(?:disc|disk|cd)[\s_]*#?(\d{1,2})|(?:disc|disk)\s+(one|two|three|four|five|six|seven|eight|nine|ten))\b.+$").unwrap());
+static NAMED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(.*[^\s,:;_-])\s*[,:;]\s*(?:(?:disc|disk|cd)[\s_]*#?(\d{1,2})|(?:disc|disk)\s+(one|two|three|four|five|six|seven|eight|nine|ten))\b(.+)$").unwrap());
+/// What stands after the disc in a text that names one at its start: "CD3 - Paris 1937", "disc two: Live".
+static AFTER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^\W*(?:disco|disc|disk|cd)[\W_]*(?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)(?:\b|_)(.*)$").unwrap());
+/// "2 of 3", "2/3": how many discs there are is no part of a disc's name.
+static OF: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^[\s_]*(?:of|de|/)[\s_]*\d{1,2}\b").unwrap());
 
 fn number_of(word: &str) -> Option<u32> {
     if let Some(at) = NUMBERS.iter().position(|n| *n == word) {
@@ -40,16 +44,36 @@ fn marker(text: &str, disco: bool) -> Option<u32> {
     names_a_disc.then(|| number_of(if stuck.is_empty() { words.next()? } else { stuck }))?
 }
 
+/// A disc's own name, of what stands after its number: "Paris 1937". Nothing when only an edition's words or a number do.
+fn own_name(after: &str) -> Option<String> {
+    let edge = |c: char| c.is_whitespace() || "-–—·:;,._()[]".contains(c);
+    let after = after.replace('_', " ");
+    let name = OF.replace(&after, "").trim_matches(edge).to_string();
+    // A bracket that was opened inside the name is closed again
+    let name = if name.contains('(') && !name.contains(')') { format!("{name})") } else { name };
+    (name.chars().any(char::is_alphabetic) && !crate::names::only_added(&name)).then_some(name)
+}
+
+/// The name in a text that starts with a disc ("CD3 - Paris 1937").
+fn after_marker(text: &str) -> Option<String> {
+    own_name(&AFTER.captures(text)?[1])
+}
+
 /// An album's title without the disc it names at its end, and that disc: "Blue (Disc 2)", "Blue [CD2]", "Blue - Disc
 /// Two: Live", "Blue CD 2", "Blue: CD 3 Paris". An edition's words after it stay ("Blue (Disc 2) [Remastered]" is "Blue [Remastered]").
 pub fn without_disc(title: &str) -> Option<(String, u32)> {
+    split_disc(title).map(|(base, disc, _)| (base, disc))
+}
+
+/// The same, with the disc's own name when it has one.
+fn split_disc(title: &str) -> Option<(String, u32, Option<String>)> {
     let mut t = title.trim();
     let mut after: Vec<&str> = vec![];
     let with = |base: &str, after: &[&str]| std::iter::once(base.trim_end()).chain(after.iter().rev().copied()).collect::<Vec<_>>().join(" ");
     loop {
         if let Some(c) = BARE.captures(t).or_else(|| NAMED.captures(t)) {
             let disc = c.get(2).or(c.get(3)).and_then(|n| number_of(&n.as_str().to_lowercase()))?;
-            return Some((with(&c[1], &after), disc));
+            return Some((with(&c[1], &after), disc, c.get(4).and_then(|n| own_name(n.as_str()))));
         }
         let (at, tail) = match t.chars().last()? {
             ')' => t.rfind('(').map(|at| (at, &t[at + 1..t.len() - 1])),
@@ -60,7 +84,7 @@ pub fn without_disc(title: &str) -> Option<(String, u32)> {
             return None;
         }
         if let Some(disc) = marker(tail, true) {
-            return Some((with(&t[..at], &after), disc));
+            return Some((with(&t[..at], &after), disc, after_marker(tail)));
         }
         // Only an edition's words may stand after the disc
         if album_plain(t) == t {
@@ -75,17 +99,17 @@ fn lower(p: &Path) -> String {
     p.to_string_lossy().trim_end_matches(['\\', '/']).to_lowercase()
 }
 
-/// What a song's folder says: the disc it is ("CD1", "Blue (Disc 2)"), and the folder the whole set is in.
-fn folder_of(path: &str) -> (Option<u32>, String) {
-    let Some(dir) = Path::new(path).parent() else { return (None, String::new()) };
+/// What a song's folder says: the disc it is ("CD1", "Blue (Disc 2)") with its own name, and the folder the whole set is in.
+fn folder_of(path: &str) -> (Option<u32>, Option<String>, String) {
+    let Some(dir) = Path::new(path).parent() else { return (None, None, String::new()) };
     let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let above = || dir.parent().map(lower).unwrap_or_default();
     if let Some(disc) = marker(&name, true) {
-        return (Some(disc), above());
+        return (Some(disc), after_marker(&name), above());
     }
-    match without_disc(&name) {
-        Some((base, disc)) => (Some(disc), format!("{}\\{}", above(), base.to_lowercase())),
-        None => (None, lower(dir)),
+    match split_disc(&name) {
+        Some((base, disc, called)) => (Some(disc), called, format!("{}\\{}", above(), base.to_lowercase())),
+        None => (None, None, lower(dir)),
     }
 }
 
@@ -99,6 +123,11 @@ fn set_name(path: &str, roots: &HashSet<String>) -> Option<String> {
         return None;
     }
     set.file_name().map(|n| n.to_string_lossy().into_owned())
+}
+
+/// A folder that is one disc of a set: "CD1", "CD3 - Paris 1937".
+pub fn is_disc_folder(dir: &Path) -> bool {
+    dir.file_name().is_some_and(|n| marker(&n.to_string_lossy(), true).is_some())
 }
 
 /// A folder as it is compared with others, whichever way Windows writes its path.
@@ -141,6 +170,9 @@ struct Song<'a> {
     year: Option<u32>,
     marked: Option<u32>,
     folder: Option<u32>,
+    /// What its album's title and its folder call the disc: "Paris 1937".
+    marked_name: Option<String>,
+    folder_name: Option<String>,
     /// The disc the person said this whole album is, and the one its songs had before that.
     given: Option<u32>,
     auto_disc: Option<u32>,
@@ -170,12 +202,12 @@ fn read<'a>(mut t: LibTrack, album_artist: String, edits: &'a MusicEdits, roots:
         }
     }
     let (tag_album, tag_artist, tag_year) = (t.album.clone(), t.artist.clone(), t.year);
-    let (folder, home) = folder_of(&t.path);
-    let (mut name, mut marked) = match without_disc(&t.album) {
-        Some((base, disc)) => (base, Some(disc)),
+    let (folder, folder_name, home) = folder_of(&t.path);
+    let (mut name, mut marked, marked_name) = match split_disc(&t.album) {
+        Some((base, disc, called)) => (base, Some(disc), called),
         None => match marker(&t.album, false).and_then(|disc| Some((set_name(&t.path, roots)?, disc))) {
-            Some((set, disc)) => (set, Some(disc)),
-            None => (t.album.clone(), None),
+            Some((set, disc)) => (set, Some(disc), after_marker(&t.album)),
+            None => (t.album.clone(), None, None),
         },
     };
     let own = t.id.strip_prefix('t').and_then(|id| id.parse().ok()).and_then(|id: i64| edits.songs.get(&id));
@@ -223,7 +255,7 @@ fn read<'a>(mut t: LibTrack, album_artist: String, edits: &'a MusicEdits, roots:
     t.album = shown_name(of, &name);
     let shown_by = shown_by(of, &by);
     let given = of.and_then(|o| o.get("disc")).and_then(|d| d.parse().ok());
-    Song { given, auto_disc: None, t, by, name, shown_by, raw, tag_album, tag_artist, year: tag_year, marked, folder, home, own, was }
+    Song { given, auto_disc: None, t, by, name, shown_by, raw, tag_album, tag_artist, year: tag_year, marked, folder, marked_name, folder_name, home, own, was }
 }
 
 /// The discs of an album's songs. A disc in the album's title is always the song's ("Blue (Disc 2)", whatever the
@@ -255,6 +287,23 @@ fn discs(songs: &mut [Song]) {
             s.was.insert("disc".into(), text(std::mem::replace(&mut s.t.disc, own_disc)));
         }
     }
+}
+
+/// The discs' own names, by number: what the album's title calls a disc, else what its folder does. A folder's name
+/// counts only for the disc its songs are; a name the discs share, or the album's own, says nothing.
+fn disc_names(songs: &[Song], title: &str) -> BTreeMap<u32, String> {
+    let discs: std::collections::BTreeSet<u32> = songs.iter().filter_map(|s| s.t.disc).collect();
+    let mut out = BTreeMap::new();
+    for disc in &discs {
+        let of = || songs.iter().filter(|s| s.t.disc == Some(*disc));
+        let tags = most(of().filter(|s| s.marked.is_some() && s.marked == s.auto_disc).filter_map(|s| s.marked_name.as_deref()));
+        let name = tags.or_else(|| most(of().filter(|s| s.folder.is_some() && s.folder == s.auto_disc).filter_map(|s| s.folder_name.as_deref())));
+        if let Some(name) = name.filter(|n| name_key(n) != name_key(title)) {
+            out.insert(*disc, name.to_string());
+        }
+    }
+    let one = out.values().map(|n| name_key(n)).collect::<HashSet<_>>().len() == 1;
+    if one && out.len() > 1 { BTreeMap::new() } else { out }
 }
 
 /// The name most of them say, by its words; the first way it is written.
@@ -438,9 +487,10 @@ pub fn group(roots: &[String], audio: Vec<(LibTrack, String)>, edits: &MusicEdit
         }
         let track_ids = one_of_each(&mut songs.iter_mut().map(|s| &mut s.t).collect::<Vec<_>>(), untitled);
         let year = own.get("year").and_then(|y| y.parse().ok()).or_else(|| songs.iter().filter(|s| s.t.copy_of.is_none()).find_map(|s| s.t.year));
+        let disc_names = if untitled { BTreeMap::new() } else { disc_names(&songs, &title) };
         out.sources.insert(id.clone(), songs.iter().map(|s| PathBuf::from(&s.t.path)).collect());
         let said = (title != auto_title || artist != auto_artist).then_some(AlbumSaid { title: auto_title, artist: auto_artist });
-        out.albums.push(LibAlbum { id, key, title, artist, year, track_ids, said, raw, was, own, former, ..Default::default() });
+        out.albums.push(LibAlbum { id, key, title, artist, year, track_ids, said, raw, was, own, former, disc_names, ..Default::default() });
         for s in songs {
             if !s.was.is_empty() {
                 out.was.insert(s.t.id.clone(), s.was);
@@ -482,6 +532,26 @@ mod tests {
         for whole in ["Blue", "Blue (Live)", "Disc 1", "Blue (Vol. 2)", "Italo Disco 2", "Disco 3", "Blue (Deluxe Edition)", "ABCD 2", "Blue (Discography)", "Best of CD 100", "Blue: CD 1999 Sessions", "Blue: Discs of Gold"] {
             assert_eq!(without_disc(whole), None, "{whole}");
         }
+    }
+
+    #[test]
+    fn a_disc_keeps_its_own_name_from_the_tag_or_the_folder() {
+        for (title, name) in [
+            ("Blue: CD 3 Paris 1937", Some("Paris 1937")), ("Blue (Disc 1: The Hits)", Some("The Hits")), ("Blue, Disc Two - Live", Some("Live")), ("Blue (Disc 2) [Remastered]", None),
+            ("Blue (CD 3 of 3)", None), ("Blue (CD 3 of 3: Live)", Some("Live")), ("Blue CD1", None), ("Blue (Disc 2 FLAC)", None), ("Blue (Disc 2 - 1998)", None),
+        ] {
+            assert_eq!(split_disc(title).unwrap().2.as_deref(), name, "{title}");
+        }
+        assert_eq!((after_marker("CD3 - Paris1937").as_deref(), after_marker("CD2_Live_in_Rome").as_deref(), after_marker("CD1")), (Some("Paris1937"), Some("Live in Rome"), None));
+        let names = |g: &Grouped| g.albums.iter().map(|a| a.disc_names.iter().map(|(d, n)| format!("{d} {n}")).collect::<Vec<_>>()).collect::<Vec<_>>();
+        let at = |folder: &str| format!(r"D:\Music\Expo\{folder}\01.mp3");
+        // The tag's name is over the folder's; a disc without one has none
+        let expo = grouped(vec![song("A", "Ella", "Expo CD1", 1, None, &at("CD1")), song("B", "Ella", "Expo CD2", 1, None, &at("CD2 - Live")), song("C", "Ella", "Expo: CD 3 Paris 1937", 1, None, &at("CD3 - Paris1937"))]);
+        assert_eq!(names(&expo), [["2 Live", "3 Paris 1937"]]);
+        // The folder of a disc the songs are not says nothing, nor does the album's own name or one all discs share
+        assert_eq!(names(&grouped(vec![song("A", "Ella", "Expo", 1, Some(1), &at("CD2 - Live")), song("B", "Ella", "Expo", 1, Some(2), &at("CD1 - Studio"))])), [Vec::<String>::new()]);
+        assert_eq!(names(&grouped(vec![song("A", "Ella", "Expo", 1, None, &at("CD1 - Expo")), song("B", "Ella", "Expo", 1, None, &at("CD2 - Rome"))])), [["2 Rome"]]);
+        assert_eq!(names(&grouped(vec![song("A", "Ella", "Expo", 1, None, &at("CD1 - Ella Box")), song("B", "Ella", "Expo", 1, None, &at("CD2 - Ella Box"))])), [Vec::<String>::new()]);
     }
 
     #[test]
