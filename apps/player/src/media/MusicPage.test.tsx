@@ -52,6 +52,20 @@ describe('Music', () => {
     expect(tiles()).toEqual(['Low Tide', 'Polar Nights', strings.music.noAlbum]);
   });
 
+  it('says who an album is by and its year on its tile, not how many songs it has', () => {
+    const dated = (a: LibAlbum, year: number): LibAlbum => ({ ...a, year });
+    // Two albums of exactly one name: their years tell them apart, said once
+    const again = song('Low Tide (live)', 'Marta Vey', 'Low Tide');
+    const [polar, low, ...others] = LIBRARY.albums;
+    render(
+      <PlaybackProvider>
+        <MusicPage library={{ ...LIBRARY, tracks: [...LIBRARY.tracks, again], albums: [polar, dated(low, 1998), dated(album('a9', 'Low Tide', 'Marta Vey', [again]), 2004), ...others] }} />
+      </PlaybackProvider>,
+    );
+    const words = [...document.querySelectorAll('.ps-title-tile')].map((t) => t.textContent?.trim());
+    expect(words).toEqual(['Low Tide Marta Vey 1998', 'Low Tide Marta Vey 2004', 'Polar Nights Aurora Collective', `${strings.music.noAlbum} ${strings.music.variousArtists}`]);
+  });
+
   it('lists the songs, and remembers the view', async () => {
     const user = open();
     await user.click(view(strings.music.views.songs));

@@ -143,6 +143,8 @@ function tellApart(albums: AlbumEntry[]): void {
       let from = Math.max(...close.map((b) => b.common.words));
       // "1" says little alone: "Vol. 1"
       if (from > 0 && from === words.length - 1 && /^\W*(?:\d{1,3}|[ivx]+)\W*$/i.test(words[from])) from -= 1;
+      // "10 ''": the inches stay with their number
+      if (from > 0 && /^['"′″’”]+\W*$/.test(words[from] ?? '') && /\d$/.test(words[from - 1])) from -= 1;
       const rest = words.slice(from).join(' ').replace(/[()[\]{}]/g, ' ').replace(/\s+/g, ' ').replace(/^[\s\-–—:,;·]+|[\s\-–—:,;·]+$/g, '');
       if (rest) entry.apart = rest;
       else if (entry.year && close.some((b) => b.other.entry.year !== entry.year)) entry.apart = String(entry.year);
