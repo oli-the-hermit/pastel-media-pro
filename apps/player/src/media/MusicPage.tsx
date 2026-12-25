@@ -1,15 +1,18 @@
 import { memo, useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes } from 'react';
 import {
-  AlbumPage, BrowseLayout, Button, Card, Combobox, FilterChips, IconButton, IconEdit, IconFile, IconFileImage, IconInfo, IconLayers, IconMusic, IconPlay, IconSearch, IconSettings, IconShuffle, IconUser, LabelsProvider, Menu, Notice,
+  AlbumPage, BrowseLayout, Button, Card, Combobox, FilterChips, IconButton, IconEdit, IconExternal, IconFile, IconFileImage, IconInfo, IconLayers, IconMusic, IconPlay, IconSearch, IconSettings, IconShuffle, IconUser, LabelsProvider, Menu, Notice,
   TitleGrid, TitleHeader, TitleTile, Toolbar, ToolbarSpacer, TrackList, iconButtonClass,
   type ComboboxOption, type MenuItem,
 } from '@pastel-studio/react';
 import { isDesktop } from '@pastel-studio/desktop';
 import { useSettings } from '../settings';
+import { blockedInBigPicture, useBigPicture } from '../shell/bigPicture';
 import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
 import { PageNav } from './PageNav';
 import { Nothing } from './States';
+import { ArtistMatchDialog } from './ArtistDialogs';
+import { albumGroups, artistDetails, artistLookOk, artistReasons, openArtistPage, personLine, useArtistInfo, useArtistNames } from './artistLookup';
 import { AlbumMatchDialog, CreditsDialog, EditionDialog, SongFilesDialog, type AlbumTarget, type CreditsTarget, type EditionTarget, type SongFilesTarget } from './AlbumDialogs';
 import { CompareDialog, type CompareTarget } from './AlbumCompare';
 import { CoverDialog, type CoverTarget } from './CoverDialog';
@@ -19,7 +22,7 @@ import { useMissing } from './missing';
 import { shuffled } from './listing';
 import { toAlbum, toTrack, useCover, useLibraryChanges, useLibraryReads, type LibTrack, type Library } from './library';
 import {
-  MUSIC_SORTS, MUSIC_VIEWS, albumStillOpen, artistId, asLibAlbum, buildMusic, searchMusic, sortAlbums, sortArtists, sortSongs, suggestMusic,
+  MUSIC_SORTS, MUSIC_VIEWS, albumStillOpen, artistId, asLibAlbum, buildMusic, searchMusic, sortAlbums, sortArtists, sortSongs, suggestMusic, withOtherNames,
   type AlbumEntry, type ArtistEntry, type MusicSort, type MusicView,
 } from './music';
 import { albumLookOk, creditLines, firstOf, kindOf, lookupFailure, reasonsOf, searchOf, useAlbumInfo, type AlbumInfo } from './musicLookup';
@@ -94,11 +97,11 @@ const GridAlbum = memo(
   (a, b) => a.current === b.current && a.onPress === b.onPress && sameAlbum(a.album, b.album),
 );
 
-export function AlbumsGrid({ albums, onOpen }: { albums: AlbumEntry[]; onOpen: (id: string) => void }) {
+export function AlbumsGrid({ albums, label = strings.music.albums, onOpen }: { albums: AlbumEntry[]; label?: string; onOpen: (id: string) => void }) {
   const playing = usePlayback().current?.id;
   const press = useLatest(onOpen);
   return (
-    <TitleGrid aria-label={strings.music.albums}>
+    <TitleGrid aria-label={label}>
       {albums.map((a) => (
         <GridAlbum key={a.id} album={a} current={!!playing && a.tracks.some((t) => t.id === playing)} onPress={press} />
       ))}
@@ -363,29 +366,69 @@ export function OpenAlbum({ album, backLabel, onBack, copiesOf = NO_COPIES }: { 
   );
 }
 
-/** An artist's page: who it is, Play and Shuffle, their albums, then their songs that have no album. */
+/**
+ * An artist's page: who it is, with what MusicBrainz says of them once they are surely known (`artistLookup.ts`), Play
+ * and Shuffle, their albums by kind, then their songs that have no album.
+ */
 function OpenArtist({ artist, onOpenAlbum, onBack, onRenamed }: { artist: ArtistEntry; onOpenAlbum: (id: string) => void; onBack: () => void; onRenamed: (name: string) => void }) {
   const playback = usePlayback();
   const [detailing, setDetailing] = useState<MusicEditTarget | null>(null);
+  const [finding, setFinding] = useState<string | null>(null);
+  const [seen, setSeen] = useState(false);
+  const notify = useNotify();
+  const bigPicture = useBigPicture();
+  const info = useArtistInfo(artist.name, useLibraryChanges());
+  const person = info?.person ?? null;
+  const known = person !== null && !info?.look;
   // With the songs of albums too little of which is here, the list is more than "Songs without an album".
   const looseLabel = artist.loose.some((t) => t.album.trim()) ? strings.music.otherSongs : strings.music.noAlbum;
   const albums = useMemo(() => [...artist.albums].sort((a, b) => (a.year ?? 9999) - (b.year ?? 9999) || a.title.localeCompare(b.title)), [artist]);
   const all = useMemo(() => [...albums.flatMap((a) => a.tracks), ...artist.loose], [albums, artist]);
+  // Headings only when there is more than one kind (ux.md §6)
+  const groups = useMemo(() => albumGroups(albums, info?.kinds ?? {}), [albums, info]);
   return (
     <div className="mp-page">
       <PageNav backLabel={strings.music.allArtists} onBack={onBack} />
+      {info?.look && person && !seen ? (
+        <Notice
+          tone="warning"
+          actions={
+            <>
+              <Button size="sm" onClick={() => void artistLookOk(artist.name).then(() => setSeen(true), (e) => notify(lookupFailure(e), 'error'))}>
+                {strings.look.right}
+              </Button>
+              {info.on ? (
+                <Button size="sm" variant="tonal" onClick={() => setFinding(artist.name)}>
+                  {strings.look.find}
+                </Button>
+              ) : undefined}
+            </>
+          }
+        >
+          {strings.artist.unsure(person.name, personLine(person) ?? '', artistReasons(info.reasons).join(', '))}
+        </Notice>
+      ) : undefined}
       <TitleHeader
         title={artistName(artist.name)}
         overline={strings.music.artist}
-        facts={[strings.music.artistFacts(albums.length, artist.songs)]}
+        facts={[...artistDetails(info), strings.music.artistFacts(albums.length, artist.songs)]}
         posterShape="round"
         icon={<IconUser size={48} />}
         toolsLabel={strings.music.artistTools}
         tools={
-          isDesktop() && artist.name && !artist.shared ? (
-            <IconButton surface="overlay" label={strings.edit.details} onClick={() => setDetailing({ kind: 'artist', key: artist.name, name: artist.name })}>
-              <IconEdit size={18} />
-            </IconButton>
+          isDesktop() && artist.name && (!artist.shared || (info && !info.joint)) ? (
+            <>
+              {info && !info.joint ? (
+                <IconButton surface="overlay" label={known ? strings.artist.link : strings.artist.linkFind} onClick={() => setFinding(artist.name)}>
+                  <IconSearch size={18} />
+                </IconButton>
+              ) : undefined}
+              {artist.shared ? undefined : (
+                <IconButton surface="overlay" label={strings.edit.details} onClick={() => setDetailing({ kind: 'artist', key: artist.name, name: artist.name })}>
+                  <IconEdit size={18} />
+                </IconButton>
+              )}
+            </>
           ) : undefined
         }
         actions={
@@ -396,21 +439,30 @@ function OpenArtist({ artist, onOpenAlbum, onBack, onRenamed }: { artist: Artist
             <Button icon={<IconShuffle />} onClick={() => playback.playTracks(shuffled(all), 0)}>
               {strings.music.shuffle}
             </Button>
+            {known && !bigPicture ? (
+              <Button icon={<IconExternal />} onClick={() => void (blockedInBigPicture() || openArtistPage(artist.name).catch((e) => notify(strings.artist.pageFailed(String(e)), 'error')))}>
+                {strings.artist.page}
+              </Button>
+            ) : undefined}
           </>
         }
       />
-      {albums.length > 0 && (
-        <section className="mp-section" aria-label={strings.music.albums}>
-          <h3 className="mp-heading-sm">{strings.music.albums}</h3>
-          <AlbumsGrid albums={albums} onOpen={onOpenAlbum} />
-        </section>
-      )}
+      {groups.map(([group, list]) => {
+        const label = groups.length > 1 ? strings.artist.groups[group] : strings.music.albums;
+        return (
+          <section key={group} className="mp-section" aria-label={label}>
+            <h3 className="mp-heading-sm">{label}</h3>
+            <AlbumsGrid albums={list} label={label} onOpen={onOpenAlbum} />
+          </section>
+        );
+      })}
       {artist.loose.length > 0 && (
         <section className="mp-section" aria-label={looseLabel}>
           <h3 className="mp-heading-sm">{looseLabel}</h3>
           <SongsList songs={artist.loose} label={looseLabel} />
         </section>
       )}
+      <ArtistMatchDialog name={finding} onClose={() => setFinding(null)} />
       <MusicEditDialog target={detailing} onClose={() => setDetailing(null)} onSaved={(words) => onRenamed(words.name)} />
     </div>
   );
@@ -432,7 +484,9 @@ export function MusicPage({ library }: { library: Library }) {
   // The history is only read once something asks for it: the "Recently played" order.
   const history = useHistory(sort === 'played');
   const { albumShare } = useSettings();
-  const index = useMemo(() => buildMusic({ tracks: library.tracks, albums: library.albums }, albumShare), [library.tracks, library.albums, albumShare]);
+  const names = useArtistNames(useLibraryChanges());
+  const built = useMemo(() => buildMusic({ tracks: library.tracks, albums: library.albums }, albumShare), [library.tracks, library.albums, albumShare]);
+  const index = useMemo(() => withOtherNames(built, names), [built, names]);
   const found = useMemo(() => searchMusic(index, query), [index, query]);
   // What comes closest is shown the closest first, whatever the order in use.
   const songs = useMemo(() => (found.close ? found.songs : sortSongs(found.songs, sort, history)), [found, sort, history]);
@@ -444,7 +498,7 @@ export function MusicPage({ library }: { library: Library }) {
       suggestMusic(index, query).map((s) => ({
         id: `${s.kind}:${s.id}`,
         label: s.kind === 'artist' ? artistName(s.label) : s.label,
-        detail: s.detail || undefined,
+        detail: (s.other ? strings.artist.alsoNamed(s.other) : s.detail) || undefined,
         group: strings.music.kinds[s.kind],
         icon: s.kind === 'artist' ? <IconUser size={16} /> : <IconMusic size={16} />,
       })),

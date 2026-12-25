@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Button, EmptyState, IconBell, IconButton, IconCheck, IconFileVideo, IconFolder, IconMusic, IconWarning, ListRow, TextButton, TransferRow } from '@pastel-studio/react';
+import { Button, EmptyState, IconBell, IconButton, IconCheck, IconFileVideo, IconFolder, IconMusic, IconUser, IconWarning, ListRow, TextButton, TransferRow } from '@pastel-studio/react';
 import { clearFinished, dismissJob, isOver, retryJob, stopJob, useJobs, type Job } from '../media/import/api';
 import { jobResult, jobTitle } from '../media/import/jobWords';
 import type { Library } from '../media/library';
@@ -44,8 +44,8 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
 
 /**
  * The notification center (ux.md §6, 2026-12-20): a bell in the top bar with how many things are open. Its panel has
- * the library's work under way (the import queue), what waits for the person (titles and albums whose match is not
- * sure, files that can't be found, work that failed), and the work that is done. The number counts the first two.
+ * the library's work under way (the import queue), what waits for the person (titles, albums and artists whose match is
+ * not sure, files that can't be found, work that failed), and the work that is done. The number counts the first two.
  * Nothing of the library is asked for until a page has read it: never at launch (D16).
  */
 export function Notifications({ library, onReviewFiles, quiet = false }: {
@@ -59,7 +59,7 @@ export function Notifications({ library, onReviewFiles, quiet = false }: {
   const online = useOnline(false);
   const { showStreaming } = useSettings();
   const [places, readPlaces] = usePlaces(library !== null, library);
-  const [look, setLook] = useState<'titles' | 'albums' | null>(null);
+  const [look, setLook] = useState<'titles' | 'albums' | 'artists' | null>(null);
   useJobNotes(jobs, quiet);
   // What wants a look changes with the library.
   useEffect(() => {
@@ -71,9 +71,10 @@ export function Notifications({ library, onReviewFiles, quiet = false }: {
   const done = jobs.filter((j) => isOver(j) && !wentWrong(j));
   const titles = online?.tmdbKey && showStreaming ? online.look : 0;
   const albums = online?.music?.on ? online.music.look : 0;
+  const artists = online?.music?.on ? (online.music.artistLook ?? 0) : 0;
   const lost = places.filter((p) => !p.found).length;
   const missing = places.reduce((n, p) => n + (p.found ? p.missing : 0), 0);
-  const asks = [titles, albums, missing, lost].filter((n) => n > 0).length + wrong.length;
+  const asks = [titles, albums, artists, missing, lost].filter((n) => n > 0).length + wrong.length;
   const open = going.length + asks;
 
   const row = (job: Job) => (
@@ -137,10 +138,11 @@ export function Notifications({ library, onReviewFiles, quiet = false }: {
               {going.length > 0 ? <Group title={words.going}>{going.map(row)}</Group> : undefined}
               {asks > 0 ? (
                 <Group title={words.waiting}>
-                  {titles + albums + missing + lost > 0 ? (
+                  {titles + albums + artists + missing + lost > 0 ? (
                     <div role="list" className="mp-rows" aria-label={words.waiting}>
                       {titles > 0 ? ask(<IconFileVideo size={18} />, strings.look.open(titles), words.lookHint, then(() => setLook('titles'))) : undefined}
                       {albums > 0 ? ask(<IconMusic size={18} />, strings.album.look.open(albums), words.lookHint, then(() => setLook('albums'))) : undefined}
+                      {artists > 0 ? ask(<IconUser size={18} />, strings.artist.look.open(artists), words.lookHint, then(() => setLook('artists'))) : undefined}
                       {lost > 0 ? ask(<IconFolder size={18} />, words.folders(lost), words.missingHint, files) : undefined}
                       {missing > 0 ? ask(<IconWarning size={18} />, words.missing(missing), words.missingHint, files) : undefined}
                     </div>

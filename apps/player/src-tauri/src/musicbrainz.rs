@@ -339,6 +339,66 @@ pub struct Release {
     pub credits: bool,
 }
 
+/// An artist as MusicBrainz knows them (Round U).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+pub struct Artist {
+    pub id: String,
+    pub name: String,
+    /// "Person", "Group", "Orchestra", "Choir", "Character" or "Other".
+    pub kind: Option<String>,
+    /// Two letters ("CA"); the place in words when it is no country ("Vienna").
+    pub country: Option<String>,
+    pub area: Option<String>,
+    /// Born, or founded: "1943-11-07", "1943-11" or "1943".
+    pub begin: Option<String>,
+    pub end: Option<String>,
+    #[serde(default)]
+    pub ended: bool,
+    #[serde(default)]
+    pub genres: Vec<String>,
+    /// Their other names and spellings, thirty at most.
+    #[serde(default)]
+    pub aliases: Vec<String>,
+    /// What tells them from others of that name: "Canadian singer-songwriter".
+    pub about: Option<String>,
+}
+
+/// How many of an artist's other names are kept.
+const NAMES: usize = 30;
+
+fn artist_of(v: &Value) -> Option<Artist> {
+    let name = word(v, "name")?;
+    let mut aliases: Vec<String> = vec![];
+    let sorted = word(v, "sort-name");
+    for a in list(v, "aliases").iter().filter_map(|a| word(a, "name")).chain(sorted) {
+        if aliases.len() < NAMES && a != name && !aliases.contains(&a) {
+            aliases.push(a);
+        }
+    }
+    let life = v.get("life-span");
+    let when = |key: &str| life.and_then(|l| word(l, key));
+    Some(Artist {
+        id: word(v, "id")?,
+        kind: word(v, "type"),
+        country: word(v, "country"),
+        area: v.get("area").and_then(|a| word(a, "name")),
+        begin: when("begin"),
+        end: when("end"),
+        ended: life.and_then(|l| l.get("ended")).and_then(Value::as_bool).unwrap_or(false),
+        genres: genres_of(v),
+        aliases,
+        about: word(v, "disambiguation"),
+        name,
+    })
+}
+
+/// The genres people gave an album or an artist, the most voted first, five at most.
+fn genres_of(v: &Value) -> Vec<String> {
+    let mut genres: Vec<(i64, String)> = list(v, "genres").iter().filter_map(|g| Some((g.get("count").and_then(Value::as_i64).unwrap_or(0), word(g, "name")?))).collect();
+    genres.sort_by(|a, b| b.0.cmp(&a.0));
+    genres.into_iter().take(5).map(|g| g.1).collect()
+}
+
 fn word(v: &Value, key: &str) -> Option<String> {
     v.get(key)?.as_str().map(str::trim).filter(|s| !s.is_empty()).map(String::from)
 }
@@ -547,9 +607,33 @@ impl<'a> Mb<'a> {
     /// The genres people gave an album at MusicBrainz, the most voted first, five at most.
     pub fn genres(&self, album: &str) -> Result<Vec<String>, Failure> {
         let v = self.ask(&format!("release-group/{album}"), &[("inc", "genres")])?;
-        let mut genres: Vec<(i64, String)> = list(&v, "genres").iter().filter_map(|g| Some((g.get("count").and_then(Value::as_i64).unwrap_or(0), word(g, "name")?))).collect();
-        genres.sort_by(|a, b| b.0.cmp(&a.0));
-        Ok(genres.into_iter().take(5).map(|g| g.1).collect())
+        Ok(genres_of(&v))
+    }
+
+    /// Artists by their name or one of their other names; MusicBrainz's best answers first.
+    pub fn search_artist(&self, name: &str, limit: u32) -> Result<Vec<Artist>, Failure> {
+        let query = format!("artist:\"{0}\" OR alias:\"{0}\"", phrase(name));
+        let answer = self.ask("artist/", &[("query", &query), ("limit", &limit.to_string())])?;
+        Ok(list(&answer, "artists").iter().filter_map(artist_of).collect())
+    }
+
+    /// Artists by the words of their names, in any order and with a letter off (`search_words`).
+    pub fn search_artist_words(&self, name: &str, limit: u32) -> Result<Vec<Artist>, Failure> {
+        let words = names::asked(name);
+        if words.is_empty() {
+            return Ok(vec![]);
+        }
+        match self.ask("artist/", &[("query", &any_of("artist", &words)), ("limit", &limit.to_string())]) {
+            Ok(answer) => Ok(list(&answer, "artists").iter().filter_map(artist_of).collect()),
+            Err(Failure::Other(_) | Failure::NotFound) => Ok(vec![]),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// One artist, with their other names and genres.
+    pub fn artist(&self, id: &str) -> Result<Artist, Failure> {
+        let v = self.ask(&format!("artist/{id}"), &[("inc", "aliases+genres")])?;
+        artist_of(&v).ok_or_else(|| Failure::Other("the answer could not be read".into()))
     }
 }
 
