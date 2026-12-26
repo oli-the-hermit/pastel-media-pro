@@ -1246,3 +1246,16 @@ body {
     max-height: 50vh;
   }
 }
+
+/* The web build's log-in page: one card in the middle of the window. */
+.mp-login {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  min-height: 100%;
+  padding: var(--ps-space-16);
+}
+.mp-login-card {
+  box-sizing: border-box;
+  width: min(100%, 24rem);
+}

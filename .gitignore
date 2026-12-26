@@ -5,6 +5,7 @@ documentation/
 # Dependencies and build output
 node_modules/
 dist/
+dist-web/
 target/
 
 # Environment and logs

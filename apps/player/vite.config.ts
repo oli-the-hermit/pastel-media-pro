@@ -10,7 +10,9 @@ import { testMedia } from './test-media';
 const linked = fileURLToPath(new URL('../../node_modules/@pastel-studio/react', import.meta.url));
 const designSystem = fs.existsSync(linked) ? path.resolve(fs.realpathSync(linked), '..', '..') : fileURLToPath(new URL('../../../pastel-studio-theme', import.meta.url));
 
-export default defineConfig({
+// Mode `web` (npm run web:build) is the build a host serves to browsers: it asks for a log-in (src/host/) and goes to
+// its own folder, never into `dist`, which the desktop app embeds.
+export default defineConfig(({ mode }) => ({
   // Relative asset paths, so the bundled UI loads inside the Tauri window.
   base: './',
   // testMedia: the dev server's test library for the web version (dev only).
@@ -24,5 +26,6 @@ export default defineConfig({
     // Dev only: a windowless debug build answers the page's IPC here (src-tauri/src/bridge.rs, src/devBridge.ts).
     proxy: { '/__bridge': { target: `http://127.0.0.1:${process.env.PASTEL_BRIDGE_PORT ?? 3399}`, rewrite: (p) => p.replace(/^\/__bridge/, '') } },
   },
-  build: { outDir: 'dist', emptyOutDir: true, target: 'es2022' },
-});
+  define: { 'import.meta.env.VITE_WEB_HOST': JSON.stringify(mode === 'web' ? '1' : '') },
+  build: { outDir: mode === 'web' ? 'dist-web' : 'dist', emptyOutDir: true, target: 'es2022' },
+}));

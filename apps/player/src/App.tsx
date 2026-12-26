@@ -4,6 +4,8 @@ import {
 } from '@pastel-studio/react';
 import { ImportProvider } from './media/import/ImportFlow';
 import { NoFolders } from './media/LibraryFolders';
+import { HostGate, useSignOut } from './host/HostGate';
+import { isWebHost } from './host/host';
 import { isEmptyLibrary, useLibrary, type Library } from './media/library';
 import { pickFiles, useOpenedFiles } from './media/opened';
 import { PlaybackProvider, usePlayback } from './media/playback';
@@ -94,7 +96,11 @@ function Main({ launchedWithFiles }: { launchedWithFiles: boolean }) {
   const songBar = useSongBar(page, playback.engine.playing);
   // Read the first time a page that shows it opens; never at launch (D16), never for a hidden Streaming tab.
   const library = useLibrary(page === 'music' || page === 'playlists' || (page === 'streaming' && settings.showStreaming));
-  const exit = { label: strings.account.switchProfile, icon: <IconLogOut />, onSelect: () => showToast(strings.account.switchProfileLater, 'info') };
+  // In a browser behind a log-in the menu's last entry leaves the session; profiles are not there yet.
+  const signOut = useSignOut();
+  const exit = signOut
+    ? { label: strings.signIn.signOut, icon: <IconLogOut />, onSelect: async () => void ((await signOut()) || showToast(strings.signIn.signOutFailed, 'error')) }
+    : { label: strings.account.switchProfile, icon: <IconLogOut />, onSelect: () => showToast(strings.account.switchProfileLater, 'info') };
 
   const go = useCallback((key: PageKey) => {
     setPage(key);
@@ -284,11 +290,15 @@ interface AppProps {
   launchedWithFiles?: boolean;
 }
 
-/** The main window: the shared shell from the design system, around the player and the media pages. */
+/**
+ * The main window: the shared shell from the design system, around the player and the media pages. The web build a
+ * host serves asks for a password first.
+ */
 export function App({ launchedWithFiles = false }: AppProps) {
-  return (
+  const app = (
     <PlaybackProvider greet={!launchedWithFiles}>
       <Main launchedWithFiles={launchedWithFiles} />
     </PlaybackProvider>
   );
+  return isWebHost() ? <HostGate>{app}</HostGate> : app;
 }
