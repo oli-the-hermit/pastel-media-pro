@@ -48,7 +48,8 @@ function ask(method: string, target: string, { body, headers }: { body?: string;
   });
 }
 
-const logIn = (password: string, headers?: Record<string, string>) => ask('POST', '/api/login', { body: JSON.stringify({ password }), headers });
+const JSON_TYPE = { 'Content-Type': 'application/json' };
+const logIn = (password: string, headers?: Record<string, string>) => ask('POST', '/api/login', { body: JSON.stringify({ password }), headers: { ...JSON_TYPE, ...headers } });
 const signedIn = async () => ({ Cookie: (await logIn(PASSWORD)).cookie.split(';')[0]! });
 
 describe('the stand-in host', () => {
@@ -63,9 +64,9 @@ describe('the stand-in host', () => {
 
   it('refuses a wrong password, and anything that is not one', async () => {
     expect(await logIn('wrong')).toMatchObject({ status: 401, cookie: '' });
-    expect((await ask('POST', '/api/login', { body: 'not json' })).status).toBe(401);
-    expect((await ask('POST', '/api/login', { body: 'null' })).status).toBe(401);
-    expect((await ask('POST', '/api/login', { body: 'x'.repeat(100_000) })).status).toBe(401);
+    for (const body of ['not json', 'null', 'x'.repeat(100_000)]) {
+      expect((await ask('POST', '/api/login', { body, headers: JSON_TYPE })).status).toBe(401);
+    }
   });
 
   it('gives a session for the right password, which opens the library', async () => {
@@ -78,7 +79,7 @@ describe('the stand-in host', () => {
     expect(library.status).toBe(200);
     expect(JSON.parse(library.text)).toEqual(JSON.parse(fs.readFileSync(LIBRARY, 'utf8')));
     expect((await ask('GET', '/api/anything', { headers })).status).toBe(404);
-    expect((await ask('POST', '/api/login', { headers })).status).toBe(204);
+    expect((await logIn(PASSWORD, headers)).status).toBe(204);
   });
 
   it('marks the cookie Secure when the request came through HTTPS', async () => {
@@ -99,6 +100,25 @@ describe('the stand-in host', () => {
     const statuses = (await Promise.all(Array.from({ length: 12 }, () => logIn('wrong')))).map((r) => r.status);
     expect(statuses.filter((s) => s === 401)).toHaveLength(5);
     expect(statuses.filter((s) => s === 429)).toHaveLength(7);
+  });
+
+  it('answers 403 to a POST from another site’s page, which uses up no tries', async () => {
+    for (let i = 0; i < 6; i++) expect((await logIn('wrong', { Origin: 'https://evil.example' })).status).toBe(403);
+    expect((await logIn(PASSWORD, { Origin: 'null' })).status).toBe(403);
+    expect((await logIn(PASSWORD, { Origin: `http://${HOST}:1` })).status).toBe(403);
+    const headers = await signedIn();
+    expect((await ask('POST', '/api/logout', { headers: { ...headers, Origin: 'https://evil.example' } })).status).toBe(403);
+    expect((await ask('GET', '/api/session', { headers })).status).toBe(200);
+    expect((await logIn(PASSWORD, { Origin: `http://${HOST}:${port}` })).status).toBe(204);
+  });
+
+  it('answers 415 to a log-in that is not sent as JSON, which uses up no tries', async () => {
+    const body = JSON.stringify({ password: PASSWORD });
+    for (const type of ['text/plain', 'application/x-www-form-urlencoded', 'text/plain;application/json', '']) {
+      for (let i = 0; i < 2; i++) expect((await ask('POST', '/api/login', { body, headers: { 'Content-Type': type } })).status, type).toBe(415);
+    }
+    expect((await ask('POST', '/api/login', { body })).status).toBe(415);
+    expect((await ask('POST', '/api/login', { body, headers: { 'Content-Type': 'Application/JSON; charset=utf-8' } })).status).toBe(204);
   });
 
   it('ends the session at sign-out', async () => {

@@ -54,6 +54,16 @@ export function createHost({ password, root, library, now = Date.now }: HostOpti
     res.end(body);
   };
 
+  /** Whether a browser says the request comes from another site's page. Requests without an Origin are not from one. */
+  const fromElsewhere = ({ headers }: IncomingMessage) => {
+    if (headers.origin === undefined) return false;
+    try {
+      return new URL(headers.origin).host !== headers.host?.toLowerCase();
+    } catch {
+      return true;
+    }
+  };
+
   /** The password a log-in sent; empty for anything that is not one. */
   async function sentPassword(req: IncomingMessage): Promise<string> {
     let body = '';
@@ -86,8 +96,13 @@ export function createHost({ password, root, library, now = Date.now }: HostOpti
   }
 
   async function api(req: IncomingMessage, res: ServerResponse, route: string) {
+    // Another site's page must not try passwords, nor use up the tries. A form can't send JSON without being asked first.
+    if (req.method === 'POST' && fromElsewhere(req)) return answer(res, 403);
     const session = sessionOf(req);
-    if (route === 'POST /api/login') return session ? answer(res, 204) : logIn(req, res);
+    if (route === 'POST /api/login') {
+      if (req.headers['content-type']?.split(';')[0]!.trim().toLowerCase() !== 'application/json') return answer(res, 415);
+      return session ? answer(res, 204) : logIn(req, res);
+    }
     if (route === 'POST /api/logout') {
       if (session) sessions.delete(session);
       res.setHeader('Set-Cookie', cookie(req, '', '; Max-Age=0'));
