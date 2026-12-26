@@ -1,12 +1,13 @@
 /**
- * The library: in the desktop app, what the import put in `library.db` (Rust `library.rs`, `import.rs`); in the
- * browser, the dev server's test folder (`apps/player/test-media.ts`, the same grouping, files as URLs). It is read
- * the first time a page needs it, never at launch, so opening a file stays instant (D16), and again after an import,
- * a rescan or a removed folder changes it.
+ * The library: in the desktop app, what the import put in `library.db` (Rust `library.rs`, `import.rs`); in the web
+ * build, what its host sends (`host/host.ts`); on the dev server, its test folder (`apps/player/test-media.ts`, the
+ * same grouping, files as URLs). It is read the first time a page needs it, never at launch, so opening a file stays
+ * instant (D16), and again after an import, a rescan or a removed folder changes it.
  */
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { Album, Track } from '@pastel-studio/react';
 import { isDesktop } from '@pastel-studio/desktop';
+import { fetchHostLibrary, isWebHost } from '../host/host';
 import { perf } from '../perf';
 import { strings } from '../strings';
 import { tileStepNow, useTileStep } from './pictureStep';
@@ -244,12 +245,21 @@ const WEB_TEST_MEDIA = !!import.meta.env.VITE_TEST_MEDIA;
 
 const webCovers = new Map<string, string>();
 
+function keepWebCovers(lib: Library): Library {
+  for (const a of lib.albums) if (a.cover) webCovers.set(a.id, a.cover);
+  return lib;
+}
+
 async function fetchWebLibrary(): Promise<Library> {
   const res = await fetch('/__test-media/library.json');
   if (!res.ok) return EMPTY_LIBRARY;
-  const lib = (await res.json()) as Library;
-  for (const a of lib.albums) if (a.cover) webCovers.set(a.id, a.cover);
-  return lib;
+  return keepWebCovers((await res.json()) as Library);
+}
+
+/** The web build's library; empty when the session is gone (the log-in page is already on its way back). */
+async function fetchFromHost(): Promise<Library> {
+  const lib = (await fetchHostLibrary()) as Library | undefined;
+  return lib ? keepWebCovers(lib) : EMPTY_LIBRARY;
 }
 
 // The library is read again after it changes: every hook that shows it follows.
@@ -283,7 +293,7 @@ export function useLibraryVersion(): number {
  * change; `null` until it has been read once.
  */
 export function useLibrary(needed: boolean): Library | null {
-  const source = isDesktop() ? 'desktop' : WEB_TEST_MEDIA ? 'web' : 'none';
+  const source = isDesktop() ? 'desktop' : isWebHost() ? 'host' : WEB_TEST_MEDIA ? 'web' : 'none';
   const [library, setLibrary] = useState<Library | null>(source === 'none' ? EMPTY_LIBRARY : null);
   const [asked, setAsked] = useState(false);
   const [seen, setSeen] = useState(version);
@@ -317,6 +327,7 @@ export function useLibrary(needed: boolean): Library | null {
       );
     }
     else if (source === 'web') fetchWebLibrary().then(show, () => show(EMPTY_LIBRARY));
+    else if (source === 'host') fetchFromHost().then(show, () => show(EMPTY_LIBRARY));
     else setLibrary(EMPTY_LIBRARY);
     return () => {
       alive = false;
