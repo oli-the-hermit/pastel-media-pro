@@ -135,4 +135,5 @@ function main() {
   createHost({ password: password!, root, library }).listen(port, HOST, () => console.log(`Stand-in host on http://${HOST}:${port}`));
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();
+// Run by itself, not imported by its test (through a linked folder too, hence the real path).
+if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))) main();
