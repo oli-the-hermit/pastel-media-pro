@@ -78,6 +78,14 @@ pub fn receive_launch(app: &AppHandle) {
     app.state::<Tv>().inner.lock().unwrap().asked = asked_in(&args);
 }
 
+/// The window opens again in an app that went on without it, or was closed there (host mode): not in Big Picture,
+/// and with a launch's asking for it to tell the page.
+pub fn begin(app: &AppHandle, asked: bool) {
+    let tv = app.state::<Tv>();
+    let mut inner = tv.inner.lock().unwrap();
+    (inner.on, inner.asked, inner.fitted) = (false, asked, None);
+}
+
 /// A launch asked for Big Picture while the app runs: the window comes forward and the page is told.
 pub fn ask(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {

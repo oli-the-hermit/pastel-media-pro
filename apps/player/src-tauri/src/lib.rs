@@ -1,4 +1,4 @@
-use tauri::{DragDropEvent, Manager, WindowEvent};
+use tauri::{DragDropEvent, Manager, RunEvent, WindowEvent};
 
 mod albums;
 #[cfg(debug_assertions)]
@@ -19,6 +19,7 @@ pub mod filters;
 pub mod frames;
 mod formats;
 pub mod history;
+mod host;
 pub mod playlists;
 pub mod import;
 pub mod library;
@@ -62,7 +63,10 @@ pub mod work;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     perf::born();
-    let context = tauri::generate_context!();
+    let mut context = tauri::generate_context!();
+    // Host mode (host/): no window is made, for a launch that starts it or one that stops it.
+    let asked = host::asked_in(&std::env::args().collect::<Vec<_>>());
+    let launch = asked.map(|asked| (asked, host::Launch::take(&mut context)));
     // A launch that only asks for Big Picture while the app already runs: it asks that app, and stays until it
     // closes (tv.rs), so what started it for a TV does not take the app for closed.
     #[cfg(windows)]
@@ -76,12 +80,17 @@ pub fn run() {
     // First, so a second launch hands its files over and exits before anything else starts (spike S4).
     #[cfg(desktop)]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
-        open::receive(app, open::paths_from_args(&args, std::path::Path::new(&cwd)));
+        if host::relayed(app, &args) {
+            return;
+        }
+        let paths = open::paths_from_args(&args, std::path::Path::new(&cwd));
+        host::show_window(app, &args, !paths.is_empty());
+        open::receive(app, paths);
         if tv::asked_in(&args) {
             tv::ask(app);
         }
     }));
-    builder
+    let app = builder
         .plugin(tauri_plugin_dialog::init())
         // Pictures of the cache, by their hash: the window's address for them. Off the window's thread.
         .register_asynchronous_uri_scheme_protocol(art::SCHEME, |ctx, request, responder| {
@@ -117,6 +126,7 @@ pub fn run() {
         .manage(wake::Wake::default())
         .manage(tv::Tv::default())
         .manage(privacy::Privacy::default())
+        .manage(host::Hosting::default())
         .setup(|app| {
             // Where library.db lives; it is opened on the library's first use, not now (D16).
             if let Ok(dir) = app.path().app_data_dir() {
@@ -125,6 +135,11 @@ pub fn run() {
             // One budget for the work behind the pages: frames, the timeline's sheets, what is in a file, imports.
             let handle = app.handle().clone();
             app.manage(work::Scheduler::new(work::Budget::of_this_machine(), move || engine::playing(&handle)));
+            // The host has no window, and so no player: the engine starts with the window, if one is opened.
+            if let Some((host::Asked::Start, launch)) = launch {
+                host::start(app.handle(), launch);
+                return Ok(());
+            }
             // A debug build checked from a browser: no window, an engine that shows nothing; the page's IPC comes over localhost.
             #[cfg(debug_assertions)]
             if bridge::start(app.handle()) {
@@ -149,12 +164,29 @@ pub fn run() {
                     open::receive(window.app_handle(), paths.clone());
                 }
                 // The mini player only mirrors the main window, so closing main quits.
-                WindowEvent::Destroyed => window.app_handle().exit(0),
+                // The host goes on without it.
+                WindowEvent::Destroyed => {
+                    if !host::window_closed(window.app_handle()) {
+                        window.app_handle().exit(0);
+                    }
+                }
                 _ => {}
             }
         })
-        .run(context)
+        .build(context)
         .expect("error while running the Pastel Media Pro desktop app");
+    // A host that runs was told by now (the single-instance plugin, which then ended this launch). None does.
+    if asked == Some(host::Asked::Stop) {
+        return;
+    }
+    app.run(|app, event| {
+        // With no code it is the last window that closed, which does not end the host.
+        if let RunEvent::ExitRequested { code: None, api, .. } = event {
+            if host::is_on(app) {
+                api.prevent_exit();
+            }
+        }
+    });
 }
 
 /// The commands the window may call.

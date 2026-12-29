@@ -464,14 +464,19 @@ pub async fn privacy_unlock(app: AppHandle, pin: String) -> Result<Choices, Stri
     choices(&app, &conn).map_err(|e| e.to_string())
 }
 
+/// Shuts the choices and hides what was shown for now, as a closed app does.
+pub fn shut(app: &AppHandle) {
+    let state = app.state::<Privacy>();
+    state.open.store(false, Ordering::SeqCst);
+    state.shown.store(false, Ordering::SeqCst);
+    changed(app);
+}
+
 /// Shuts the choices again and hides what was shown for now.
 #[tauri::command]
 pub async fn privacy_lock(app: AppHandle) -> Result<Choices, String> {
     library::ensure_ready(&app)?;
-    let state = app.state::<Privacy>();
-    state.open.store(false, Ordering::SeqCst);
-    state.shown.store(false, Ordering::SeqCst);
-    changed(&app);
+    shut(&app);
     let db = app.state::<Db>();
     let conn = db.conn()?;
     choices(&app, &conn).map_err(|e| e.to_string())

@@ -48,10 +48,28 @@ into `lib/`.
 | `npm run desktop:test-build` | A debug desktop build under its own identifier, so it never touches the installed app's data |
 | `npm run desktop:build` | The Windows installer (NSIS), with libmpv bundled. It first checks `lib/libmpv-2.dll` is the pinned LGPL build and that the third-party notices are up to date |
 | `npm run desktop:build:test-installer` | An installer for testing, "Pastel Media Pro Test": its own identifier and data, libmpv bundled |
+| `npm run web:build` | The page a host serves to browsers, into `apps/player/dist-web` |
 | `npm run check` | Types, ESLint, Stylelint, the tests and a production build |
 | `npm run notices` | Regenerates the third-party notices the app shows in About ([docs/third-party.md](docs/third-party.md)) |
 | `npm run visual:capture` | A screenshot of every view of the shell in both themes; `visual:diff` compares them with the baseline. Run `npm run visual:install` once first: it puts Playwright's Chromium in `node_modules` |
 | `npm run corpus` | Generates a synthetic media test corpus into `corpus/` with ffmpeg |
+
+### The app in a browser (host mode, in the making)
+
+`pastel-media-pro --host` starts the app with no window and answers a browser on the same computer, at
+http://127.0.0.1:3320, with the library to look at behind a log-in. Nothing plays there yet, hidden titles are
+left out and no file path is sent. It needs the page's files (`npm run web:build`) and these variables:
+
+| Variable | What it is |
+|---|---|
+| `PASTEL_HOST_PASSWORD` | The password the log-in page asks for. Without it the host does not start |
+| `PASTEL_HOST_PAGE` | The folder of the page's files (`apps/player/dist-web`); without it, a `web` folder beside the app |
+| `PASTEL_HOST_PORT` | Another port than 3320 |
+| `PASTEL_HOST_NAMES` | Other names it may be asked by, comma-separated: the one Tailscale Serve gives it |
+
+Starting the app as usual while it hosts opens its window, and closing that window leaves the host running;
+`pastel-media-pro --host-stop` ends it. It writes what it does to `host.log`, beside the library in the app's data
+folder.
 
 `.github/workflows/check.yml` runs `npm run check` and the Rust tests on Windows for every push
 and pull request, with the design system's `main` checked out beside the app.

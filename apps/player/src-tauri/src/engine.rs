@@ -202,10 +202,10 @@ pub(crate) mod mpv {
         }
 
         /// Reads mpv's events on a thread of its own (the only reader, as mpv requires) and reports each file that
-        /// ended in an error, with mpv's reason ("unrecognized file format", "loading failed"…). The handle outlives
-        /// the thread: the engine is never destroyed while the app runs.
+        /// ended in an error, with mpv's reason ("unrecognized file format", "loading failed"…). The thread ends when
+        /// mpv shuts down; the engine must not be freed before that (`end`).
         /// `on_event` hears every event's number (the steps of a file's start, for `perf.rs`).
-        pub fn watch_errors(&self, on_error: impl Fn(String) + Send + 'static, on_event: impl Fn(c_int) + Send + 'static) {
+        pub fn watch_errors(&self, on_error: impl Fn(String) + Send + 'static, on_event: impl Fn(c_int) + Send + 'static) -> std::thread::JoinHandle<()> {
             let (h, wait, describe) = (self.h as usize, self.wait_event, self.error_string);
             std::thread::spawn(move || loop {
                 let e = unsafe { &*wait(h as *mut c_void, -1.0) };
@@ -220,7 +220,17 @@ pub(crate) mod mpv {
                     }
                     _ => {}
                 }
-            });
+            })
+        }
+
+        /// Ends an engine whose events a thread reads (`watch_errors`): told to quit, and freed once that thread has
+        /// heard it and ended.
+        pub fn end(self, watcher: Option<std::thread::JoinHandle<()>>) {
+            self.cmd(&["quit"]);
+            if let Some(watcher) = watcher {
+                let _ = watcher.join();
+            }
+            self.close();
         }
 
         /// Waits for the file that was loaded to end, reading mpv's events on this thread: only for an engine nothing
@@ -403,7 +413,7 @@ pub(crate) mod mpv {
             Ok(count)
         }
 
-        /// Ends the engine and frees it. Never for the player's engine: its event thread lives as long as the app.
+        /// Ends the engine and frees it. For the player's engine `end`: another thread reads its events.
         pub fn close(self) {
             unsafe { (self.terminate)(self.h) };
         }
@@ -475,6 +485,9 @@ pub(crate) mod mpv {
 pub struct Engine {
     #[cfg(windows)]
     mpv: Mutex<Option<mpv::Mpv>>,
+    /// The thread that reads its events.
+    #[cfg(windows)]
+    watcher: Mutex<Option<std::thread::JoinHandle<()>>>,
     #[cfg(not(windows))]
     mpv: Mutex<Option<()>>,
     error: Mutex<Option<String>>,
@@ -647,13 +660,14 @@ fn ensure(app: &AppHandle, engine: &Engine) -> Result<(), String> {
     let mpv = mpv::Mpv::new(&dll, mpv::Output::Window(hwnd))?;
     let (last, failed) = (engine.last_path.clone(), engine.load_error.clone());
     let marks = app.clone();
-    mpv.watch_errors(
+    let watcher = mpv.watch_errors(
         move |reason| {
             let mut slot = failed.lock().unwrap();
             *slot = Some(next_load_error(slot.as_ref(), last.lock().unwrap().clone(), reason));
         },
         move |id| on_event(&marks, id),
     );
+    *engine.watcher.lock().unwrap() = Some(watcher);
     *slot = Some(mpv);
     Ok(())
 }
@@ -734,6 +748,27 @@ pub fn start(app: &AppHandle) {
     #[cfg(not(windows))]
     {
         let _ = app;
+    }
+}
+
+/// Takes the player's engine away: its window was closed and the app goes on (host mode), so the next window gets one
+/// of its own (`start`). What is left to do ends the engine, and may take a moment.
+pub fn take(app: &AppHandle) -> impl FnOnce() + Send {
+    let engine = app.state::<Engine>();
+    let mpv = engine.mpv.lock().unwrap().take();
+    *engine.error.lock().unwrap() = None;
+    engine.last_path.lock().unwrap().clear();
+    *engine.load_error.lock().unwrap() = None;
+    *engine.key_frame_start.lock().unwrap() = None;
+    #[cfg(windows)]
+    let watcher = engine.watcher.lock().unwrap().take();
+    move || {
+        #[cfg(windows)]
+        if let Some(mpv) = mpv {
+            mpv.end(watcher);
+        }
+        #[cfg(not(windows))]
+        let _ = mpv;
     }
 }
 
