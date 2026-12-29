@@ -1265,17 +1265,14 @@ fn fill_places(conn: &Connection, lib: &mut Library) {
 
 /// Albums that were matched with the same album of MusicBrainz's are one album (ux.md §6, revision 2026-12-11):
 /// the one with the most songs takes the others' songs, one of each. Only matches that are sure; the songs
-/// without an album are never part of it.
+/// without an album are never part of it. So are those the person joined, and not those they said are two
+/// (`album_pairs.rs`).
 fn merge_matched(conn: &Connection, lib: &mut Library, sources: &mut HashMap<String, Vec<PathBuf>>) {
     let groups = crate::music_lookup::sure_groups(conn);
-    let mut same: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
-    for (i, a) in lib.albums.iter().enumerate().filter(|(_, a)| !a.title.trim().is_empty()) {
-        if let Some(group) = groups.get(&a.key) {
-            same.entry(group.as_str()).or_default().push(i);
-        }
-    }
+    let keys: Vec<(usize, &str)> = lib.albums.iter().enumerate().filter(|(_, a)| !a.title.trim().is_empty()).map(|(i, a)| (i, a.key.as_str())).collect();
+    let same = crate::album_pairs::sets(&keys, &groups, &crate::album_pairs::said(conn));
     let mut gone: HashSet<usize> = HashSet::new();
-    for mut list in same.into_values().filter(|l| l.len() > 1) {
+    for mut list in same {
         list.sort_by_key(|i| (std::cmp::Reverse(lib.albums[*i].track_ids.len()), *i));
         let (into, rest) = (list[0], &list[1..]);
         let shown: HashSet<String> = list.iter().flat_map(|i| lib.albums[*i].track_ids.iter().cloned()).collect();

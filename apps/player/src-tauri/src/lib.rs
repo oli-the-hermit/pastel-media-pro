@@ -4,6 +4,7 @@ mod albums;
 #[cfg(debug_assertions)]
 mod bridge;
 mod album_covers;
+mod album_pairs;
 mod artist_lookup;
 mod artist_work;
 pub mod art;
@@ -276,6 +277,10 @@ fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 
         music_work::music_set_edition,
         music_work::music_look_list,
         music_work::music_look_ok,
+        album_pairs::music_album_alike,
+        album_pairs::music_album_join,
+        album_pairs::music_album_part,
+        album_pairs::music_album_two,
         music_work::music_compare,
         music_work::music_found_cover,
         artist_work::music_artist,

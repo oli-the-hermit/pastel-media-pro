@@ -2,11 +2,12 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { defaultLabels } from '@pastel-studio/react';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { NotifyContext } from '../shell/notify';
 import { strings } from '../strings';
 import { EMPTY_LIBRARY, libraryChanged, type LibAlbum, type LibTrack, type Library } from './library';
 import { MusicPage } from './MusicPage';
 import type { CoverChoices } from './albumCovers';
-import { editionLine, firstOf, kindOf, searchOf, type AlbumCandidate, type AlbumInfo, type AlbumLook, type Compared, type Edition } from './musicLookup';
+import { editionLine, firstOf, kindOf, searchOf, type AlbumCandidate, type AlbumInfo, type AlbumLook, type AlikeAlbums, type Compared, type Edition } from './musicLookup';
 import { resetOnline, type MusicStatus, type OnlineStatus } from './online';
 import { OnlineSettings } from './OnlineSettings';
 import { PlaybackProvider } from './playback';
@@ -48,6 +49,7 @@ const MUSIC_ON: MusicStatus = { on: true, places: [{ id: 1, path: 'D:\\Music', e
 let info: AlbumInfo = NOTHING;
 let music: MusicStatus = MUSIC_OFF;
 let looks: AlbumLook[] = [];
+let alike: AlikeAlbums[] = [];
 const status = (): OnlineStatus => ({ tmdbKey: false, omdbKey: false, language: 'en-US', places: [], matched: 0, unmatched: 0, look: 0, waiting: 0, trouble: null, albumCovers: false, music });
 
 let covers: CoverChoices = COVERS;
@@ -85,6 +87,13 @@ const invoke = vi.fn(async (cmd?: string, args?: Record<string, unknown>): Promi
       return { hash: 'made-online', width: 500, height: 500, at: null, tone: null };
     case 'music_look_list':
       return looks;
+    case 'music_album_alike':
+      return alike;
+    case 'music_album_join':
+    case 'music_album_two':
+      if (refused) throw 'no answer';
+      alike = alike.filter((p) => p.from.key !== args?.a);
+      return null;
     case 'music_look_ok':
       looks = looks.filter((l) => l.key !== args?.key);
       return null;
@@ -107,6 +116,7 @@ beforeEach(() => {
   info = NOTHING;
   music = MUSIC_OFF;
   looks = [];
+  alike = [];
   covers = COVERS;
   resetOnline();
 });
@@ -442,6 +452,45 @@ describe('Settings → Online → Music', () => {
     // The one with no match: "Find it…" searches for what it is called here
     await user.click(within(within(left).getByRole('listitem')).getByRole('button', { name: strings.look.find }));
     await waitFor(() => expect(asked('music_search')).toEqual([{ title: 'Demos', artist: '' }]));
+  });
+
+  it('points out two albums that may be one, to join right there or to keep as two', async () => {
+    music = MUSIC_ON;
+    const side = (key: string, title: string, songs: number) => ({ key, albumId: key, title, artist: 'Joni Mitchell', year: null, songs });
+    const pair = (n: number): AlikeAlbums => ({ from: side(`lp${n}`, `Blue ${n} LP`, 9), to: side(`cd${n}`, `Blue ${n}`, 10), shared: 8 });
+    alike = [pair(1), pair(2)];
+    looks = [LOOK];
+    const notify = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <NotifyContext.Provider value={notify}>
+        <OnlineSettings />
+      </NotifyContext.Provider>,
+    );
+    await user.click(await screen.findByRole('button', { name: a.look.open(1) }));
+    const rows = () => within(screen.getByRole('list', { name: a.look.same })).getAllByRole('listitem');
+    await screen.findByRole('list', { name: a.look.same });
+    expect(rows()).toHaveLength(2);
+    // What was there before stands under them
+    expect(within(screen.getByRole('list', { name: a.look.others })).getAllByRole('listitem')).toHaveLength(1);
+    expect(within(rows()[0]).getByText(a.look.pair('Blue 1 LP', 'Blue 1'))).toBeTruthy();
+    expect(within(rows()[0]).getByText(a.look.shared(8, 9))).toBeTruthy();
+    // A refusal is said, and the pair stays
+    refused = true;
+    await user.click(within(rows()[0]).getByRole('button', { name: a.look.join }));
+    expect((await screen.findByRole('alert')).textContent).toBe(strings.match.failed('no answer'));
+    expect(rows()).toHaveLength(2);
+    refused = false;
+    await user.click(within(rows()[0]).getByRole('button', { name: a.look.join }));
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    expect(asked('music_album_join').at(-1)).toEqual({ a: 'lp1', b: 'cd1' });
+    const [said, , more] = notify.mock.calls[0] as [string, string, { action: { onClick: () => void } }];
+    expect(said).toBe(a.look.joined('Blue 1'));
+    more.action.onClick();
+    await waitFor(() => expect(asked('music_album_part')).toEqual([{ a: 'lp1', b: 'cd1' }]));
+    await user.click(within(rows()[0]).getByRole('button', { name: a.look.two }));
+    await waitFor(() => expect(screen.queryByRole('list', { name: a.look.same })).toBeNull());
+    expect(asked('music_album_two')).toEqual([{ a: 'lp2', b: 'cd2' }]);
   });
 
   it('goes through the albums that wait with the arrow keys, and Enter confirms the one that is shown', async () => {

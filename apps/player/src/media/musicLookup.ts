@@ -129,6 +129,23 @@ export interface AlbumLook {
   reasons: string[];
 }
 
+/** One of two albums that are probably one. */
+export interface AlikeSide {
+  key: string;
+  /** Its id here, for its cover. */
+  albumId: string;
+  title: string;
+  artist: string;
+  year: number | null;
+  songs: number;
+}
+/** Two albums the app did not make one by itself: joined, `to` takes the songs of `from`. `shared`: songs both have. */
+export interface AlikeAlbums {
+  from: AlikeSide;
+  to: AlikeSide;
+  shared: number;
+}
+
 /** One of two albums that are held side by side. */
 export interface ComparedSide {
   title: string;
@@ -181,6 +198,12 @@ export const setAlbumEdition = (key: string, release: string | null) => invoke<v
 export const albumLookList = () => invoke<AlbumLook[]>('music_look_list');
 /** It is right as it is, or has no match and needs none. */
 export const albumLookOk = (key: string) => invoke<void>('music_look_ok', { key }).then(() => refreshOnline());
+
+export const albumsAlike = () => invoke<AlikeAlbums[] | null>('music_album_alike').then((pairs) => pairs ?? []);
+/** One album from now on, until it is taken back (`partAlbums`). */
+export const joinAlbums = (a: string, b: string) => invoke<void>('music_album_join', { a, b }).then(() => refreshOnline());
+export const partAlbums = (a: string, b: string) => invoke<void>('music_album_part', { a, b }).then(() => refreshOnline());
+export const albumsAreTwo = (a: string, b: string) => invoke<void>('music_album_two', { a, b }).then(() => refreshOnline());
 
 /** Nothing for an album that was taken for none. */
 export const compareAlbum = (key: string) => invoke<Compared | null>('music_compare', { key });

@@ -684,8 +684,8 @@ body {
   overflow: auto;
 }
 
-/* Two lists under each other: the artists that are not sure, and the names that may be one. */
-.mp-artist-looks {
+/* Two lists under each other: what is not sure, and the artists or albums that may be one. */
+.mp-look-parts {
   display: flex;
   flex-direction: column;
   gap: var(--ps-space-24);
@@ -697,7 +697,7 @@ body {
   font-size: var(--ps-font-size-xs);
 }
 
-.mp-artist-looks .mp-heading-sm {
+.mp-look-parts .mp-heading-sm {
   margin-block-end: var(--ps-space-8);
 }
 

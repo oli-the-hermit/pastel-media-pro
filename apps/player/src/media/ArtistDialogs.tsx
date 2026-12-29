@@ -121,7 +121,7 @@ export function ArtistLookDialog({ open, onClose }: { open: boolean; onClose: ()
           ) : unsure.length + alike.length === 0 ? (
             <EmptyState size="sm" icon={<IconCheck />} title={strings.look.done} />
           ) : (
-            <div className="mp-look-list mp-artist-looks">
+            <div className="mp-look-list mp-look-parts">
               {unsure.length > 0 ? (
                 <section>
                   <h3 className="mp-heading-sm">{words.look.unsure}</h3>
