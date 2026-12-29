@@ -4,7 +4,8 @@
 //! - `--big-picture` on the command line at a cold start (`tv_state` tells the page once);
 //! - `--big-picture` on a launch while the app already runs: the page is told with the `tv://enter` event. On
 //!   Windows that second launch does not end at once: it stays until the app closes (`waiting`), because a program
-//!   that starts the app for a TV (Sunshine) takes the end of what it started for the end of the app.
+//!   that starts the app for a TV (Sunshine) takes the end of what it started for the end of the app. In an app
+//!   that hosts (`host`), that launch opens the window, and stays until the window closes: the app itself goes on.
 //!
 //! The video is a child of the window (engine.rs) and its place is given as shares of the window, so it follows.
 
@@ -28,6 +29,9 @@ type Screen = (i32, i32, u32, u32);
 #[derive(Default)]
 pub struct Tv {
     inner: Mutex<Inner>,
+    /// Lets the launches that wait go (`waiting::keep`).
+    #[cfg(windows)]
+    let_go: Mutex<Option<std::sync::mpsc::Sender<()>>>,
 }
 
 #[derive(Default)]
@@ -76,6 +80,25 @@ pub fn is_on(app: &AppHandle) -> bool {
 pub fn receive_launch(app: &AppHandle) {
     let args: Vec<String> = std::env::args().collect();
     app.state::<Tv>().inner.lock().unwrap().asked = asked_in(&args);
+}
+
+/// The window opens again in an app that went on without it, or was closed there (host mode): not in Big Picture,
+/// and with a launch's asking for it to tell the page.
+pub fn begin(app: &AppHandle, asked: bool) {
+    let tv = app.state::<Tv>();
+    let mut inner = tv.inner.lock().unwrap();
+    (inner.on, inner.asked, inner.fitted) = (false, asked, None);
+}
+
+/// The window is gone and the app goes on without it (host mode): the launches that asked for Big Picture and wait
+/// (`waiting`) end, as they do when the app closes.
+pub fn window_gone(app: &AppHandle) {
+    #[cfg(windows)]
+    if let Some(let_go) = &*app.state::<Tv>().let_go.lock().unwrap() {
+        let _ = let_go.send(());
+    }
+    #[cfg(not(windows))]
+    let _ = app;
 }
 
 /// A launch asked for Big Picture while the app runs: the window comes forward and the page is told.
@@ -218,10 +241,13 @@ pub async fn tv_set(app: AppHandle, on: bool, size: u32) -> Result<TvState, Stri
 
 /// Windows: a launch with `--big-picture` while the app runs asks the running app and then stays until that app
 /// closes. Two named things of the system carry it, both with the app's identifier in their names, so a test build
-/// and the installed app never meet: a mutex the running app holds for as long as it lives, and an event that asks.
+/// and the installed app never meet: a mutex the running app holds for as long as it lives (or, while it hosts, lets
+/// go of for a moment as its window closes), and an event that asks.
 #[cfg(windows)]
 pub mod waiting {
     use std::ffi::c_void;
+    use std::sync::mpsc::{channel, Receiver};
+    use tauri::Manager;
     use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::System::Threading::{CreateEventW, CreateMutexW, OpenEventW, OpenMutexW, ReleaseMutex, SetEvent, WaitForSingleObject, INFINITE};
 
@@ -245,6 +271,25 @@ pub mod waiting {
     /// Takes the mutex and keeps it until the thread that called ends. Returns the handle, or null.
     pub fn take(name: &str) -> *mut c_void {
         unsafe { CreateMutexW(std::ptr::null(), 1, wide(name).as_ptr()) }
+    }
+
+    /// Holds the mutex on this thread for as long as the app lives. At each `let_go` whoever waits for it gets it,
+    /// one after the other, and then it is taken back, for those who come later.
+    pub fn keep(name: &str, let_go: Receiver<()>) {
+        let mutex = take(name);
+        if mutex.is_null() {
+            return;
+        }
+        for () in let_go {
+            unsafe {
+                ReleaseMutex(mutex);
+                WaitForSingleObject(mutex, INFINITE);
+            }
+        }
+        // The mutex belongs to this thread: it never ends.
+        loop {
+            std::thread::park();
+        }
     }
 
     /// Calls `asked` every time someone sets the event; never returns while the event can be made.
@@ -290,21 +335,21 @@ pub mod waiting {
     pub fn hold(app: &tauri::AppHandle) {
         let identifier = app.config().identifier.clone();
         let alive = alive_name(&identifier);
-        std::thread::spawn(move || {
-            if take(&alive).is_null() {
-                return;
-            }
-            // The mutex belongs to this thread: it never ends.
-            loop {
-                std::thread::park();
-            }
-        });
+        let (let_go, is_let_go) = channel();
+        *app.state::<super::Tv>().let_go.lock().unwrap() = Some(let_go);
+        std::thread::spawn(move || keep(&alive, is_let_go));
         let app = app.clone();
-        std::thread::spawn(move || listen(&ask_name(&identifier), || super::ask(&app)));
+        std::thread::spawn(move || {
+            listen(&ask_name(&identifier), || {
+                // Without a window (host mode) one is opened, in Big Picture.
+                crate::host::show_window(&app, true, false);
+                super::ask(&app);
+            })
+        });
     }
 
     /// A launch that asks for Big Picture and has nothing to open: when the app already runs, asks it and stays
-    /// until it closes. `false` when no app runs (this launch then becomes the app).
+    /// until it closes (its window, while it hosts). `false` when no app runs (this launch then becomes the app).
     pub fn join(identifier: &str) -> bool {
         until_gone(&alive_name(identifier), || {
             signal(&ask_name(identifier));
@@ -409,5 +454,40 @@ mod tests {
         end.send(()).unwrap();
         app.join().unwrap();
         assert_eq!(is_gone.recv_timeout(Duration::from_secs(5)), Ok(true));
+    }
+    #[cfg(windows)]
+    #[test]
+    fn launches_that_wait_are_let_go_when_the_window_closes_and_the_next_one_waits_again() {
+        use std::sync::mpsc;
+        let name = waiting::alive_name(&format!("pastel-test-window-{}", std::process::id()));
+        let wait = || {
+            let (gone, is_gone) = mpsc::channel();
+            let name = name.clone();
+            std::thread::spawn(move || gone.send(waiting::until_gone(&name, || {})));
+            is_gone
+        };
+        let moment = Duration::from_millis(300);
+        let still = |launch: &mpsc::Receiver<bool>| launch.recv_timeout(moment) == Err(mpsc::RecvTimeoutError::Timeout);
+
+        let (let_go, is_let_go) = mpsc::channel();
+        let app = name.clone();
+        std::thread::spawn(move || waiting::keep(&app, is_let_go));
+        // Until the app holds the mutex there is nothing to wait for.
+        let first = loop {
+            let launch = wait();
+            if still(&launch) {
+                break launch;
+            }
+        };
+        let second = wait();
+        assert!(still(&second) && still(&first), "both wait while the window is open");
+        let_go.send(()).unwrap();
+        assert_eq!([&first, &second].map(|l| l.recv_timeout(Duration::from_secs(5))), [Ok(true), Ok(true)]);
+
+        std::thread::sleep(moment);
+        let third = wait();
+        assert!(still(&third), "the app goes on: the next launch waits for the next window");
+        let_go.send(()).unwrap();
+        assert_eq!(third.recv_timeout(Duration::from_secs(5)), Ok(true));
     }
 }

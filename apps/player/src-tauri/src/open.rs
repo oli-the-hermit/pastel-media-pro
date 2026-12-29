@@ -189,7 +189,7 @@ fn admit(state: &OpenState, paths: &[PathBuf]) -> Vec<Opened> {
 }
 
 /// Brings the main window forward, out of the taskbar if it was minimized.
-fn raise(app: &AppHandle) {
+pub fn raise(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
         let _ = w.show();
@@ -241,6 +241,11 @@ pub fn receive_launch(app: &AppHandle) {
         app.state::<OpenState>().inner.lock().unwrap().launched_with_files = true;
         receive(app, paths);
     }
+}
+
+/// The window opens again in an app that went on without it (host mode): as at a start, with files or without.
+pub fn begin(app: &AppHandle, with_files: bool) {
+    app.state::<OpenState>().inner.lock().unwrap().launched_with_files = with_files;
 }
 
 /// Whether the app was started with files (they arrive a moment later): the page then opens on the player.
