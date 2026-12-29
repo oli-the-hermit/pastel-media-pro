@@ -47,6 +47,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', answer);
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
@@ -186,7 +187,37 @@ describe('pictures in the web build', () => {
     expect(asked()).toBe(before + 1);
     expect(nav()).toBeTruthy();
     host.signedIn = false;
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 30_000);
     await act(async () => void fireEvent.error(document.querySelector('img[src^="/api/art/"]')!));
     expect(await field()).toBeTruthy();
+  });
+
+  it('does not ask about the session again for 30 seconds after it was still open', async () => {
+    await openSignedIn(strings.pages.streaming.label);
+    await waitFor(() => expect(document.querySelectorAll('img[src^="/api/art/"]').length).toBeGreaterThan(1));
+    const asked = () => host.calls.filter((c) => c === 'GET /api/session').length;
+    const before = asked();
+    let now = 1_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    // A picture of its own each time: a tile drops the one that failed.
+    const fail = async () => {
+      const img = document.body.appendChild(document.createElement('img'));
+      img.setAttribute('src', `/api/art/${'0'.repeat(32)}`);
+      // With the host's answer in, not only the question out.
+      await act(async () => {
+        fireEvent.error(img);
+        await new Promise((done) => setTimeout(done));
+      });
+      img.remove();
+    };
+    await fail();
+    expect(asked()).toBe(before + 1);
+    now += 29_999;
+    await fail();
+    await fail();
+    expect(asked()).toBe(before + 1);
+    now += 1;
+    await fail();
+    expect(asked()).toBe(before + 2);
   });
 });

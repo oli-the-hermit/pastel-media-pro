@@ -63,20 +63,26 @@ export async function fetchHostCover(albumId: string): Promise<string | null> {
   return ((await res.json()) as { picture: string | null }).picture;
 }
 
+/** After the host said it still knows this browser, failed pictures are not asked about for this long. */
+const QUIET_MS = 30_000;
+
 /**
  * An `<img>` can't say what its address answered: when one of the host's pictures fails to load, the host is asked
- * whether it still knows this browser. Returns how to stop watching.
+ * whether it still knows this browser. A library can lack many pictures, so one answer of yes stands for a while.
+ * Returns how to stop watching.
  */
 export function watchPictures(): () => void {
   let asking = false;
+  let quietUntil = 0;
   const failed = (event: Event) => {
     const picture = event.target;
-    if (asking || !(picture instanceof HTMLImageElement) || !picture.getAttribute('src')?.startsWith(artAddress(''))) return;
+    if (asking || Date.now() < quietUntil || !(picture instanceof HTMLImageElement) || !picture.getAttribute('src')?.startsWith(artAddress(''))) return;
     asking = true;
     void readSession()
       .then(
         (signedIn) => {
-          if (!signedIn) sessionLost();
+          if (signedIn) quietUntil = Date.now() + QUIET_MS;
+          else sessionLost();
         },
         () => {},
       )
