@@ -6,6 +6,7 @@
 //! nothing, the artist and title its folder's name says. After the albums come their artists, by name or by the id an
 //! album or a tag gave (`artist_lookup.rs`; their commands are in `artist_work.rs`). `music_lookup.rs` decides what an album is and what is kept; every call waits its turn on the one clock (`musicbrainz::wait_turn`).
 
+use crate::album_pairs;
 use crate::artist_lookup::{self, Here, Pair};
 use crate::db::Db;
 use crate::library::{self, LibTrack, Library};
@@ -66,6 +67,9 @@ pub struct Music {
     round: AtomicU64,
     /// Names that are probably one artist, as the library was read last.
     pairs: Mutex<Vec<Pair>>,
+    /// Albums that are probably one, and the keys of those that were made one with another.
+    album_pairs: Mutex<Vec<album_pairs::Pair>>,
+    also: Mutex<HashSet<String>>,
 }
 
 pub fn switched_on(conn: &Connection) -> bool {
@@ -292,11 +296,15 @@ pub fn after_library(app: &AppHandle, lib: &Library) {
         // What was asked about albums that left the library goes with them.
         if !all.is_empty() {
             // An album that was made one with another keeps what was asked about it: that is what makes them one.
-            music_lookup::prune(&conn, &all.iter().map(|f| f.key.clone()).chain(lib.albums.iter().flat_map(|a| a.also.iter().cloned())).collect());
+            let here = all.iter().map(|f| f.key.clone()).chain(lib.albums.iter().flat_map(|a| a.also.iter().cloned())).collect();
+            music_lookup::prune(&conn, &here);
+            album_pairs::prune(&conn, &here);
         }
         if !people.is_empty() {
             artist_lookup::prune(&conn, &people.iter().map(|h| h.key.as_str()).collect());
         }
+        *state.also.lock().unwrap() = lib.albums.iter().flat_map(|a| a.also.iter().cloned()).collect();
+        *state.album_pairs.lock().unwrap() = album_pairs::pairs(&conn, lib);
         *state.pairs.lock().unwrap() = artist_lookup::pairs(&conn, &people);
         (pending(&conn, all, crate::db::now()), artist_lookup::pending(&conn, people, crate::db::now()))
     };
@@ -450,7 +458,7 @@ pub struct Status {
     pub places: Vec<PlaceSwitch>,
     pub matched: u64,
     pub unmatched: u64,
-    /// How many albums want a person's look.
+    /// How many albums want a person's look: the unsure and the unfound ones, and two that are probably one.
     pub look: u64,
     /// How many artists are known, and how many want a look: the unsure ones, and names that are probably one artist.
     pub artists: u64,
@@ -474,9 +482,10 @@ pub fn status(app: &AppHandle, conn: &Connection) -> Status {
     let (matched, unmatched) = music_lookup::counts(conn);
     let waiting = state.queue.lock().unwrap().len() as u64;
     let trouble = state.trouble.lock().unwrap().clone();
+    let look = music_lookup::look_count(conn, &state.also.lock().unwrap()) + state.album_pairs.lock().unwrap().len() as u64;
     let (artists, unsure) = artist_lookup::counts(conn);
     let artist_look = unsure + state.pairs.lock().unwrap().len() as u64;
-    Status { on: switched_on(conn), places, matched, unmatched, look: music_lookup::look_count(conn), artists, artist_look, waiting, trouble }
+    Status { on: switched_on(conn), places, matched, unmatched, look, artists, artist_look, waiting, trouble }
 }
 
 /// Settings → Online: "Look up my music". Switching it on looks up every folder that holds songs; what was found
@@ -556,6 +565,16 @@ pub(crate) fn pairs(app: &AppHandle, forget: Option<(&str, &str)>) -> Vec<Pair> 
     let mut pairs = state.pairs.lock().unwrap();
     if let Some((a, b)) = forget {
         pairs.retain(|p| !((p.from.name == a && p.to.name == b) || (p.from.name == b && p.to.name == a)));
+    }
+    pairs.clone()
+}
+
+/// The albums that are probably one; `forget` takes a pair out that the person answered, by the two keys.
+pub(crate) fn album_pairs(app: &AppHandle, forget: Option<(&str, &str)>) -> Vec<album_pairs::Pair> {
+    let state = app.state::<Music>();
+    let mut pairs = state.album_pairs.lock().unwrap();
+    if let Some((a, b)) = forget {
+        pairs.retain(|p| !((p.from.key == a && p.to.key == b) || (p.from.key == b && p.to.key == a)));
     }
     pairs.clone()
 }

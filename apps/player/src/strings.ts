@@ -1208,7 +1208,17 @@ export const strings = {
     },
     look: {
       open: (n: number) => (n === 1 ? '1 album needs a look' : `${n.toLocaleString()} albums need a look`),
-      about: 'Matches the app is not sure of, and albums it found nothing for. What you choose here is kept.',
+      about: 'Albums that may be one, matches the app is not sure of, and albums it found nothing for. What you choose here is kept, and your files are never changed.',
+      same: 'Same album?',
+      others: 'Matches to check',
+      pair: (a: string, b: string) => `“${a}” and “${b}”`,
+      side: (artist: string, year: number | null, songs: number) => [artist || 'Various artists', year ? String(year) : '', songs === 1 ? '1 song' : `${songs.toLocaleString()} songs`].filter(Boolean).join(' · '),
+      much: (from: string, to: string, kept: string) => `${from}, and ${to}. Joined, both are ${kept}.`,
+      shared: (n: number, of: number) => (n === 0 ? 'no song in common' : `${n.toLocaleString()} of ${of.toLocaleString()} songs in common`),
+      join: 'Join them',
+      two: 'They are two',
+      joined: (kept: string) => `They are one album now: “${kept}”.`,
+      parted: 'They are two again.',
     },
   },
   /** Settings → Storage: the pictures the app keeps. */

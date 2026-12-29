@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActionRow, Button, Chip, EmptyState, IconCheck, IconFileVideo, IconMusic, ListRow, Modal, ModalForm } from '@pastel-studio/react';
+import { useNotify } from '../shell/notify';
 import { strings } from '../strings';
 import { AlbumCompare } from './AlbumCompare';
 import { AlbumMatchDialog, type AlbumTarget } from './AlbumDialogs';
 import { ArtistLookDialog } from './ArtistDialogs';
 import { useCover, usePoster } from './library';
 import { MatchDialog, type MatchTarget } from './MatchDialog';
-import { albumLookList, albumLookOk, lookupFailure, reasonsOf, searchOf, type AlbumLook } from './musicLookup';
+import { albumLookList, albumLookOk, albumsAlike, albumsAreTwo, joinAlbums, lookupFailure, partAlbums, reasonsOf, searchOf, type AlbumLook, type AlikeAlbums, type AlikeSide } from './musicLookup';
 import { lookList, lookOk, type Look } from './online';
 import { Problem } from './Problem';
 import { Reading } from './States';
@@ -68,10 +69,43 @@ function AlbumRow({ look, onCompare, ...rest }: { look: AlbumLook; busy: boolean
   return <Row picture={cover} square found={found} name={here} reasons={reasonsOf(look.reasons)} onCompare={look.found ? onCompare : undefined} {...rest} />;
 }
 
+const sideOf = (a: AlikeSide) => strings.album.look.side(a.artist, a.year, a.songs);
+
+/** Two albums that are probably one, with what tells whether they are, and the two answers. */
+function AlikeRow({ pair, busy, onJoin, onTwo }: { pair: AlikeAlbums; busy: boolean; onJoin: () => void; onTwo: () => void }) {
+  const words = strings.album.look;
+  const { from, to } = pair;
+  const cover = useCover(to.albumId);
+  return (
+    <ListRow
+      as="div"
+      role="listitem"
+      icon={<IconMusic size={18} />}
+      picture={cover ?? null}
+      pictureShape="square"
+      title={words.pair(from.title, to.title)}
+      description={words.much(sideOf(from), sideOf(to), strings.album.foundAs(to.title, to.artist || null))}
+      actions={
+        <>
+          <Button size="sm" disabled={busy} onClick={onTwo}>
+            {words.two}
+          </Button>
+          <Button size="sm" variant="tonal" disabled={busy} onClick={onJoin}>
+            {words.join}
+          </Button>
+        </>
+      }
+    >
+      <Chip tone="accent">{words.shared(pair.shared, Math.min(from.songs, to.songs))}</Chip>
+    </ListRow>
+  );
+}
+
 /**
  * "Needs a look": unsure matches and what nothing was found for, each to confirm or to find, one after the other.
  * Films and series, albums, or artists (`kind`): each has its own list, opened from its own part of Settings → Online. An
- * album that was taken for one is held beside it, song by song, and the next one opens by itself (ux.md §6).
+ * album that was taken for one is held beside it, song by song, and the next one opens by itself (ux.md §6). Over the
+ * albums stand the pairs that are probably one album, to join right there.
  */
 export function LookDialog({ kind = 'titles', ...rest }: { open: boolean; kind?: 'titles' | 'albums' | 'artists'; onClose: () => void }) {
   return kind === 'artists' ? <ArtistLookDialog {...rest} /> : <Looks kind={kind} {...rest} />;
@@ -80,6 +114,8 @@ export function LookDialog({ kind = 'titles', ...rest }: { open: boolean; kind?:
 function Looks({ open, kind, onClose }: { open: boolean; kind: 'titles' | 'albums'; onClose: () => void }) {
   const [titles, setTitles] = useState<Look[] | null>(null);
   const [albums, setAlbums] = useState<AlbumLook[] | null>(null);
+  const [alike, setAlike] = useState<AlikeAlbums[]>([]);
+  const notify = useNotify();
   const [busy, setBusy] = useState(false);
   // An answer that could not be kept, said above Done until the next try.
   const [problem, setProblem] = useState('');
@@ -88,15 +124,18 @@ function Looks({ open, kind, onClose }: { open: boolean; kind: 'titles' | 'album
   /** The album that is held beside the one it was taken for, and its place among those: the next takes it once it is answered. */
   const [comparing, setComparing] = useState<{ key: string; at: number } | null>(null);
   const list = useRef<HTMLDivElement>(null);
-  const read = useCallback(
-    () => (kind === 'albums' ? albumLookList().then(setAlbums, () => setAlbums([])) : lookList().then(setTitles, () => setTitles([]))),
-    [kind],
-  );
+  const read = useCallback(async () => {
+    if (kind === 'titles') return lookList().then(setTitles, () => setTitles([]));
+    const [pairs, looks] = await Promise.all([albumsAlike().catch(() => []), albumLookList().catch(() => [])]);
+    setAlike(pairs);
+    setAlbums(looks);
+  }, [kind]);
   useEffect(() => {
     if (open) void read();
     else {
       setTitles(null);
       setAlbums(null);
+      setAlike([]);
       setComparing(null);
       setProblem('');
     }
@@ -115,6 +154,20 @@ function Looks({ open, kind, onClose }: { open: boolean; kind: 'titles' | 'album
       .then(() => setAlbums((all) => all?.filter((x) => x.key !== look.key) ?? null), (e) => setProblem(lookupFailure(e)))
       .finally(() => setBusy(false));
   };
+  /** An answer about two albums, then the list again: joining two may settle others. */
+  const settle = (what: () => Promise<unknown>) => {
+    setBusy(true);
+    setProblem('');
+    void what()
+      .then(read, (e) => setProblem(lookupFailure(e)))
+      .finally(() => setBusy(false));
+  };
+  const join = ({ from, to }: AlikeAlbums) =>
+    settle(async () => {
+      await joinAlbums(from.key, to.key);
+      const undo = () => void partAlbums(from.key, to.key).then(() => { notify(strings.album.look.parted, 'success'); void read(); }, (e) => notify(lookupFailure(e), 'error'));
+      notify(strings.album.look.joined(to.title), 'success', { action: { label: strings.removed.undo, onClick: undo } });
+    });
   const items = kind === 'albums' ? albums : titles;
   const waiting = useMemo(() => (albums ?? []).filter((l) => l.found), [albums]);
   const compared = comparing ? (waiting.find((l) => l.key === comparing.key) ?? waiting[comparing.at] ?? waiting[0]) : undefined;
@@ -127,7 +180,7 @@ function Looks({ open, kind, onClose }: { open: boolean; kind: 'titles' | 'album
     setComparing(null);
     // The list again, at the album it was left from.
     const row = albums?.findIndex((l) => l.key === compared?.key) ?? -1;
-    window.requestAnimationFrame(() => list.current?.querySelectorAll('[role="listitem"]')[row]?.querySelector<HTMLElement>('button')?.focus());
+    window.requestAnimationFrame(() => list.current?.querySelectorAll('.mp-looks [role="listitem"]')[row]?.querySelector<HTMLElement>('button')?.focus());
   };
   return (
     <>
@@ -154,33 +207,50 @@ function Looks({ open, kind, onClose }: { open: boolean; kind: 'titles' | 'album
             </AlbumCompare>
           ) : items === null ? (
             <Reading size="sm">{strings.look.reading}</Reading>
-          ) : items.length === 0 ? (
+          ) : items.length + alike.length === 0 ? (
             <EmptyState size="sm" icon={<IconCheck />} title={strings.look.done} />
           ) : (
-            <div ref={list} role="list" className="mp-rows mp-look-list" aria-label={strings.look.title}>
-              {kind === 'albums'
-                ? (albums ?? []).map((l) => (
-                    <AlbumRow
-                      key={l.key}
-                      look={l}
-                      busy={busy}
-                      onOk={() => okAlbum(l)}
-                      onCompare={() => {
-                        setProblem('');
-                        setComparing({ key: l.key, at: waiting.indexOf(l) });
-                      }}
-                      onFind={() => setFindingAlbum({ key: l.key, ...searchOf(l.name, l.artist) })}
-                    />
-                  ))
-                : (titles ?? []).map((l) => (
-                    <TitleRow
-                      key={`${l.kind}:${l.key}`}
-                      look={l}
-                      busy={busy}
-                      onOk={() => ok(l)}
-                      onFind={() => setFinding({ kind: l.kind, key: l.key, name: l.found ?? searchable(l.name), year: l.found ? l.year : null })}
-                    />
-                  ))}
+            <div ref={list} className="mp-look-list mp-look-parts">
+              {alike.length > 0 ? (
+                <section>
+                  <h3 className="mp-heading-sm">{strings.album.look.same}</h3>
+                  <div role="list" className="mp-rows" aria-label={strings.album.look.same}>
+                    {alike.map((p) => (
+                      <AlikeRow key={`${p.from.albumId}\n${p.to.albumId}`} pair={p} busy={busy} onJoin={() => join(p)} onTwo={() => settle(() => albumsAreTwo(p.from.key, p.to.key))} />
+                    ))}
+                  </div>
+                </section>
+              ) : undefined}
+              {items.length > 0 ? (
+                <section>
+                  {alike.length > 0 ? <h3 className="mp-heading-sm">{strings.album.look.others}</h3> : undefined}
+                  <div role="list" className="mp-rows mp-looks" aria-label={alike.length > 0 ? strings.album.look.others : strings.look.title}>
+                    {kind === 'albums'
+                      ? (albums ?? []).map((l) => (
+                          <AlbumRow
+                            key={l.key}
+                            look={l}
+                            busy={busy}
+                            onOk={() => okAlbum(l)}
+                            onCompare={() => {
+                              setProblem('');
+                              setComparing({ key: l.key, at: waiting.indexOf(l) });
+                            }}
+                            onFind={() => setFindingAlbum({ key: l.key, ...searchOf(l.name, l.artist) })}
+                          />
+                        ))
+                      : (titles ?? []).map((l) => (
+                          <TitleRow
+                            key={`${l.kind}:${l.key}`}
+                            look={l}
+                            busy={busy}
+                            onOk={() => ok(l)}
+                            onFind={() => setFinding({ kind: l.kind, key: l.key, name: l.found ?? searchable(l.name), year: l.found ? l.year : null })}
+                          />
+                        ))}
+                  </div>
+                </section>
+              ) : undefined}
             </div>
           )}
           {compared ? undefined : (

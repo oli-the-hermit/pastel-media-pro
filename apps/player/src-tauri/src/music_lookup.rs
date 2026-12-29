@@ -893,8 +893,10 @@ pub fn to_look(conn: &Connection) -> Vec<Asked> {
         .collect()
 }
 
-pub fn look_count(conn: &Connection) -> u64 {
-    conn.query_row(&format!("SELECT count(*) {TO_LOOK}"), [], |r| r.get::<_, i64>(0)).unwrap_or(0) as u64
+/// How many of them there are, without those that were made one with another album (`also`): they are not listed.
+pub fn look_count(conn: &Connection, also: &HashSet<String>) -> u64 {
+    let keys: Vec<String> = conn.prepare(&format!("SELECT l.key {TO_LOOK}")).and_then(|mut st| st.query_map([], |r| r.get(0))?.collect()).unwrap_or_default();
+    keys.iter().filter(|k| !also.contains(*k)).count() as u64
 }
 
 /// How many albums were found, and how many were asked about and not found.
@@ -1109,7 +1111,7 @@ mod tests {
         assert_eq!(to_look(&conn).iter().map(|a| (a.key.as_str(), a.found.as_deref(), a.year)).collect::<Vec<_>>(), [("folk-part", Some("English Folk"), Some(2001))]);
         // The person looked: it is right
         seen_ok(&conn, "folk-part").unwrap();
-        assert_eq!((look_count(&conn), info(&conn, "folk-part", &Own::default()).look), (0, false));
+        assert_eq!((look_count(&conn, &HashSet::new()), info(&conn, "folk-part", &Own::default()).look), (0, false));
 
         // Files without tags in a folder "(1971) Joni Mitchell - Blue": a guess, until its songs agree
         fake.set("/release-group/", 200, body(json!({ "release-groups": [blue()] })));
