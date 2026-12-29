@@ -493,6 +493,11 @@ pub fn album_named(app: &AppHandle, album_id: &str) -> Option<(String, String, S
     lib.as_ref()?.albums.iter().find(|a| a.id == album_id).map(|a| (a.key.clone(), a.artist.clone(), a.title.clone()))
 }
 
+/// Grows every time the library in memory is forgotten.
+pub fn changes(app: &AppHandle) -> u64 {
+    app.state::<LibraryState>().generation.load(Ordering::SeqCst)
+}
+
 /// An album's cover is asked for again the next time a page wants it (one was found online).
 pub fn forget_cover(app: &AppHandle, album_id: &str) {
     app.state::<LibraryState>().covers.lock().unwrap().remove(album_id);

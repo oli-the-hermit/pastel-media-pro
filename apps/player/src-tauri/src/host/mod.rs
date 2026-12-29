@@ -6,6 +6,7 @@
 //! Serve) stands in front of it. Every request is checked here: the page is not trusted to hide anything.
 
 mod app;
+mod cover;
 mod outward;
 mod page;
 mod server;
@@ -140,14 +141,20 @@ pub struct Host {
     log: Log,
 }
 
+/// This computer's names, as a browser asks for them on this port: it leaves out the port every web address has.
+fn own_names(port: u16) -> Vec<String> {
+    let names = ["127.0.0.1", "localhost"];
+    let bare = names.iter().filter(|_| port == 80).map(|name| name.to_string());
+    names.iter().map(|name| format!("{name}:{port}")).chain(bare).collect()
+}
+
 impl Host {
     pub fn new(settings: &Settings, source: Box<dyn Source>, log: Log) -> Result<Host, String> {
         let began = std::time::Instant::now();
-        let here = ["127.0.0.1", "localhost"].map(|name| format!("{name}:{}", settings.port));
         Ok(Host {
             source,
             password: Password::new(&settings.password)?,
-            names: here.into_iter().chain(settings.names.iter().cloned()).collect(),
+            names: own_names(settings.port).into_iter().chain(settings.names.iter().cloned()).collect(),
             page: settings.page.clone(),
             sessions: Mutex::default(),
             tries: Mutex::default(),

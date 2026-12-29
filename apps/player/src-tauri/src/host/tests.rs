@@ -534,14 +534,48 @@ fn the_log_says_who_signed_in_and_never_a_password_or_a_cookie() {
     assert_eq!(*s.log.lock().unwrap(), ["wrong password from 100.64.0.1", "owner signed in from 100.64.0.1", "owner signed out from 127.0.0.1", "wrong password from 127.0.0.1"]);
 }
 
-#[test]
-fn a_host_that_is_told_to_stop_closes_its_port() {
-    let s = serve(library());
-    assert_eq!(s.ask("GET", "/", &[], "").status, 200);
-    s.on.store(false, Ordering::SeqCst);
-    let until = std::time::Instant::now() + Duration::from_secs(10);
-    while TcpStream::connect(("127.0.0.1", s.port)).is_ok() {
-        assert!(std::time::Instant::now() < until, "it still listens");
-        std::thread::sleep(Duration::from_millis(50));
+/// Asks for the page on a connection that stays open; the status of the answer.
+fn ask_on(stream: &mut TcpStream, port: u16) -> u16 {
+    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    write!(stream, "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n").unwrap();
+    let (mut head, mut byte) = (vec![], [0u8]);
+    while !head.ends_with(b"\r\n\r\n") {
+        stream.read_exact(&mut byte).expect("an answer");
+        head.push(byte[0]);
     }
+    let head = String::from_utf8(head).unwrap();
+    let length = head.lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length: ")?.parse().ok()).unwrap_or(0);
+    stream.read_exact(&mut vec![0; length]).unwrap();
+    head.split(' ').nth(1).unwrap().parse().unwrap()
+}
+
+#[test]
+fn a_host_that_is_told_to_stop_says_so_to_whoever_is_still_connected() {
+    let s = serve(library());
+    let cookie = s.log_in(PASSWORD, &[]).cookie();
+    let connect = || TcpStream::connect(("127.0.0.1", s.port)).unwrap();
+    let (mut used, mut unused) = (connect(), connect());
+    assert_eq!([ask_on(&mut used, s.port), ask_on(&mut used, s.port)], [200, 200], "one connection, asked on again");
+    s.on.store(false, Ordering::SeqCst);
+    assert_eq!([ask_on(&mut used, s.port), ask_on(&mut unused, s.port)], [503, 503], "at once");
+    // The one that listened has noticed by then.
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!([ask_on(&mut used, s.port), ask_on(&mut unused, s.port)], [503, 503], "and later");
+    let reply = s.get("/api/library", &cookie);
+    assert_eq!((reply.status, reply.body.len()), (503, 0), "nothing is read any more");
+}
+
+#[test]
+fn a_browser_names_the_port_except_the_one_every_address_has() {
+    let folder = std::env::temp_dir().join(format!("pmp-host-port-{}", std::process::id()));
+    let status = |port: u16, name: &str| {
+        let settings = Settings { password: PASSWORD.into(), port, names: vec![], page: folder.clone() };
+        let host = Host::new(&settings, Box::new(Fake { lib: library(), reads: Arc::default() }), Box::new(|_| {})).unwrap();
+        let headers = [("Host".to_string(), name.to_string())];
+        host.answer(Request { method: "GET", target: "/api/session", headers: &headers, peer: IpAddr::from([127, 0, 0, 1]), body: &mut std::io::empty() }).status
+    };
+    for name in ["127.0.0.1", "localhost"] {
+        assert_eq!([status(80, name), status(80, &format!("{name}:80")), status(3320, name)], [401, 401, 421], "{name}");
+    }
+    assert_eq!(status(80, "evil.example"), 421);
 }

@@ -84,7 +84,7 @@ pub fn run() {
             return;
         }
         let paths = open::paths_from_args(&args, std::path::Path::new(&cwd));
-        host::show_window(app, &args, !paths.is_empty());
+        host::show_window(app, tv::asked_in(&args), !paths.is_empty());
         open::receive(app, paths);
         if tv::asked_in(&args) {
             tv::ask(app);
@@ -138,6 +138,8 @@ pub fn run() {
             // The host has no window, and so no player: the engine starts with the window, if one is opened.
             if let Some((host::Asked::Start, launch)) = launch {
                 host::start(app.handle(), launch);
+                #[cfg(windows)]
+                tv::waiting::hold(app.handle());
                 return Ok(());
             }
             // A debug build checked from a browser: no window, an engine that shows nothing; the page's IPC comes over localhost.

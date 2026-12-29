@@ -18,9 +18,9 @@ const KEY_FRAME_BACK: f64 = 10.0;
 pub(crate) mod mpv {
     use libloading::Library;
     use std::ffi::{c_char, c_int, c_void, CStr, CString};
+    use std::mem::ManuallyDrop;
 
     pub struct Mpv {
-        _lib: Library,
         h: *mut c_void,
         command: unsafe extern "C" fn(*mut c_void, *const *const c_char) -> c_int,
         set_prop: unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char) -> c_int,
@@ -68,7 +68,9 @@ pub(crate) mod mpv {
     impl Mpv {
         pub fn new(dll: &std::path::Path, output: Output) -> Result<Mpv, String> {
             unsafe {
-                let lib = Library::new(dll).map_err(|e| format!("could not load {}: {e}", dll.display()))?;
+                // Never let go of: the DLL stays loaded for as long as the app runs, also while no engine is left (a
+                // host whose window was closed), so what it, FFmpeg or the graphics driver still does is not cut off.
+                let lib = ManuallyDrop::new(Library::new(dll).map_err(|e| format!("could not load {}: {e}", dll.display()))?);
                 let create: unsafe extern "C" fn() -> *mut c_void = *lib.get(b"mpv_create\0").map_err(|e| e.to_string())?;
                 let init: unsafe extern "C" fn(*mut c_void) -> c_int = *lib.get(b"mpv_initialize\0").map_err(|e| e.to_string())?;
                 let set_opt: unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char) -> c_int =
@@ -197,7 +199,7 @@ pub(crate) mod mpv {
                 if rc < 0 {
                     return Err(format!("mpv_initialize failed: {rc}"));
                 }
-                Ok(Mpv { _lib: lib, h, command, set_prop, get_prop, free, wait_event, error_string, terminate })
+                Ok(Mpv { h, command, set_prop, get_prop, free, wait_event, error_string, terminate })
             }
         }
 
@@ -225,11 +227,9 @@ pub(crate) mod mpv {
 
         /// Ends an engine whose events a thread reads (`watch_errors`): told to quit, and freed once that thread has
         /// heard it and ended.
-        pub fn end(self, watcher: Option<std::thread::JoinHandle<()>>) {
+        pub fn end(self, watcher: std::thread::JoinHandle<()>) {
             self.cmd(&["quit"]);
-            if let Some(watcher) = watcher {
-                let _ = watcher.join();
-            }
+            let _ = watcher.join();
             self.close();
         }
 
@@ -481,13 +481,26 @@ pub(crate) mod mpv {
     }
 }
 
+/// The player's engine and the thread that reads its events: they come and go together.
+#[cfg(windows)]
+struct Player {
+    mpv: mpv::Mpv,
+    watcher: std::thread::JoinHandle<()>,
+}
+
+#[cfg(windows)]
+impl std::ops::Deref for Player {
+    type Target = mpv::Mpv;
+
+    fn deref(&self) -> &mpv::Mpv {
+        &self.mpv
+    }
+}
+
 #[derive(Default)]
 pub struct Engine {
     #[cfg(windows)]
-    mpv: Mutex<Option<mpv::Mpv>>,
-    /// The thread that reads its events.
-    #[cfg(windows)]
-    watcher: Mutex<Option<std::thread::JoinHandle<()>>>,
+    mpv: Mutex<Option<Player>>,
     #[cfg(not(windows))]
     mpv: Mutex<Option<()>>,
     error: Mutex<Option<String>>,
@@ -667,8 +680,7 @@ fn ensure(app: &AppHandle, engine: &Engine) -> Result<(), String> {
         },
         move |id| on_event(&marks, id),
     );
-    *engine.watcher.lock().unwrap() = Some(watcher);
-    *slot = Some(mpv);
+    *slot = Some(Player { mpv, watcher });
     Ok(())
 }
 
@@ -723,8 +735,8 @@ pub fn start_unseen(app: &AppHandle) {
             Ok(m) => {
                 // Its events are read too, so a start's steps can be measured from a browser.
                 let marks = app.clone();
-                m.watch_errors(|_| {}, move |id| on_event(&marks, id));
-                *engine.mpv.lock().unwrap() = Some(m);
+                let watcher = m.watch_errors(|_| {}, move |id| on_event(&marks, id));
+                *engine.mpv.lock().unwrap() = Some(Player { mpv: m, watcher });
             }
             Err(e) => *engine.error.lock().unwrap() = Some(e),
         }
@@ -755,20 +767,18 @@ pub fn start(app: &AppHandle) {
 /// of its own (`start`). What is left to do ends the engine, and may take a moment.
 pub fn take(app: &AppHandle) -> impl FnOnce() + Send {
     let engine = app.state::<Engine>();
-    let mpv = engine.mpv.lock().unwrap().take();
+    let player = engine.mpv.lock().unwrap().take();
     *engine.error.lock().unwrap() = None;
     engine.last_path.lock().unwrap().clear();
     *engine.load_error.lock().unwrap() = None;
     *engine.key_frame_start.lock().unwrap() = None;
-    #[cfg(windows)]
-    let watcher = engine.watcher.lock().unwrap().take();
     move || {
         #[cfg(windows)]
-        if let Some(mpv) = mpv {
+        if let Some(Player { mpv, watcher }) = player {
             mpv.end(watcher);
         }
         #[cfg(not(windows))]
-        let _ = mpv;
+        let _ = player;
     }
 }
 
@@ -1065,7 +1075,7 @@ mod tests {
     }
 
     /// Eight seconds of silence as a WAV file (8 kHz, mono, 8 bit).
-    fn silence() -> PathBuf {
+    fn silence(name: &str) -> PathBuf {
         let data = vec![0x80u8; 64_000];
         let mut wav = b"RIFF".to_vec();
         wav.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
@@ -1076,7 +1086,7 @@ mod tests {
         wav.extend_from_slice(b"data");
         wav.extend_from_slice(&(data.len() as u32).to_le_bytes());
         wav.extend_from_slice(&data);
-        let path = std::env::temp_dir().join(format!("pmp-engine-{}.wav", std::process::id()));
+        let path = std::env::temp_dir().join(format!("pmp-engine-{name}-{}.wav", std::process::id()));
         std::fs::write(&path, wav).unwrap();
         path
     }
@@ -1110,6 +1120,29 @@ mod tests {
         assert!(color == "#000000" || color == "#FF000000", "the backdrop is black, was {color}");
     }
 
+    /// The window of a host is closed and opened again: each window has an engine of its own.
+    #[test]
+    fn an_engine_that_plays_can_be_ended_and_another_one_made() {
+        let dll = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../lib/libmpv-2.dll"));
+        if !dll.is_file() {
+            eprintln!("skipped: no libmpv-2.dll in lib/");
+            return;
+        }
+        let file = silence("ended");
+        for _ in 0..4 {
+            let m = Mpv::new(&dll, Output::Nothing).unwrap();
+            let (heard, events) = std::sync::mpsc::channel();
+            let watcher = m.watch_errors(|_| {}, move |id| {
+                let _ = heard.send(id);
+            });
+            assert!(m.load(&file.to_string_lossy(), None, false) >= 0);
+            assert!(wait_for(&m, |m| pos(m).is_some_and(|p| p > 0.1)), "it plays");
+            m.end(watcher);
+            assert_eq!(events.iter().last(), Some(1), "the last thing heard is that mpv shut down");
+        }
+        std::fs::remove_file(file).ok();
+    }
+
     /// The real engine, with no window and no sound. Skipped where the DLL isn't (it is not in the repository).
     #[test]
     fn loads_at_a_position_and_paused_when_asked() {
@@ -1119,7 +1152,7 @@ mod tests {
             return;
         }
         let m = Mpv::new(&dll, Output::Nothing).expect("the engine starts without a window");
-        let file = silence();
+        let file = silence("load");
         let path = file.to_string_lossy().to_string();
 
         // Paused, three seconds in: it waits there

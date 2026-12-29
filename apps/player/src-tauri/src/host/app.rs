@@ -9,7 +9,7 @@
 //!
 //! What happens is written to `host.log` beside the library: an installed app has no console to say it in.
 
-use super::{server, Account, Host, Settings, Source};
+use super::{cover, server, Account, Host, Settings, Source};
 use crate::library::{self, Library};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -45,8 +45,11 @@ pub struct Hosting {
     on: Arc<AtomicBool>,
     /// The main window as the app's configuration has it, to open it later.
     window: Mutex<Option<WindowConfig>>,
-    /// Held while the window is made or what it leaves is cleared away: one of these at a time.
+    /// Held while the window is made or what it leaves is cleared away: one of these at a time. Never waited for on
+    /// the window's thread, which has to make the window.
     changing: Mutex<()>,
+    /// A window was closed, and what it left is still there.
+    left: AtomicBool,
 }
 
 /// Whether this app answers browsers right now.
@@ -94,26 +97,42 @@ fn settings(var: impl Fn(&str) -> Option<String>, page: &Path) -> Result<Setting
 }
 
 /// The app's own library and pictures.
-struct Desk(AppHandle);
+struct Desk {
+    app: AppHandle,
+    /// Held while the library is read (`cover::of`).
+    reading: Mutex<()>,
+}
+
+impl cover::Shelf for Desk {
+    fn changes(&self) -> u64 {
+        library::changes(&self.app)
+    }
+
+    fn has(&self, album: &str) -> bool {
+        library::album_named(&self.app, album).is_some()
+    }
+
+    fn read(&self, album: &str) -> Result<bool, String> {
+        Ok(block_on(library::library_get(self.app.clone()))?.albums.iter().any(|a| a.id == album))
+    }
+
+    fn cover(&self, album: &str) -> Result<Option<String>, String> {
+        block_on(library::library_cover(self.app.clone(), self.app.state(), album.to_string()))
+    }
+}
 
 impl Source for Desk {
     fn library(&self, _: &Account) -> Result<Library, String> {
-        block_on(library::library_get(self.0.clone()))
+        let _one = self.reading.lock().unwrap();
+        block_on(library::library_get(self.app.clone()))
     }
 
     fn cover(&self, _: &Account, album: &str) -> Result<Option<String>, String> {
-        // Albums are known once the library was read, and forgotten when it changes.
-        if library::album_named(&self.0, album).is_none() {
-            block_on(library::library_get(self.0.clone()))?;
-            if library::album_named(&self.0, album).is_none() {
-                return Ok(None);
-            }
-        }
-        block_on(library::library_cover(self.0.clone(), self.0.state(), album.to_string()))
+        cover::of(self, &self.reading, album)
     }
 
     fn picture(&self, _: &Account, name: &str) -> Option<(Vec<u8>, &'static str)> {
-        crate::art::answer(&self.0, name)
+        crate::art::answer(&self.app, name)
     }
 }
 
@@ -122,7 +141,7 @@ pub fn start(app: &AppHandle, launch: Launch) {
     let log = log_file(app);
     let ready = launch.settings.and_then(|settings| {
         let listener = server::bind(settings.port).map_err(|e| format!("port {} could not be opened: {e}", settings.port))?;
-        let host = Host::new(&settings, Box::new(Desk(app.clone())), Box::new(log.clone()))?;
+        let host = Host::new(&settings, Box::new(Desk { app: app.clone(), reading: Mutex::default() }), Box::new(log.clone()))?;
         Ok((settings.port, listener, host))
     });
     let (port, listener, host) = match ready {
@@ -158,28 +177,44 @@ pub fn relayed(app: &AppHandle, args: &[String]) -> bool {
     true
 }
 
-/// The app was started while it hosts: its window opens as at a start, or comes forward. `args` are that launch's,
-/// `files` whether it came with files. Not on the window's own thread, which has to make it.
-pub fn show_window(app: &AppHandle, args: &[String], files: bool) {
+/// Does something on the window's thread, after everything that thread is doing, and waits until it is done.
+fn on_window_thread(app: &AppHandle, what: impl FnOnce(&AppHandle) + Send + 'static) {
+    let (done, is_done) = std::sync::mpsc::channel();
+    let own = app.clone();
+    let asked = app.run_on_main_thread(move || {
+        what(&own);
+        let _ = done.send(());
+    });
+    if asked.is_ok() {
+        let _ = is_done.recv();
+    }
+}
+
+/// The app was started while it hosts: its window opens as at a start, or comes forward. `big` is whether that launch
+/// asks for Big Picture, `files` whether it came with files. Not on the window's own thread, which has to make it.
+pub fn show_window(app: &AppHandle, big: bool, files: bool) {
     if !is_on(app) {
         return;
     }
-    let (app, big) = (app.clone(), crate::tv::asked_in(args));
+    let app = app.clone();
     std::thread::spawn(move || {
         let hosting = app.state::<Hosting>();
         let _one = hosting.changing.lock().unwrap();
         if app.get_webview_window("main").is_none() {
             let Some(config) = hosting.window.lock().unwrap().clone() else { return };
+            // A window that is being closed is gone before `window_closed` hears of it, on its thread.
+            on_window_thread(&app, |_| {});
+            clear_away(&app);
             crate::open::begin(&app, files);
             crate::tv::begin(&app, big);
             // A start of the app checks the folders for changes; so does this one.
             app.state::<crate::import::ImportState>().rescanned.store(false, Ordering::SeqCst);
             if let Err(e) = WebviewWindowBuilder::from_config(&app, &config).and_then(|w| w.build()) {
+                crate::tv::window_gone(&app);
                 return log_file(&app)(&format!("the window could not be opened: {e}"));
             }
             // As at a start: on the window's thread, before any file is asked for (engine.rs).
-            let engine = app.clone();
-            let _ = app.run_on_main_thread(move || crate::engine::start(&engine));
+            on_window_thread(&app, crate::engine::start);
         }
         crate::open::raise(&app);
     });
@@ -192,17 +227,25 @@ pub fn window_closed(app: &AppHandle) -> bool {
         return false;
     }
     app.webview_windows().values().filter(|w| w.label() != "main").for_each(|w| drop(w.close()));
+    app.state::<Hosting>().left.store(true, Ordering::SeqCst);
+    crate::tv::window_gone(app);
     let app = app.clone();
     std::thread::spawn(move || {
         let hosting = app.state::<Hosting>();
-        let one = hosting.changing.lock().unwrap();
-        crate::privacy::shut(&app);
-        crate::tv::begin(&app, false);
-        let end = crate::engine::take(&app);
-        drop(one);
-        end();
+        let _one = hosting.changing.lock().unwrap();
+        clear_away(&app);
     });
     true
+}
+
+/// Clears away what a closed window left, once: before the next window is made, whichever thread comes first. Only
+/// with `changing` held. Its engine takes a moment to end, which nothing waits for.
+fn clear_away(app: &AppHandle) {
+    if app.state::<Hosting>().left.swap(false, Ordering::SeqCst) {
+        crate::privacy::shut(app);
+        crate::tv::begin(app, false);
+        std::thread::spawn(crate::engine::take(app));
+    }
 }
 
 /// Writes to `host.log`, with the time (UTC).
