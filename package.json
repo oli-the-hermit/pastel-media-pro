@@ -20,6 +20,8 @@
     "desktop:test-build": "npm run desktop:test-build -w @pastel-media/player",
     "desktop:build:test-installer": "npm run desktop:build:test-installer -w @pastel-media/player",
     "build": "npm run build -w @pastel-media/player",
+    "web:build": "npm run web:build -w @pastel-media/player",
+    "web:host": "node scripts/web-host/serve.ts",
     "typecheck": "tsc -p apps/player --noEmit",
     "lint": "eslint .",
     "figma:screens": "node tools/figma-screens/build.mjs",

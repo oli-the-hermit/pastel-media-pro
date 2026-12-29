@@ -345,6 +345,18 @@ export const strings = {
     switchProfile: 'Switch profile',
     switchProfileLater: 'More profiles arrive in a later version.',
   },
+  /** The web build, where the app is in a browser and a host serves it (`host/`). */
+  signIn: {
+    lead: 'Sign in to see your library.',
+    password: 'Password',
+    submit: 'Sign in',
+    asking: 'Connecting…',
+    wrong: 'That password isn’t right.',
+    wait: 'Too many tries. Wait a minute, then try again.',
+    unreachable: 'Can’t reach the computer that has your library.',
+    signOut: 'Sign out',
+    signOutFailed: 'Couldn’t sign out. Check the connection and try again.',
+  },
   about: {
     version: (v: string) => `Version ${v} (alpha)`,
     description: 'A local media player for music and video. Nothing leaves your computer.',
