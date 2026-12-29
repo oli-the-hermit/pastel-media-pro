@@ -194,9 +194,53 @@ fn rename(conn: &Connection, shown: &str, name: Option<&str>) -> rusqlite::Resul
     // The name they are given now is a name of its own: it does not stand for yet another.
     if name_key(name) != key {
         conn.execute("DELETE FROM artist_edits WHERE key = ?1", [name_key(name)])?;
+        crate::artist_lookup::follow(conn, shown, name)?;
     }
     if name != shown && !theirs.iter().any(|(from, _)| **from == key) {
         conn.execute("INSERT OR REPLACE INTO artist_edits(key, name, was, edited_at) VALUES (?1, ?2, ?3, ?4)", params![key, name, shown, db::now()])?;
+    }
+    Ok(())
+}
+
+/// A name the person gave an artist, as it is kept.
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq)]
+pub struct NameRow {
+    pub key: String,
+    pub name: String,
+    pub was: String,
+    pub edited_at: i64,
+}
+
+/// What `join` changed: the names it wrote over or put down, and how they were before it.
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default, PartialEq)]
+pub struct Joined {
+    pub keys: Vec<String>,
+    pub rows: Vec<NameRow>,
+}
+
+fn name_rows(conn: &Connection) -> rusqlite::Result<Vec<NameRow>> {
+    conn.prepare("SELECT key, name, was, edited_at FROM artist_edits")?.query_map([], |r| Ok(NameRow { key: r.get(0)?, name: r.get(1)?, was: r.get(2)?, edited_at: r.get(3)? }))?.collect()
+}
+
+/// Two artists are made one: `from` is called `to`, as in Edit details. What it changed, to take it back with `part`.
+pub fn join(conn: &Connection, from: &str, to: &str) -> rusqlite::Result<Joined> {
+    let before = name_rows(conn)?;
+    rename(conn, from, Some(to))?;
+    let after = name_rows(conn)?;
+    let rows: Vec<NameRow> = before.iter().filter(|r| !after.contains(r)).cloned().collect();
+    let mut keys: Vec<String> = after.iter().filter(|r| !before.contains(r)).chain(&rows).map(|r| r.key.clone()).collect();
+    keys.sort();
+    keys.dedup();
+    Ok(Joined { keys, rows })
+}
+
+/// Undo of `join`.
+pub fn part(conn: &Connection, joined: &Joined) -> rusqlite::Result<()> {
+    for key in &joined.keys {
+        conn.execute("DELETE FROM artist_edits WHERE key = ?1", [key])?;
+    }
+    for r in &joined.rows {
+        conn.execute("INSERT OR REPLACE INTO artist_edits(key, name, was, edited_at) VALUES (?1, ?2, ?3, ?4)", params![r.key, r.name, r.was, r.edited_at])?;
     }
     Ok(())
 }
@@ -402,6 +446,27 @@ mod tests {
         let mut names: Vec<String> = from_db(&conn).unwrap().0.tracks.into_iter().map(|t| t.artist).collect();
         names.sort();
         assert_eq!(names, ["Ella", "Ella", "Joni Mitchel", "Joni Mitchel", "Joni Mitchell"]);
+    }
+
+    #[test]
+    fn two_artists_are_joined_and_parted_again_with_every_name_as_it_was() {
+        let conn = library();
+        let artists = |conn: &Connection| {
+            let mut names: Vec<String> = from_db(conn).unwrap().0.tracks.into_iter().map(|t| t.artist).collect();
+            names.sort();
+            names.dedup();
+            names
+        };
+        let joined = join(&conn, "Joni Mitchel", "Joni Mitchell").unwrap();
+        assert_eq!(artists(&conn), ["Ella", "Joni Mitchell"]);
+        part(&conn, &joined).unwrap();
+        assert_eq!(artists(&conn), ["Ella", "Joni Mitchel", "Joni Mitchell"]);
+        // One who had another name already goes back to that one
+        change(&conn, &what("artist", "Joni Mitchel"), &[("name", Some("J. Mitchell"))]).unwrap();
+        let joined = join(&conn, "J. Mitchell", "Joni Mitchell").unwrap();
+        assert_eq!(artists(&conn), ["Ella", "Joni Mitchell"]);
+        part(&conn, &joined).unwrap();
+        assert_eq!(artists(&conn), ["Ella", "J. Mitchell", "Joni Mitchell"]);
     }
 
     #[test]

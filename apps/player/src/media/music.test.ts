@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Play } from './history';
 import type { LibAlbum, LibTrack } from './library';
-import { NO_ALBUM, albumStillOpen, artistId, buildMusic, fold, searchMusic, sortAlbums, sortArtists, sortSongs, suggestMusic, tooLittle } from './music';
+import { NO_ALBUM, albumStillOpen, artistId, buildMusic, fold, searchMusic, sortAlbums, sortArtists, sortSongs, suggestMusic, tooLittle, withOtherNames } from './music';
 
 let n = 0;
 const song = (title: string, artist: string, album: string, addedAt = 0): LibTrack => ({
@@ -162,6 +162,11 @@ describe('Music, as its page lists it', () => {
   });
 
   it('finds what comes closest when nothing is spelled as it was typed, the closest first', () => {
+    // An artist by another name of theirs; the suggestion says which one it was, and only then
+    const known = withOtherNames(index, { 'Marta Vey': ['Marta Vey', 'Marta Weiss'] });
+    expect(names(searchMusic(known, 'weiss').artists)).toEqual(['Marta Vey']);
+    expect(suggestMusic(known, 'weiss').find((s) => s.kind === 'artist')?.other).toBe('Marta Weiss');
+    expect(suggestMusic(known, 'marta').find((s) => s.kind === 'artist')?.other).toBeUndefined();
     const near = searchMusic(index, 'Polar Nihgts');
     expect([near.close, names(near.albums)]).toEqual([true, ['Polar Nights']]);
     // A word that is nowhere, among two that are; a word still being typed, with a typo in it

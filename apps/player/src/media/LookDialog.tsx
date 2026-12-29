@@ -3,6 +3,7 @@ import { ActionRow, Button, Chip, EmptyState, IconCheck, IconFileVideo, IconMusi
 import { strings } from '../strings';
 import { AlbumCompare } from './AlbumCompare';
 import { AlbumMatchDialog, type AlbumTarget } from './AlbumDialogs';
+import { ArtistLookDialog } from './ArtistDialogs';
 import { useCover, usePoster } from './library';
 import { MatchDialog, type MatchTarget } from './MatchDialog';
 import { albumLookList, albumLookOk, lookupFailure, reasonsOf, searchOf, type AlbumLook } from './musicLookup';
@@ -69,10 +70,14 @@ function AlbumRow({ look, onCompare, ...rest }: { look: AlbumLook; busy: boolean
 
 /**
  * "Needs a look": unsure matches and what nothing was found for, each to confirm or to find, one after the other.
- * Films and series, or albums (`kind`): each has its own list, opened from its own part of Settings → Online. An
+ * Films and series, albums, or artists (`kind`): each has its own list, opened from its own part of Settings → Online. An
  * album that was taken for one is held beside it, song by song, and the next one opens by itself (ux.md §6).
  */
-export function LookDialog({ open, kind = 'titles', onClose }: { open: boolean; kind?: 'titles' | 'albums'; onClose: () => void }) {
+export function LookDialog({ kind = 'titles', ...rest }: { open: boolean; kind?: 'titles' | 'albums' | 'artists'; onClose: () => void }) {
+  return kind === 'artists' ? <ArtistLookDialog {...rest} /> : <Looks kind={kind} {...rest} />;
+}
+
+function Looks({ open, kind, onClose }: { open: boolean; kind: 'titles' | 'albums'; onClose: () => void }) {
   const [titles, setTitles] = useState<Look[] | null>(null);
   const [albums, setAlbums] = useState<AlbumLook[] | null>(null);
   const [busy, setBusy] = useState(false);

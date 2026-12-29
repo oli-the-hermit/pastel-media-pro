@@ -51,21 +51,21 @@ describe('Notifications', () => {
 
   it('counts the work under way and what waits for the person, and opens each where it is settled', async () => {
     app.jobs = [job({}), job({ id: 2, place: 'D:/Clips', state: 'done', done: 40, current: null })];
-    app.online = { tmdbKey: true, look: 21, music: { on: true, look: 3 } };
+    app.online = { tmdbKey: true, look: 21, music: { on: true, look: 3, artistLook: 2 } };
     app.places = [{ id: 1, path: 'D:/Films', found: true, missing: 4 }, { id: 2, path: 'E:/Old', found: false, missing: 90 }];
     const { user, onReviewFiles } = show();
-    // One for the work; titles, albums, a folder and files: four. What is done is not counted, nor each title.
-    await user.click(bell(5));
+    // One for the work; titles, albums, artists, a folder and files: five. What is done is not counted, nor each title.
+    await user.click(bell(6));
     expect(panel().getByRole('region', { name: words.going }).textContent).toContain('Films');
     expect(panel().getByRole('region', { name: words.finished }).textContent).toContain('Clips');
-    for (const text of [strings.look.open(21), strings.album.look.open(3), words.folders(1), words.missing(4)]) expect(panel().getByText(text)).toBeTruthy();
+    for (const text of [strings.look.open(21), strings.album.look.open(3), strings.artist.look.open(2), words.folders(1), words.missing(4)]) expect(panel().getByText(text)).toBeTruthy();
 
     await user.click(panel().getByRole('button', { name: words.clearFinished }));
     expect(app.clear).toHaveBeenCalledTimes(1);
     await user.click(panel().getByRole('button', { name: `${words.review}: ${words.missing(4)}` }));
     expect(onReviewFiles).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('dialog')).toBeNull();
-    await user.click(bell(5));
+    await user.click(bell(6));
     await user.click(panel().getByRole('button', { name: `${words.review}: ${strings.album.look.open(3)}` }));
     expect(screen.getByText('Looking at albums')).toBeTruthy();
   });

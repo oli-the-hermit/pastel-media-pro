@@ -69,6 +69,8 @@ export interface ArtistEntry {
   addedAt: number;
   /** Only named together with others ("Blood Axis & In Gowan Ring"): no song is by this name alone. */
   shared: boolean;
+  /** Their other names, at MusicBrainz: a search finds them by any of these. */
+  others?: string[];
 }
 
 export interface MusicIndex {
@@ -223,6 +225,16 @@ export function buildMusic(library: Pick<Library, 'tracks' | 'albums'>, share: n
   return { songs: library.tracks.filter((t) => !t.copyOf), albums, artists: [...artists.values()], albumOf, copiesOf };
 }
 
+/** The same library with its artists' other names (`artistLookup.ts`), by the name each has here. */
+export function withOtherNames(index: MusicIndex, names: Record<string, string[]>): MusicIndex {
+  const by = new Map(Object.entries(names).map(([name, others]) => [fold(name), others]));
+  if (by.size === 0) return index;
+  return { ...index, artists: index.artists.map((a) => (by.has(fold(a.name)) ? { ...a, others: by.get(fold(a.name)) } : a)) };
+}
+
+/** Which of an artist's other names a search finds them by; nothing when their own name does. */
+const otherName = (a: ArtistEntry, match: (text: string) => boolean) => (match(a.name) ? undefined : a.others?.find(match));
+
 type History = ReadonlyMap<string, Play>;
 const lastPlayed = (tracks: LibTrack[], history: History) => tracks.reduce((m, t) => Math.max(m, history.get(t.path)?.lastPlayedAt ?? 0), 0);
 
@@ -261,7 +273,7 @@ const albumText = (a: AlbumEntry) => `${a.title} ${a.artist} ${a.various ? a.tra
 
 /**
  * What a search finds: songs by title, artist or album; albums by title or artist; artists by name. An empty search
- * finds everything. When nothing at all is spelled so, what comes closest (`close`).
+ * finds everything. An artist is found by their other names too. When nothing at all is spelled so, what comes closest (`close`).
  */
 export function searchMusic(index: MusicIndex, query: string): MusicResults {
   const match = matcher(query);
@@ -271,7 +283,7 @@ export function searchMusic(index: MusicIndex, query: string): MusicResults {
   const found: MusicResults = {
     songs: index.songs.filter((t) => match(songText(t))),
     albums: albums.filter((a) => match(albumText(a))),
-    artists: artists.filter((a) => match(a.name)),
+    artists: artists.filter((a) => match(a.name) || a.others?.some(match)),
     close: false,
   };
   const score = found.songs.length + found.albums.length + found.artists.length === 0 ? nearness(query) : null;
@@ -289,6 +301,8 @@ export interface MusicSuggestion {
   id: string;
   label: string;
   detail: string;
+  /** An artist's other name, when that is what was typed. */
+  other?: string;
 }
 
 /** A few of each kind for the search's list, names that start with what was typed first; or the closest first. */
@@ -296,13 +310,15 @@ export function suggestMusic(index: MusicIndex, query: string, each = 4): MusicS
   const q = fold(query);
   if (!q) return [];
   const found = searchMusic(index, query);
+  const match = matcher(query);
+  const other = (a: ArtistEntry) => (match && !found.close ? otherName(a, match) : undefined);
   const first = <T>(items: T[], name: (x: T) => string) => {
     if (found.close) return items.slice(0, each);
     const starts = (x: T) => (fold(name(x)).startsWith(q) ? 0 : 1);
     return [...items].sort((a, b) => starts(a) - starts(b) || byName(name)(a, b)).slice(0, each);
   };
   return [
-    ...first(found.artists, (a) => a.name).map((a): MusicSuggestion => ({ kind: 'artist', id: a.id, label: a.name, detail: '' })),
+    ...first(found.artists, (a) => other(a) ?? a.name).map((a): MusicSuggestion => ({ kind: 'artist', id: a.id, label: a.name, detail: '', other: other(a) })),
     ...first(found.albums, (a) => a.title).map((a): MusicSuggestion => ({ kind: 'album', id: a.id, label: a.title, detail: a.artist })),
     ...first(found.songs, (t) => t.title).map((t): MusicSuggestion => ({ kind: 'song', id: t.id, label: t.title, detail: [t.artist, t.album].filter(Boolean).join(' · ') })),
   ];

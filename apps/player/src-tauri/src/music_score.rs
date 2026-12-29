@@ -103,7 +103,7 @@ pub fn name_points(mine: &str, theirs: &str) -> (i32, Option<&'static str>) {
 }
 
 /// An artist's name without its "The", wherever it is filed: "The Beatles", "Beatles, The".
-fn artist_name(s: &str) -> String {
+pub(crate) fn artist_name(s: &str) -> String {
     let f = folded(s);
     f.strip_prefix("the ").or(f.strip_suffix(" the")).map(String::from).unwrap_or(f)
 }

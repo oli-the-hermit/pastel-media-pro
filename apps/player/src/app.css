@@ -684,6 +684,23 @@ body {
   overflow: auto;
 }
 
+/* Two lists under each other: the artists that are not sure, and the names that may be one. */
+.mp-artist-looks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ps-space-24);
+}
+
+/* What the library calls them, on a line of its own above the reasons. */
+.mp-look-here {
+  flex: 0 0 100%;
+  font-size: var(--ps-font-size-xs);
+}
+
+.mp-artist-looks .mp-heading-sm {
+  margin-block-end: var(--ps-space-8);
+}
+
 .mp-version {
   display: inline-flex;
   align-items: center;
