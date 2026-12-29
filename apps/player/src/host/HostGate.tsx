@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { Failed, Reading } from '../media/States';
 import { strings } from '../strings';
-import { logOut, onSessionLost, readSession } from './host';
+import { logOut, onSessionLost, readSession, watchPictures } from './host';
 import { LoginPage } from './LoginPage';
 
 type Session = 'asking' | 'in' | 'out' | 'unreachable';
@@ -31,6 +31,7 @@ export function HostGate({ children }: { children: ReactNode }) {
 
   useEffect(ask, [ask]);
   useEffect(() => onSessionLost(() => setSession('out')), []);
+  useEffect(() => watchPictures(), []);
 
   const signOut = useCallback<SignOut>(async () => {
     const done = await logOut();

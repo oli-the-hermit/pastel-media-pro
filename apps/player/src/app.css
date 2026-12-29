@@ -1259,3 +1259,44 @@ body {
   box-sizing: border-box;
   width: min(100%, 24rem);
 }
+
+/* The web build's format test page: one card, and a table that scrolls sideways where the screen is narrow. */
+.mp-formats {
+  box-sizing: border-box;
+  height: 100%;
+  overflow: auto;
+  padding: var(--ps-space-16);
+}
+.mp-formats-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--ps-space-16);
+  max-width: 56rem;
+  margin: 0 auto;
+}
+.mp-formats-table {
+  align-self: stretch;
+  overflow-x: auto;
+}
+.mp-formats table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--ps-font-size-sm);
+}
+.mp-formats th,
+.mp-formats td {
+  padding: var(--ps-space-8);
+  text-align: start;
+  border-bottom: var(--ps-hairline) solid var(--ps-surface-3);
+}
+.mp-formats thead th {
+  color: var(--ps-text-2);
+}
+.mp-formats tbody th {
+  font-weight: var(--ps-font-weight-semibold);
+  white-space: nowrap;
+}
+.mp-formats-text {
+  align-self: stretch;
+}
