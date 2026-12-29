@@ -294,14 +294,39 @@ fn five_wrong_passwords_in_a_row_make_that_address_wait_a_minute() {
         assert_eq!(s.try_from(tablet, "wrong"), 401);
     }
     assert_eq!([s.try_from(tablet, "wrong"), s.try_from(tablet, PASSWORD)], [429, 429]);
-    // The first address is the device's; the others are what it came through.
-    assert_eq!(s.try_from("100.64.0.1, 10.0.0.1", PASSWORD), 429);
     assert_eq!(s.try_from(phone, PASSWORD), 204, "another device is not kept waiting");
     assert_eq!(s.log_in(PASSWORD, &[]).status, 204);
     s.clock.store(59, Ordering::SeqCst);
     assert_eq!(s.try_from(tablet, PASSWORD), 429);
     s.clock.store(60, Ordering::SeqCst);
     assert_eq!([s.try_from(tablet, "wrong"), s.try_from(tablet, PASSWORD)], [401, 204]);
+}
+
+#[test]
+fn an_address_that_a_device_makes_up_for_itself_does_not_count() {
+    let s = serve(library());
+    // The proxy beside the host adds the real one last, on the same line or on one of its own.
+    for n in 0..5 {
+        assert_eq!(s.try_from(&format!("10.0.0.{n}, 100.64.0.1"), "wrong"), 401);
+    }
+    assert_eq!(s.try_from("10.0.0.9, 100.64.0.1", PASSWORD), 429);
+    assert_eq!(s.log_in(PASSWORD, &[("X-Forwarded-For", "10.0.0.9"), ("X-Forwarded-For", "100.64.0.1")]).status, 429);
+    assert_eq!(s.try_from("100.64.0.1, 100.64.0.2", PASSWORD), 204, "naming another device does not make that one wait");
+}
+
+#[test]
+fn twenty_wrong_passwords_within_a_minute_make_every_address_wait() {
+    let s = serve(library());
+    let cookie = s.log_in(PASSWORD, &[]).cookie();
+    for n in 0..20 {
+        assert_eq!(s.try_from(&format!("10.0.0.{n}"), "wrong"), 401, "{n}");
+    }
+    assert_eq!([s.try_from("100.64.0.1", PASSWORD), s.log_in(PASSWORD, &[]).status], [429, 429]);
+    assert_eq!(s.get("/api/session", &cookie).status, 200, "who is signed in stays so");
+    s.clock.store(59, Ordering::SeqCst);
+    assert_eq!(s.try_from("100.64.0.1", PASSWORD), 429);
+    s.clock.store(60, Ordering::SeqCst);
+    assert_eq!(s.try_from("100.64.0.1", PASSWORD), 204);
 }
 
 #[test]

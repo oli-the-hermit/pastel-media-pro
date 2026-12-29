@@ -56,9 +56,10 @@ impl Request<'_> {
         self.headers.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
     }
 
-    /// Who asks: the address Tailscale Serve says it asks for, else the one that is connected.
+    /// Who asks: the address Tailscale Serve says it asks for, else the one that is connected. The last one named is
+    /// what the proxy beside the host wrote; whoever asks can make up those before it.
     fn address(&self) -> IpAddr {
-        self.header("X-Forwarded-For").and_then(|all| all.split(',').next()?.trim().parse().ok()).unwrap_or(self.peer)
+        self.all("X-Forwarded-For").last().and_then(|all| all.rsplit(',').next()?.trim().parse().ok()).unwrap_or(self.peer)
     }
 
     fn cookie(&self) -> Option<&str> {

@@ -72,7 +72,7 @@ pub fn run() {
     #[cfg(windows)]
     {
         let args: Vec<String> = std::env::args().collect();
-        if tv::asked_in(&args) && tv::only_switches(&args) && tv::waiting::join(&context.config().identifier) {
+        if asked.is_none() && tv::asked_in(&args) && tv::only_switches(&args) && tv::waiting::join(&context.config().identifier) {
             return;
         }
     }
@@ -175,7 +175,8 @@ pub fn run() {
         })
         .build(context)
         .expect("error while running the Pastel Media Pro desktop app");
-    // A host that runs was told by now (the single-instance plugin, which then ended this launch). None does.
+    // A host that runs was told by now (the single-instance plugin, which then ended this launch). None does, and
+    // nothing was started: Tauri calls `setup` above from `run`, not from `build`.
     if asked == Some(host::Asked::Stop) {
         return;
     }

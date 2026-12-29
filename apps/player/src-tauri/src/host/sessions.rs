@@ -6,7 +6,7 @@ use argon2::password_hash::try_generate_salt;
 use argon2::{Argon2, PasswordHasher, PasswordVerifier};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::net::IpAddr;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -16,7 +16,10 @@ const UNUSED: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// This many wrong passwords in a row from one address make that address wait.
 const TRIES: u32 = 5;
 const WAIT: Duration = Duration::from_secs(60);
-/// How many addresses are kept count of.
+/// This many wrong passwords within `WAIT`, from all addresses together, make everyone wait until the first of them
+/// is that long ago: an address can be made up.
+const TRIES_OF_ALL: usize = 20;
+/// Past this many addresses, those that need not wait any more are forgotten.
 const ADDRESSES: usize = 1000;
 
 /// Whose session it is. Everything the host reads is asked for an account, so that what one may see can be decided
@@ -104,22 +107,31 @@ struct Try {
     last: Duration,
 }
 
-/// The wrong passwords in a row, by the address they came from.
+/// The wrong passwords.
 #[derive(Default)]
-pub struct Tries(HashMap<IpAddr, Try>);
+pub struct Tries {
+    /// Those in a row, by the address they came from.
+    by: HashMap<IpAddr, Try>,
+    /// When the last ones came, from any address; no more than `TRIES_OF_ALL`.
+    all: VecDeque<Duration>,
+}
 
 impl Tries {
     /// Whether an address may try a password now. The try is counted as a wrong one before the password is looked
-    /// at, so that many sent at once are not all let through; `right` takes the count back.
+    /// at, so that many sent at once are not all let through; `right` takes the count back. A try that is refused
+    /// counts for nothing.
     pub fn may(&mut self, from: IpAddr, now: Duration) -> bool {
-        if self.0.len() >= ADDRESSES && !self.0.contains_key(&from) {
-            self.0.retain(|_, t| now.saturating_sub(t.last) < WAIT);
-            if self.0.len() >= ADDRESSES {
-                let oldest = self.0.iter().min_by_key(|(_, t)| t.last).map(|(a, _)| *a);
-                oldest.map(|a| self.0.remove(&a));
-            }
+        while self.all.front().is_some_and(|at| now.saturating_sub(*at) >= WAIT) {
+            self.all.pop_front();
         }
-        let t = self.0.entry(from).or_default();
+        if self.all.len() >= TRIES_OF_ALL {
+            return false;
+        }
+        // `TRIES_OF_ALL` of them are left at most: no more were let through in that time.
+        if self.by.len() >= ADDRESSES {
+            self.by.retain(|_, t| now.saturating_sub(t.last) < WAIT);
+        }
+        let t = self.by.entry(from).or_default();
         match t.until {
             Some(until) if now < until => return false,
             Some(_) => *t = Try::default(),
@@ -130,11 +142,14 @@ impl Tries {
         if t.wrong >= TRIES {
             t.until = Some(now + WAIT);
         }
+        self.all.push_back(now);
         true
     }
 
+    /// The try just let through had the right password. The wrong ones of other addresses stay counted.
     pub fn right(&mut self, from: IpAddr) {
-        self.0.remove(&from);
+        self.by.remove(&from);
+        self.all.pop_back();
     }
 }
 
@@ -169,15 +184,35 @@ mod tests {
     #[test]
     fn a_right_password_clears_the_count_and_the_addresses_kept_are_limited() {
         let (mut tries, home) = (Tries::default(), IpAddr::from([10, 0, 0, 1]));
-        for _ in 0..3 {
+        for _ in 0..10 {
             for _ in 0..4 {
                 assert!(tries.may(home, Duration::ZERO));
+                tries.right(home);
             }
-            tries.right(home);
         }
+        assert!(tries.by.is_empty() && tries.all.is_empty());
+        // As fast as they are let through: 20 a minute.
         for n in 0..2 * ADDRESSES as u32 {
-            assert!(tries.may(IpAddr::from(n.to_be_bytes()), Duration::from_millis(n.into())));
+            assert!(tries.may(IpAddr::from(n.to_be_bytes()), Duration::from_secs(3 * u64::from(n))), "{n}");
+            assert!(tries.by.len() <= ADDRESSES && tries.all.len() <= TRIES_OF_ALL);
         }
-        assert_eq!(tries.0.len(), ADDRESSES);
+    }
+
+    #[test]
+    fn twenty_wrong_passwords_within_a_minute_make_everyone_wait_until_it_has_passed() {
+        let (mut tries, at) = (Tries::default(), Duration::from_secs);
+        let mut others = (0u32..).map(|n| IpAddr::from(n.to_be_bytes()));
+        let mut may = |tries: &mut Tries, now| tries.may(others.next().unwrap(), now);
+        // One each second, 0 to 19.
+        assert!((0..20).all(|n| may(&mut tries, at(n))));
+        assert!((20..60).all(|n| !may(&mut tries, at(n))), "refused, and not counted");
+        // The first is a minute ago: one may be tried for each that is.
+        assert!(may(&mut tries, at(60)) && !may(&mut tries, at(60)));
+        assert!(may(&mut tries, at(61)) && !may(&mut tries, at(61)));
+        // A right one takes back its own count only.
+        let home = IpAddr::from([10, 0, 0, 1]);
+        assert!(tries.may(home, at(62)));
+        tries.right(home);
+        assert!(may(&mut tries, at(62)) && !may(&mut tries, at(62)));
     }
 }
