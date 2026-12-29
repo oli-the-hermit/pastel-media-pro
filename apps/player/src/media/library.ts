@@ -7,7 +7,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { Album, Track } from '@pastel-studio/react';
 import { isDesktop } from '@pastel-studio/desktop';
-import { fetchHostLibrary, isWebHost } from '../host/host';
+import { artAddress, fetchHostCover, fetchHostLibrary, isWebHost } from '../host/host';
 import { perf } from '../perf';
 import { strings } from '../strings';
 import { tileStepNow, useTileStep } from './pictureStep';
@@ -245,21 +245,21 @@ const WEB_TEST_MEDIA = !!import.meta.env.VITE_TEST_MEDIA;
 
 const webCovers = new Map<string, string>();
 
-function keepWebCovers(lib: Library): Library {
-  for (const a of lib.albums) if (a.cover) webCovers.set(a.id, a.cover);
-  return lib;
-}
-
 async function fetchWebLibrary(): Promise<Library> {
   const res = await fetch('/__test-media/library.json');
   if (!res.ok) return EMPTY_LIBRARY;
-  return keepWebCovers((await res.json()) as Library);
+  const lib = (await res.json()) as Library;
+  for (const a of lib.albums) if (a.cover) webCovers.set(a.id, a.cover);
+  return lib;
 }
 
 /** The web build's library; empty when the session is gone (the log-in page is already on its way back). */
 async function fetchFromHost(): Promise<Library> {
   const lib = (await fetchHostLibrary()) as Library | undefined;
-  return lib ? keepWebCovers(lib) : EMPTY_LIBRARY;
+  // The host may number its albums anew: each cover is asked for again.
+  covers.clear();
+  coverUrls.clear();
+  return lib ?? EMPTY_LIBRARY;
 }
 
 // The library is read again after it changes: every hook that shows it follows.
@@ -374,6 +374,9 @@ export function useLibraryReads(): number {
 /** Whether this build can add folders: the desktop app. */
 export const canAddFolders = () => isDesktop();
 
+/** Whether there is a picture cache to ask: the desktop app's own, or the host's in the web build. */
+const hasPictures = () => isDesktop() || isWebHost();
+
 const covers = new Map<string, Promise<string | undefined>>();
 /** The covers already asked for, by album: a tile that is drawn again has its cover at once. */
 const coverUrls = new Map<string, string>();
@@ -398,12 +401,20 @@ export function coversCleared(): void {
 }
 
 /**
- * An album's cover from the desktop app, asked for once per album: the app says which picture of its cache it is
- * (it makes the cover the first time, and keeps it), and the picture comes as a poster does, whole (500 points).
+ * An album's cover from the desktop app or the host, asked for once per album: it says which picture of its cache it
+ * is (the app makes the cover the first time, and keeps it), and the picture comes as a poster does, whole (500 points).
  */
 function loadCover(albumId: string): Promise<string | undefined> {
   if (!covers.has(albumId)) {
-    const asked = invoke<string | null>('library_cover', { albumId }).then((hash) => (hash ? loadImage(hash, 'full') : undefined), () => undefined);
+    const named = isWebHost() ? fetchHostCover(albumId) : invoke<string | null>('library_cover', { albumId });
+    const asked = named.then(
+      (hash) => (hash ? loadImage(hash, 'full') : undefined),
+      () => {
+        // The host couldn't be asked (a connection lost, a session ended): another time it may answer.
+        if (isWebHost()) covers.delete(albumId);
+        return undefined;
+      },
+    );
     covers.set(albumId, asked);
     // Kept only while it is this album's: the library read again may number its albums anew.
     void asked.then((url) => url && covers.get(albumId) === asked && coverUrls.set(albumId, url));
@@ -412,15 +423,16 @@ function loadCover(albumId: string): Promise<string | undefined> {
 }
 
 /**
- * An album's cover: its address in the desktop app's picture cache (asked for once per album), or the dev server's URL.
+ * An album's cover: its address in the desktop app's or the host's picture cache (asked for once per album), or the
+ * dev server's URL.
  * `again` is for the one page that stays open on an album (`useLibraryReads`): a cover found while it is open is
  * asked for once the library was read again. The tiles don't follow it: they are many, and are drawn again anyway.
  */
 export function useCover(albumId: string, again = 0): string | undefined {
-  const [cover, setCover] = useState<string | undefined>(() => (isDesktop() ? coverUrls.get(albumId) : undefined));
+  const [cover, setCover] = useState<string | undefined>(() => (hasPictures() ? coverUrls.get(albumId) : undefined));
   const asked = useSyncExternalStore(followCovers, coversAskedNow, coversAskedNow);
   useEffect(() => {
-    if (!isDesktop()) {
+    if (!hasPictures()) {
       setCover(webCovers.get(albumId));
       return;
     }
@@ -445,7 +457,7 @@ export function useCovers(albumIds: readonly string[]): Record<string, string> {
   const asked = useSyncExternalStore(followCovers, coversAskedNow, coversAskedNow);
   useEffect(() => {
     const ids = wanted ? wanted.split('|') : [];
-    if (!isDesktop()) {
+    if (!hasPictures()) {
       setUrls(Object.fromEntries(ids.flatMap((id) => (webCovers.has(id) ? [[id, webCovers.get(id)!]] : []))));
       return;
     }
@@ -505,6 +517,7 @@ const images = new Map<string, Promise<string | undefined>>();
 /** A picture of the library's cache: its address, or its data. A hash is its content, so it is asked for once. */
 function loadImage(hash: string, size: PictureSize): Promise<string | undefined> {
   const name = nameOf(hash, size);
+  if (isWebHost()) return Promise.resolve(artAddress(name));
   if (!images.has(name)) {
     const found = askAddress()
       .then((yes) => (yes ? address(name) : invoke<string | null>('library_image', { hash: name }).then((c) => c ?? undefined)))
@@ -516,8 +529,12 @@ function loadImage(hash: string, size: PictureSize): Promise<string | undefined>
   return images.get(name)!;
 }
 
-/** The address at once, when it is known to work: nothing is drawn empty first. */
-const atOnce = (hash: string | null | undefined, size: PictureSize) => (hash && addressed ? address(nameOf(hash, size)) : undefined);
+/** The address at once, when it is known to work (the host's always is): nothing is drawn empty first. */
+const atOnce = (hash: string | null | undefined, size: PictureSize) => {
+  if (!hash) return undefined;
+  if (isWebHost()) return artAddress(nameOf(hash, size));
+  return addressed ? address(nameOf(hash, size)) : undefined;
+};
 
 /** A picture from the library's image cache, or nothing. The one shown stays until the next one is there. */
 export function usePoster(hash: string | null | undefined, size: PictureSize = 'tile'): string | undefined {
@@ -525,7 +542,7 @@ export function usePoster(hash: string | null | undefined, size: PictureSize = '
   const step = useTileStep();
   const [url, setUrl] = useState<string | undefined>(() => atOnce(hash, size));
   useEffect(() => {
-    if (!hash || !isDesktop()) {
+    if (!hash || !hasPictures()) {
       setUrl(undefined);
       return;
     }
@@ -544,7 +561,7 @@ export function usePosters(hashes: readonly (string | null | undefined)[], size:
   const [urls, setUrls] = useState<Record<string, string>>({});
   const wanted = hashes.map((h) => h ?? '').join('|');
   useEffect(() => {
-    if (!isDesktop()) return;
+    if (!hasPictures()) return;
     let alive = true;
     for (const hash of wanted.split('|')) {
       if (hash) void loadImage(hash, size).then((u) => alive && u && setUrls((known) => (known[hash] === u ? known : { ...known, [hash]: u })));

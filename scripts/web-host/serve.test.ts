@@ -7,11 +7,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import type { Library } from '../../apps/player/src/media/library.ts';
 import { createHost, HOST } from './serve.ts';
 
 const PASSWORD = 'correct horse';
 const SERVE = fileURLToPath(new URL('serve.ts', import.meta.url));
 const LIBRARY = fileURLToPath(new URL('sample-library.json', import.meta.url));
+const PICTURES = fileURLToPath(new URL('pictures', import.meta.url));
 
 let folder = '';
 let server: http.Server;
@@ -29,7 +31,7 @@ afterAll(() => fs.rmSync(folder, { recursive: true, force: true }));
 
 beforeEach(async () => {
   clock = 0;
-  server = createHost({ password: PASSWORD, root: path.join(folder, 'web'), library: LIBRARY, now: () => clock });
+  server = createHost({ password: PASSWORD, root: path.join(folder, 'web'), library: LIBRARY, pictures: PICTURES, names: ['pc.example.ts.net'], now: () => clock });
   await new Promise<void>((resolve) => server.listen(0, HOST, resolve));
   port = (server.address() as AddressInfo).port;
   return () => new Promise<void>((resolve) => void server.close(() => resolve()));
@@ -37,11 +39,11 @@ beforeEach(async () => {
 
 /** A request with its path as written: `fetch` would resolve ".." before sending it. */
 function ask(method: string, target: string, { body, headers }: { body?: string; headers?: Record<string, string> } = {}) {
-  return new Promise<{ status: number; text: string; cookie: string }>((resolve, reject) => {
+  return new Promise<{ status: number; text: string; cookie: string; head: http.IncomingHttpHeaders }>((resolve, reject) => {
     const req = http.request({ host: HOST, port, method, path: target, headers, agent: false }, (res) => {
       let text = '';
       res.on('data', (chunk) => (text += chunk));
-      res.on('end', () => resolve({ status: res.statusCode!, text, cookie: res.headers['set-cookie']?.[0] ?? '' }));
+      res.on('end', () => resolve({ status: res.statusCode!, text, cookie: res.headers['set-cookie']?.[0] ?? '', head: res.headers }));
     });
     req.on('error', reject);
     req.end(body);
@@ -136,6 +138,63 @@ describe('the stand-in host', () => {
       expect(res.status, target).toBe(404);
       expect(res.text, target).not.toContain('not for the browser');
     }
+  });
+
+  it('names an album’s cover, and gives each picture by its name in its three sizes', async () => {
+    const headers = await signedIn();
+    const sample = JSON.parse(fs.readFileSync(LIBRARY, 'utf8')) as Library;
+    for (const album of sample.albums) {
+      const res = await ask('GET', `/api/cover/${album.id}`, { headers });
+      expect(res.status).toBe(200);
+      expect((JSON.parse(res.text) as { picture: string }).picture).toMatch(/^[0-9a-f]{32}$/);
+    }
+    expect((await ask('GET', '/api/cover/nothing', { headers })).text).toBe('{"picture":null}');
+    expect((await ask('GET', '/api/cover/constructor', { headers })).text).toBe('{"picture":null}');
+    const videos = [...sample.movies, ...sample.series.flatMap((s) => [s, ...s.episodes])];
+    const named = videos.flatMap((v) => [v.poster, v.backdrop, 'still' in v ? v.still : null]).filter((n): n is string => !!n);
+    for (const name of new Set(named.flatMap((n) => [n, `${n}-s`, `${n}-m`]))) {
+      const res = await ask('GET', `/api/art/${name}`, { headers });
+      expect(res.status, name).toBe(200);
+      expect(res.head['content-type']).toBe('image/png');
+      expect(res.head['cache-control']).toBe('private, max-age=31536000, immutable');
+    }
+    expect((await ask('GET', '/api/art/ping', { headers })).status).toBe(200);
+  });
+
+  it('gives no picture without a session, nor anything that is not a picture’s name', async () => {
+    const [name] = fs.readdirSync(PICTURES).filter((f) => f.endsWith('.png'));
+    expect((await ask('GET', `/api/art/${name!.replace('.png', '')}`)).status).toBe(401);
+    expect((await ask('GET', '/api/cover/a1')).status).toBe(401);
+    expect((await ask('GET', '/api/media/v/m1')).status).toBe(401);
+    const headers = await signedIn();
+    for (const target of [`/api/art/${name}`, '/api/art/covers.json', '/api/art/..%2fserve.ts', '/api/art/../serve.ts', '/api/art/scrub/x/0', `/api/art/${'0'.repeat(32)}`, '/api/media/v/m1', '/api/media/t/t1']) {
+      expect((await ask('GET', target, { headers })).status, target).toBe(404);
+    }
+    expect((await ask('GET', '/api/library', { headers })).head['cache-control']).toBe('no-store');
+  });
+
+  it('answers only to its own names', async () => {
+    for (const host of ['evil.example', `evil.example:${port}`, '127.0.0.1:1']) {
+      expect((await ask('GET', '/', { headers: { Host: host } })).status, host).toBe(421);
+      expect((await logIn(PASSWORD, { Host: host })).status, host).toBe(421);
+    }
+    expect((await ask('GET', '/', { headers: { Host: `localhost:${port}` } })).status).toBe(200);
+    expect((await ask('GET', '/', { headers: { Host: 'PC.example.ts.net' } })).status).toBe(200);
+  });
+
+  it('tells the browser not to frame or guess, and the page to load only the host’s own', async () => {
+    const page = await ask('GET', '/');
+    expect(page.head).toMatchObject({ 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'x-frame-options': 'DENY' });
+    expect(page.head['content-security-policy']).toContain("img-src 'self' data: blob:");
+    expect(page.head['content-security-policy']).toContain("connect-src 'self';");
+    expect((await ask('GET', '/api/session')).head['x-frame-options']).toBe('DENY');
+  });
+
+  it('sends a library without a path or a folder of the computer', () => {
+    const sample = JSON.parse(fs.readFileSync(LIBRARY, 'utf8')) as Library;
+    expect(sample.roots).toEqual(['1']);
+    for (const t of sample.tracks) expect(t.path).toBe(`/api/media/t/${t.id}`);
+    for (const v of [...sample.movies, ...sample.series.flatMap((s) => s.episodes)]) expect(v.path).toBe(`/api/media/v/${v.id}`);
   });
 
   it('does not start without a password', () => {

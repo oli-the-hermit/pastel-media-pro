@@ -4,6 +4,7 @@ import {
 } from '@pastel-studio/react';
 import { ImportProvider } from './media/import/ImportFlow';
 import { NoFolders } from './media/LibraryFolders';
+import { FormatsPage, useFormatsAddress } from './host/FormatsPage';
 import { HostGate, useSignOut } from './host/HostGate';
 import { isWebHost } from './host/host';
 import { isEmptyLibrary, useLibrary, type Library } from './media/library';
@@ -292,7 +293,7 @@ interface AppProps {
 
 /**
  * The main window: the shared shell from the design system, around the player and the media pages. The web build a
- * host serves asks for a password first.
+ * host serves asks for a password first, and has a format test page at `#formats`.
  */
 export function App({ launchedWithFiles = false }: AppProps) {
   const app = (
@@ -300,5 +301,6 @@ export function App({ launchedWithFiles = false }: AppProps) {
       <Main launchedWithFiles={launchedWithFiles} />
     </PlaybackProvider>
   );
-  return isWebHost() ? <HostGate>{app}</HostGate> : app;
+  const formats = useFormatsAddress();
+  return isWebHost() ? <HostGate>{formats ? <FormatsPage /> : app}</HostGate> : app;
 }
